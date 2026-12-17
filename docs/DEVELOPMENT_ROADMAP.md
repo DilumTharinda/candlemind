@@ -1,0 +1,212 @@
+# Development Roadmap
+
+**Audience:** this document is written as a build guide for Google Antigravity (or any agentic coding assistant) to follow phase by phase. It breaks the full requirement set in `SRS.md` into small, ordered, independently-testable phases.
+
+## How to use this doc
+
+- Work through phases **in order**. Each phase lists its goal, its tasks, what "done" looks like (acceptance criteria), and what it depends on.
+- **Do not start a phase whose dependencies aren't met.** Do not skip ahead to a later phase's features "while you're in there."
+- At the end of each phase, confirm the acceptance criteria are met before moving on. If a phase is partially done, finish it before starting the next.
+- Cross-reference FR/NFR numbers against `SRS.md` Section 4/5 for exact requirement wording.
+- Keep phases small on purpose — each should be completable and verifiable in a single focused work session.
+
+---
+
+## Phase 0 — Project & Infrastructure Setup
+
+**Goal:** a working, empty skeleton that runs, deployed, with nothing built yet.
+**Depends on:** nothing (first phase).
+
+Tasks:
+
+- Follow `INFRASTRUCTURE_SETUP.md` in full: GitHub repo, Google Cloud VM, all third-party API keys/accounts.
+- Scaffold `backend/` (FastAPI, minimal "hello world" endpoint) and `frontend/` (React via Vite, default page).
+- Set up PostgreSQL + TimescaleDB on the VM; confirm connection from the backend.
+- Set up the basic CI/CD pipeline from `DEPLOYMENT.md` (build + deploy on push to `main`), even before there's real functionality to deploy.
+
+Acceptance criteria:
+
+- Visiting the VM's public address shows the default React page.
+- The FastAPI backend responds to a health-check endpoint.
+- Pushing to `main` triggers an automatic deploy that succeeds.
+
+---
+
+## Phase 1 — Authentication & Account Management (FR-1 to FR-6)
+
+**Depends on:** Phase 0.
+
+Tasks:
+
+- Implement email + password signup/login (`fastapi-users`, bcrypt/argon2 hashing).
+- Implement JWT access + refresh token flow.
+- Build basic frontend login/signup pages.
+- Add the `users` table (see `DATABASE_SCHEMA.md`).
+
+Acceptance criteria: a user can sign up, log in, log out, and stay logged in across a page refresh via refresh token.
+
+---
+
+## Phase 2 — Google Sign-In & Two-Factor Authentication (FR-2, FR-3, FR-4)
+
+**Depends on:** Phase 1.
+
+Tasks:
+
+- Add Google OAuth sign-in, linking by email to an existing account where applicable.
+- Add TOTP-based 2FA (`pyotp`) and email-OTP 2FA as a user-selectable option.
+- Enforce: 2FA required before an exchange API key can be linked (relevant once Phase 9 exists — just add the check now).
+
+Acceptance criteria: a user can enable either 2FA method and is prompted for it at login once enabled.
+
+---
+
+## Phase 3 — Market Data & Manual Charting (FR-7 to FR-10)
+
+**Depends on:** Phase 0.
+
+Tasks:
+
+- Backend: pull live + historical candles from exchange public APIs via `ccxt`; store in the `candles` TimescaleDB hypertable.
+- Backend: WebSocket (Socket.IO) channel streaming live price updates.
+- Frontend: integrate TradingView Lightweight Charts; wire up the WebSocket feed.
+- Frontend: full timeframe switcher (the complete TradingView-style range, not a fixed shortlist).
+- Frontend: manual drawing tools (trendlines, channels, Fibonacci, Gann) and the full indicator toggle set (EMA, RSI, MACD, ADX, Bollinger Bands, Ichimoku, Stochastic, CCI, Williams %R, ATR, Keltner Channels, OBV, VWAP, Volume Profile, Elliott Wave tools, pivot points).
+
+Acceptance criteria: a logged-in user can open a live chart for any supported coin, switch timeframes, add an indicator, and draw on the chart manually — with no AI involved yet. This is "Manual mode" (FR-45) fully working.
+
+---
+
+## Phase 4 — Indicator, Pattern & SMC Engine (service layer only, no AI yet)
+
+**Depends on:** Phase 3.
+
+Tasks:
+
+- Build the `services/indicators/` module (pandas-ta wrappers).
+- Build `services/patterns/` (chart pattern + candlestick pattern detection).
+- Build `services/smc/` (order blocks, break of structure, supply/demand zones, Wyckoff phase).
+- Build `services/fibonacci/` (retracement level calculator).
+- Expose these as an internal API the AI layer will call in Phase 6 — test them directly first with known historical data to confirm correctness, independent of any AI.
+
+Acceptance criteria: given a symbol + timeframe, the backend can return a structured JSON object of all computed signals (indicator values, detected patterns, SMC zones, Fibonacci levels) with no AI call involved.
+
+---
+
+## Phase 5 — News & Supporting Data Sources (FR-26 to FR-36)
+
+**Depends on:** Phase 0.
+
+Tasks:
+
+- Integrate CryptoPanic + NewsAPI; store in `news_articles`; add sentiment scoring.
+- Add listing/delisting news detection (FR-28).
+- Integrate: order book data, funding rate/open interest, Glassnode on-chain data, Alternative.me Fear & Greed Index, LunarCrush social volume, correlated asset data (BTC dominance, DXY).
+- Build the liquidation heat map (FR-35) and the community opinion display (FR-36).
+- Frontend: news feed page, heat map view.
+
+Acceptance criteria: the news feed shows live, sentiment-tagged items; the heat map and community opinion widgets render real data.
+
+---
+
+## Phase 6 — AI Prediction Engine, MVP (FR-11 to FR-15, FR-17 to FR-21)
+
+**Depends on:** Phases 4 and 5.
+
+Tasks:
+
+- Integrate the Gemini API.
+- Build a single-call prediction pipeline first (not yet multi-agent): feed it the Phase 4 signals + Phase 5 news/fundamentals, get back a prediction with entry/SL/target(s)/risk-reward/confidence/explanation.
+- Enforce the minimum risk/reward threshold (FR-15) before a prediction is shown.
+- Store predictions in the `predictions` + `prediction_targets` tables.
+- Frontend: prediction card UI; auto-drawn SL/target overlay on the chart (FR-13).
+
+Acceptance criteria: selecting a coin + timeframe produces a real AI-generated prediction with a plain-English explanation, drawn on the live chart, using real computed signals (not placeholder data).
+
+---
+
+## Phase 7 — Multi-Agent Pipeline, Model Selection & Chat Panel (FR-16, FR-22, FR-23, FR-25)
+
+**Depends on:** Phase 6.
+
+Tasks:
+
+- Split the single AI call from Phase 6 into the multi-agent pipeline described in `SRS.md` Appendix E (Technical Analyst → Fundamental Analyst → News Analyst → Risk Manager → Writer).
+- Add the "best coin to trade" market screener (FR-16) and "why not" explanations (FR-17).
+- Add multi-timeframe agreement check (FR-18) and risk/volatility warnings (FR-19).
+- Add AI model selection (user can pick which model powers analysis).
+- Add the chat panel: user can question/argue with a prediction; AI can revise it.
+- Add the token/cost pre-check (FR-25) before any AI call fires.
+
+Acceptance criteria: predictions now cite multiple reasoning steps in their explanation; a user can chat with the AI about a prediction and see it revised; switching the AI model in settings changes which model answers.
+
+---
+
+## Phase 8 — Track Record & Post-Outcome Review (FR-41 to FR-44, FR-24)
+
+**Depends on:** Phase 6.
+
+Tasks:
+
+- Background job: check open predictions against live price, mark targets/SL hit, close out predictions.
+- On a wrong prediction, trigger the AI's post-outcome review (FR-24) and store it in `prediction_outcomes.ai_review_text`.
+- Frontend: track record / history page.
+- Add SL/target proximity alerts (FR-44).
+
+Acceptance criteria: a prediction that has run its course shows up in the track record page with its real outcome, and a wrong prediction includes an AI explanation of what happened.
+
+---
+
+## Phase 9 — Exchange Linking & Open-Trade Monitoring (FR-37 to FR-40)
+
+**Depends on:** Phase 2 (2FA required first), Phase 6.
+
+Tasks:
+
+- Build exchange API key linking (any ccxt-supported exchange), encrypted at rest, read-only by default.
+- Pull the user's open positions from the linked exchange.
+- Build alerting/analysis on open positions (price nearing SL/target, changed conditions) — using the Phase 6/7 AI pipeline, not a separate system.
+
+Acceptance criteria: a user can link a read-only exchange key and see live alerts/analysis on a position they already hold there — with no order ever being placed by the system.
+
+---
+
+## Phase 10 — AI Mode & Automation Permissions (FR-45 to FR-47)
+
+**Depends on:** Phases 3, 6, 7.
+
+Tasks:
+
+- Build "AI mode": the system auto-switches tabs/coins and timeframes, but pauses for user approval at each configured checkpoint (drawing, switching, tool selection, finalizing explanation).
+- Build the automation-permission settings screen (which actions need approval vs. run automatically).
+
+Acceptance criteria: in AI mode, the system visibly asks for approval at each checkpoint the user has configured as "ask first," and proceeds automatically for ones set to "automatic."
+
+---
+
+## Phase 11 — Trading Education / Learn Section (FR-48 to FR-51)
+
+**Depends on:** nothing but Phase 0 (can be built in parallel with other phases).
+
+Tasks:
+
+- Build the static `/learn` section with the full curriculum from `SRS.md` Section 4.10, each lesson with at least one visual.
+- Wire up contextual links from live predictions/features to the matching lesson (FR-50).
+
+Acceptance criteria: a brand-new user can read through the curriculum in order, with visuals on every lesson, and land on the right lesson by clicking through from a live prediction.
+
+---
+
+## Phase 12 — Hardening, Testing & Launch Readiness
+
+**Depends on:** all prior phases.
+
+Tasks:
+
+- Add automated tests for the indicator/pattern/SMC engine (known historical cases with known expected output).
+- Load-test the WebSocket/live-update path.
+- Security review: encryption at rest for API keys, HTTPS everywhere, 2FA enforcement paths.
+- Review every AI-facing surface for the NFR-7 "not financial advice" disclaimer.
+- Final CI/CD review: confirm preview deployments and main-branch auto-deploy both work reliably (see `DEPLOYMENT.md`).
+
+Acceptance criteria: the platform can be demoed end-to-end, from signup through a real AI prediction, a chat follow-up, a track-record entry, and a learning-center lesson, with no manual steps outside what's documented.

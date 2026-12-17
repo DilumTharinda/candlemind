@@ -1,0 +1,176 @@
+# Database Schema
+
+PostgreSQL + the TimescaleDB extension. This expands `SRS.md` Appendix C with column types, keys, and relationships. Table/column names here are the implementation contract — keep code and this doc in sync as the schema evolves.
+
+## users
+| Column | Type | Notes |
+|---|---|---|
+| id | UUID, PK | |
+| email | TEXT, unique, not null | |
+| password_hash | TEXT, nullable | null if the account only uses Google Sign-In |
+| auth_provider | TEXT | `"email"` or `"google"` |
+| google_id | TEXT, nullable | set if signed up/linked via Google |
+| is_verified | BOOLEAN, default false | |
+| two_factor_enabled | BOOLEAN, default false | |
+| two_factor_method | TEXT, nullable | `"totp"` or `"email_otp"` |
+| two_factor_secret | TEXT, nullable, encrypted | TOTP secret, if applicable |
+| created_at | TIMESTAMPTZ, default now() | |
+
+## exchange_api_keys
+| Column | Type | Notes |
+|---|---|---|
+| id | UUID, PK | |
+| user_id | UUID, FK -> users.id | |
+| exchange_name | TEXT | e.g. `"binance"`, `"kucoin"`, `"bybit"` (any ccxt-supported exchange) |
+| api_key_encrypted | TEXT | encrypted at rest |
+| api_secret_encrypted | TEXT | encrypted at rest |
+| permission_level | TEXT, default `"read_only"` | the system never requests trade permission |
+| created_at | TIMESTAMPTZ, default now() | |
+
+## watchlists
+| Column | Type | Notes |
+|---|---|---|
+| id | UUID, PK | |
+| user_id | UUID, FK -> users.id | |
+| symbol | TEXT | e.g. `"BTC/USDT"` |
+| added_at | TIMESTAMPTZ, default now() | |
+
+## candles  *(TimescaleDB hypertable, partitioned on `timestamp`)*
+| Column | Type | Notes |
+|---|---|---|
+| symbol | TEXT | |
+| timeframe | TEXT | e.g. `"1m"`, `"5m"`, `"1h"`, `"4h"`, `"1d"` |
+| timestamp | TIMESTAMPTZ | |
+| open | NUMERIC | |
+| high | NUMERIC | |
+| low | NUMERIC | |
+| close | NUMERIC | |
+| volume | NUMERIC | |
+
+Primary key: composite (`symbol`, `timeframe`, `timestamp`). Hypertable partitioning is on `timestamp`.
+
+## predictions
+| Column | Type | Notes |
+|---|---|---|
+| id | UUID, PK | |
+| symbol | TEXT | |
+| timeframe | TEXT | |
+| direction | TEXT | `"buy"` or `"sell"` |
+| entry_price | NUMERIC | |
+| stop_loss | NUMERIC | |
+| risk_reward_ratio | NUMERIC | |
+| confidence_score | TEXT or NUMERIC | label or score, per FR-11 |
+| explanation_text | TEXT | plain-English explanation |
+| ai_model_used | TEXT | which model produced this prediction |
+| created_at | TIMESTAMPTZ, default now() | |
+
+## prediction_targets
+| Column | Type | Notes |
+|---|---|---|
+| id | UUID, PK | |
+| prediction_id | UUID, FK -> predictions.id | |
+| target_order | INTEGER | 1, 2, 3, ... — no fixed cap (FR-11) |
+| target_price | NUMERIC | |
+| hit | BOOLEAN, default false | |
+| hit_at | TIMESTAMPTZ, nullable | |
+
+## prediction_outcomes
+| Column | Type | Notes |
+|---|---|---|
+| id | UUID, PK | |
+| prediction_id | UUID, FK -> predictions.id, unique | one outcome row per prediction |
+| hit_stop_loss | BOOLEAN, default false | |
+| closed_price | NUMERIC, nullable | |
+| closed_at | TIMESTAMPTZ, nullable | |
+| ai_review_text | TEXT, nullable | AI's post-outcome explanation if the prediction missed (FR-24) |
+
+## news_articles
+| Column | Type | Notes |
+|---|---|---|
+| id | UUID, PK | |
+| source | TEXT | e.g. `"cryptopanic"`, `"newsapi"` |
+| title | TEXT | |
+| url | TEXT | |
+| published_at | TIMESTAMPTZ | |
+| sentiment_score | NUMERIC | e.g. -1.0 to 1.0 |
+| related_symbols | TEXT[] | |
+| is_listing_event | BOOLEAN, default false | flags new listing/delisting news (FR-28) |
+
+## alerts
+| Column | Type | Notes |
+|---|---|---|
+| id | UUID, PK | |
+| user_id | UUID, FK -> users.id | |
+| symbol | TEXT | |
+| condition | TEXT | e.g. `"price_near_sl"`, `"price_near_target"` |
+| is_triggered | BOOLEAN, default false | |
+| created_at | TIMESTAMPTZ, default now() | |
+
+## sessions / refresh_tokens
+| Column | Type | Notes |
+|---|---|---|
+| id | UUID, PK | |
+| user_id | UUID, FK -> users.id | |
+| token_hash | TEXT | never store the raw token |
+| expires_at | TIMESTAMPTZ | |
+| created_at | TIMESTAMPTZ, default now() | |
+
+## Relationships
+
+```mermaid
+erDiagram
+    users ||--o{ exchange_api_keys : "links"
+    users ||--o{ watchlists : "has"
+    users ||--o{ alerts : "sets"
+    users ||--o{ sessions_refresh_tokens : "has"
+    predictions ||--o{ prediction_targets : "has"
+    predictions ||--|| prediction_outcomes : "has"
+
+    users {
+        uuid id PK
+        text email
+        text auth_provider
+        bool two_factor_enabled
+    }
+    exchange_api_keys {
+        uuid id PK
+        uuid user_id FK
+        text exchange_name
+        text permission_level
+    }
+    watchlists {
+        uuid id PK
+        uuid user_id FK
+        text symbol
+    }
+    alerts {
+        uuid id PK
+        uuid user_id FK
+        text condition
+    }
+    sessions_refresh_tokens {
+        uuid id PK
+        uuid user_id FK
+        text token_hash
+    }
+    predictions {
+        uuid id PK
+        text symbol
+        text direction
+        numeric risk_reward_ratio
+    }
+    prediction_targets {
+        uuid id PK
+        uuid prediction_id FK
+        int target_order
+        numeric target_price
+    }
+    prediction_outcomes {
+        uuid id PK
+        uuid prediction_id FK
+        bool hit_stop_loss
+        text ai_review_text
+    }
+```
+
+`candles` and `news_articles` are not tied to a specific user — they are shared market/news data the whole platform draws on, so they're left off the diagram above (no foreign key to `users`).

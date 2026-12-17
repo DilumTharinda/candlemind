@@ -1,0 +1,92 @@
+name: PR Preview Deployment
+
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  verify:
+    name: Build & Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend dependencies and run tests
+        working-directory: backend
+        run: |
+          pip install -r requirements.txt
+          pytest -v
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install, lint, and build frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run lint
+          npm run build
+
+  preview-deploy:
+    name: Deploy Preview to VM
+    needs: verify
+    runs-on: ubuntu-latest
+    env:
+      VM_HOST: ${{ secrets.VM_HOST }}
+      VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
+      VM_SSH_PRIVATE_KEY: ${{ secrets.VM_SSH_PRIVATE_KEY }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      PR_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Check VM secrets
+        id: check_secrets
+        run: |
+          if [ -z "$VM_HOST" ] || [ -z "$VM_SSH_USER" ] || [ -z "$VM_SSH_PRIVATE_KEY" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "VM secrets not configured yet; skipping preview deploy."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy preview build over SSH
+        if: steps.check_secrets.outputs.configured == 'true'
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$VM_SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "$VM_HOST" >> ~/.ssh/known_hosts
+
+          ssh -i ~/.ssh/deploy_key "${VM_SSH_USER}@${VM_HOST}" "PR_NUMBER='${PR_NUMBER}' PR_SHA='${PR_SHA}' bash -s" << 'EOF'
+            set -euo pipefail
+            PREVIEW_DIR="/opt/candlemind-preview"
+            if [ -d "$PREVIEW_DIR/.git" ]; then
+              cd "$PREVIEW_DIR"
+              git fetch origin "pull/${PR_NUMBER}/head:pr-${PR_NUMBER}" --force
+              git checkout --force "$PR_SHA"
+              cd "$PREVIEW_DIR/backend"
+              python3 -m venv .venv
+              .venv/bin/pip install -r requirements.txt
+              cd "$PREVIEW_DIR/frontend"
+              npm ci
+              npm run build
+            else
+              echo "Preview directory $PREVIEW_DIR not initialized on VM yet."
+            fi
+          EOF

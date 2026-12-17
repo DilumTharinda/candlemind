@@ -1,30 +1,21 @@
-# Environment variables
+# Environment variables & Cloudflare local secrets
 .env
 .env.local
 .env.*.local
+.dev.vars
 backend/.env
+backend/.dev.vars
 frontend/.env
 frontend/.env.local
 
-# Python
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-.venv/
-venv/
-env/
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-htmlcov/
-.coverage
-
-# Node / Vite
+# Node / Vite / Wrangler
 node_modules/
 dist/
+backend/dist/
 frontend/dist/
 frontend/build/
+.wrangler/
+backend/.wrangler/
 npm-debug.log*
 yarn-debug.log*
 pnpm-debug.log*

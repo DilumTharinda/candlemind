@@ -1,6 +1,6 @@
 # Database Schema
 
-PostgreSQL + the TimescaleDB extension. This expands `SRS.md` Appendix C with column types, keys, and relationships. Table/column names here are the implementation contract — keep code and this doc in sync as the schema evolves.
+Supabase PostgreSQL (managed via Drizzle ORM). This expands `SRS Document.md` Appendix C with column types, keys, and relationships. Table/column names here are the implementation contract — keep code and this doc in sync as the schema evolves.
 
 ## users
 | Column | Type | Notes |
@@ -21,7 +21,7 @@ PostgreSQL + the TimescaleDB extension. This expands `SRS.md` Appendix C with co
 |---|---|---|
 | id | UUID, PK | |
 | user_id | UUID, FK -> users.id | |
-| exchange_name | TEXT | e.g. `"binance"`, `"kucoin"`, `"bybit"` (any ccxt-supported exchange) |
+| exchange_name | TEXT | e.g. `"binance"`, `"kucoin"`, `"bybit"` (any major supported exchange) |
 | api_key_encrypted | TEXT | encrypted at rest |
 | api_secret_encrypted | TEXT | encrypted at rest |
 | permission_level | TEXT, default `"read_only"` | the system never requests trade permission |
@@ -35,7 +35,7 @@ PostgreSQL + the TimescaleDB extension. This expands `SRS.md` Appendix C with co
 | symbol | TEXT | e.g. `"BTC/USDT"` |
 | added_at | TIMESTAMPTZ, default now() | |
 
-## candles  *(TimescaleDB hypertable, partitioned on `timestamp`)*
+## candles  *(time-series indexed on `symbol`, `timeframe`, `timestamp DESC`)*
 | Column | Type | Notes |
 |---|---|---|
 | symbol | TEXT | |
@@ -47,7 +47,7 @@ PostgreSQL + the TimescaleDB extension. This expands `SRS.md` Appendix C with co
 | close | NUMERIC | |
 | volume | NUMERIC | |
 
-Primary key: composite (`symbol`, `timeframe`, `timestamp`). Hypertable partitioning is on `timestamp`.
+Primary key: composite (`symbol`, `timeframe`, `timestamp`), with an index on (`symbol`, `timeframe`, `timestamp DESC`) for fast range scans.
 
 ## predictions
 | Column | Type | Notes |

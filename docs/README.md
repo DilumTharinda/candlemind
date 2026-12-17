@@ -19,7 +19,7 @@ Full requirements are in [`SRS.md`](./SRS.md) (IEEE 830 format) — treat that a
 | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
 | [`SRS.md`](./SRS.md)                                   | Full requirements specification (IEEE 830 format) — final, do not modify                         |
 | [`DEVELOPMENT_ROADMAP.md`](./DEVELOPMENT_ROADMAP.md)   | The requirements broken into small, ordered build phases — the main guide for Google Antigravity |
-| [`INFRASTRUCTURE_SETUP.md`](./INFRASTRUCTURE_SETUP.md) | Google Cloud VM setup, GitHub repo setup, and all API key/account setup                          |
+| [`INFRASTRUCTURE_SETUP.md`](./INFRASTRUCTURE_SETUP.md) | Cloudflare Pages/Workers, Supabase PostgreSQL, GitHub repo, and API key setup                    |
 | [`ARCHITECTURE.md`](./ARCHITECTURE.md)                 | System architecture with text diagrams (layers, data flow, AI pipeline)                          |
 | `DATABASE_SCHEMA.md`                                   | Full table-by-table database schema _(planned)_                                                  |
 | `API_REFERENCE.md`                                     | Backend REST/WebSocket endpoint reference _(planned)_                                            |
@@ -28,18 +28,18 @@ Full requirements are in [`SRS.md`](./SRS.md) (IEEE 830 format) — treat that a
 
 ## Tech stack (summary — see `ARCHITECTURE.md` for detail)
 
-| Layer | Choice |
-|---|---|
-| Frontend | React (Vite) |
-| Charting | TradingView Lightweight Charts |
-| Backend | Python + FastAPI |
-| Real-time | Socket.IO |
-| Database | PostgreSQL + TimescaleDB |
-| Exchange connectivity | ccxt (any major exchange) |
-| Indicators | pandas-ta |
-| AI reasoning | Gemini API (selectable), optional open-source model |
-| Hosting | Single Google Cloud Compute Engine VM |
-| CI/CD | GitHub Actions |
+| Layer                 | Choice                                                                     |
+| --------------------- | -------------------------------------------------------------------------- |
+| Frontend              | React (Vite)                                                               |
+| Charting              | TradingView Lightweight Charts                                             |
+| Backend               | TypeScript + Hono (Cloudflare Workers)                                     |
+| Real-time             | Exchange public WebSockets + Workers SSE/polling                           |
+| Database              | Supabase (PostgreSQL + Drizzle ORM)                                        |
+| Exchange connectivity | Exchange REST/WebSocket APIs (Binance, KuCoin, etc.)                       |
+| Indicators            | TypeScript (`technicalindicators` + custom SMC/Fibonacci)                  |
+| AI reasoning          | Gemini API (selectable), optional open-source model                        |
+| Hosting               | Cloudflare Pages (frontend) + Cloudflare Workers (backend) + Supabase (DB) |
+| CI/CD                 | GitHub Actions                                                             |
 
 ## Project status
 
@@ -49,7 +49,19 @@ Specification complete (`SRS.md`, v2.0, IEEE 830 format). Build has not yet star
 
 ```
 candlemind/
-├── docs/                  <- this folder
-├── backend/                (Python + FastAPI)
-└── frontend/                (React via Vite)
+├── package.json            (npm workspaces root — single shared node_modules/, `npm run dev`)
+├── docs/                   <- this folder
+├── backend/                (TypeScript + Hono on Cloudflare Workers)
+└── frontend/               (React via Vite on Cloudflare Pages)
 ```
+
+## Local development
+
+Run once from the repo root (`candlemind/`):
+
+```bash
+npm install
+npm run dev
+```
+
+This installs all backend and frontend dependencies into a single root `node_modules/` and starts both the Cloudflare Workers backend (`http://localhost:8787`) and the React frontend (`http://localhost:5173`) together. Production builds remain fully isolated (Wrangler bundles only `backend/`; Vite bundles only `frontend/dist/`).

@@ -1,11 +1,11 @@
 # API Reference
 
-Backend REST and WebSocket endpoints, grouped to match `backend/app/api/v1/`. All REST endpoints are served under `/api/v1`. All authenticated endpoints require a valid JWT access token in the `Authorization: Bearer <token>` header unless noted.
+Backend REST endpoints, grouped to match `backend/src/routes/`. All REST endpoints are served under `/api/v1`. All authenticated endpoints require a valid JWT access token in the `Authorization: Bearer <token>` header unless noted.
 
 ## Health (`/api/v1/health`)
 | Method & Path | Purpose | Auth required |
 |---|---|---|
-| GET `/health` | Service health and PostgreSQL/TimescaleDB connectivity status | No |
+| GET `/health` | Service health and Supabase PostgreSQL connectivity status | No |
 
 ## Auth (`/api/v1/auth`)
 | Method & Path | Purpose | Auth required |
@@ -69,16 +69,14 @@ Backend REST and WebSocket endpoints, grouped to match `backend/app/api/v1/`. Al
 | GET `/learn` | Full curriculum index |
 | GET `/learn/{lesson_slug}` | A single lesson's content |
 
-## WebSocket (Socket.IO)
-| Event | Direction | Purpose |
+## Real-Time Updates (Exchange WebSockets & SSE/Polling)
+| Channel / Event | Direction | Purpose |
 |---|---|---|
-| `candle_update` | server -> client | Live price/candle tick for a subscribed symbol/timeframe |
-| `prediction_update` | server -> client | A new or revised prediction for a subscribed symbol |
+| Exchange public WebSocket (`kline`) | exchange -> client | Live 1–2s price/candle ticks directly in the browser for the active symbol/timeframe |
+| `prediction_update` | server -> client | A new or revised prediction for a subscribed symbol (via SSE/polling) |
 | `alert_triggered` | server -> client | An alert condition has fired |
-| `subscribe` | client -> server | Subscribe to a symbol/timeframe channel |
-| `unsubscribe` | client -> server | Unsubscribe from a channel |
 
-All WebSocket connections authenticate via the JWT access token passed at connection time.
+Authenticated backend streams/polls pass the JWT access token in the `Authorization: Bearer <token>` header.
 
 ## Conventions
 - All timestamps are ISO 8601 UTC.

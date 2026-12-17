@@ -15,12 +15,17 @@ This applies equally to a human contributor and to Google Antigravity working on
 
 ## Code style
 
-**Backend (Python / FastAPI)**
+**Workspace & Dependencies**
 
-- Follow PEP 8; use type hints throughout.
-- One module per concern inside `services/` (see `ARCHITECTURE.md` folder structure) — don't mix, e.g., SMC detection logic into the indicators module.
-- The AI layer (`services/ai/`) never invents price levels — it only reasons over values the rest of the service layer has already computed. If you find yourself asking the AI for a number instead of computing it in code, stop and compute it instead.
-- All new endpoints get a Pydantic request/response schema in `schemas/`, documented in `API_REFERENCE.md` in the same PR.
+- The repo uses **npm workspaces** (`backend`, `frontend`) with a single root `node_modules/` and `package-lock.json`. Always install packages from the repo root using `npm install <pkg> -w backend` or `npm install <pkg> -w frontend` — never create separate lockfiles inside `backend/` or `frontend/`.
+- Production bundles stay strictly separated (Wrangler bundles only `backend/`; Vite bundles only `frontend/`), so backend secrets and server-only packages never enter the client bundle.
+
+**Backend (TypeScript / Hono / Cloudflare Workers)**
+
+- Strict TypeScript (`tsc --noEmit` must pass); avoid `any`.
+- One module per concern inside `backend/src/services/` — don't mix, e.g., SMC detection logic into the indicators module.
+- The AI layer (`backend/src/services/ai/`) never invents price levels — it only reasons over values the rest of the service layer has already computed. If you find yourself asking the AI for a number instead of computing it in code, stop and compute it instead.
+- All new endpoints get a Zod request/response schema in `backend/src/schemas/`, documented in `API_REFERENCE.md` in the same PR.
 
 **Frontend (React / Vite)**
 
@@ -30,7 +35,7 @@ This applies equally to a human contributor and to Google Antigravity working on
 
 ## Database changes
 
-- Every schema change goes through a migration (Alembic) — never a manual `ALTER TABLE` on the VM.
+- Every schema change goes through a migration (Drizzle Kit) — never a manual `ALTER TABLE` in the Supabase SQL Editor.
 - Update `DATABASE_SCHEMA.md` in the same PR as the migration that changes the schema.
 
 ## Documentation discipline

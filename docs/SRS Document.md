@@ -45,7 +45,8 @@ Out of scope: automatic trade execution/auto-trading bot. The user always places
 ### 1.5 References
 
 - TradingView Lightweight Charts documentation
-- ccxt library documentation
+- Cloudflare Workers & Pages documentation
+- Supabase PostgreSQL & Drizzle ORM documentation
 - IEEE 830-1998, Recommended Practice for Software Requirements Specifications
 
 ---
@@ -77,7 +78,7 @@ A new, standalone web application. It connects to external market data, news, on
 ### 2.4 Operating Environment
 
 - Web application, accessed via desktop and mobile browsers
-- Hosted entirely on a single Google Cloud Compute Engine VM (frontend, backend, and database together)
+- Hosted on Cloudflare Pages (React frontend), Cloudflare Workers (TypeScript backend), and Supabase (managed PostgreSQL database)
 
 ### 2.5 Design and Implementation Constraints
 
@@ -92,7 +93,7 @@ A new, standalone web application. It connects to external market data, news, on
 
 - Market prediction is inherently uncertain; the platform is assumed to be used as decision support, not as a guarantee of profit
 - Free-tier API rate limits (news, on-chain data, Gemini student access) may constrain refresh frequency and may require paid upgrades as usage grows
-- The free Google Cloud VM tier has limited CPU/RAM and is expected to require a paid upgrade once real user load or constant AI/indicator processing begins
+- Free-tier limits on Cloudflare Workers (CPU/request quotas) and Supabase (storage/connections) may require paid upgrades as real user load grows
 - Depending on jurisdiction, offering trade predictions may require disclaimers clarifying the platform is not a licensed financial advisor
 
 ---
@@ -105,17 +106,17 @@ A responsive web UI (desktop and mobile browser) comprising: dashboard, live cha
 
 ### 3.2 Software Interfaces
 
-- Exchange APIs (Binance, KuCoin, and other major exchanges) via the ccxt library, for market data and, where linked, read-only account/position data
+- Exchange APIs (Binance, KuCoin, and other major exchanges) via direct REST/WebSocket APIs, for market data and, where linked, read-only account/position data
 - CoinGecko API for coin metadata
 - CryptoPanic and NewsAPI for news
 - Glassnode, Alternative.me Fear and Greed Index, and LunarCrush for on-chain/sentiment data
 - A CoinGlass-style liquidation data source for the heat map
 - Gemini API (primary AI), with optional open-source model integration
-- PostgreSQL with the TimescaleDB extension for data storage
+- Supabase PostgreSQL (managed via Drizzle ORM) for data storage
 
 ### 3.3 Communications Interfaces
 
-HTTPS for all REST API traffic; WebSocket (Socket.IO) for live price, prediction, and alert updates pushed to the browser.
+HTTPS for all REST API traffic; Exchange public WebSockets (for live price ticks) and SSE/polling (for prediction and alert updates) to the browser.
 
 ---
 
@@ -174,7 +175,7 @@ HTTPS for all REST API traffic; WebSocket (Socket.IO) for live price, prediction
 
 ### 4.6 Exchange Linking and Open-Trade Monitoring
 
-- FR-37: Users may optionally link any major exchange account supported by ccxt (e.g. Binance, KuCoin, Bybit, OKX, Coinbase, Kraken) via API key, for portfolio reference
+- FR-37: Users may optionally link any major supported exchange account (e.g. Binance, KuCoin, Bybit, OKX, Coinbase, Kraken) via API key, for portfolio reference
 - FR-38: Linked API keys default to read-only permission; the system never submits, modifies, or cancels trade orders
 - FR-39: API keys are stored encrypted at rest
 - FR-40: The system may read a user’s currently open positions on a linked account and provide alerts, warnings, and ongoing analysis of that open trade (e.g. price approaching stop loss, changed market conditions), without ever acting on the trade itself
@@ -206,7 +207,7 @@ HTTPS for all REST API traffic; WebSocket (Socket.IO) for live price, prediction
 
 - FR-52: Pushing to the main branch automatically triggers a build, test, and deploy pipeline
 - FR-53: Pull requests targeting main automatically generate a preview deployment and run build/test checks before merge
-- FR-54: On success, the pipeline deploys automatically to the Google Cloud VM over a secure connection
+- FR-54: On success, the pipeline deploys automatically to Cloudflare (Workers & Pages) and runs pending Supabase migrations over a secure connection
 
 ---
 
@@ -215,7 +216,7 @@ HTTPS for all REST API traffic; WebSocket (Socket.IO) for live price, prediction
 - NFR-1 (Performance): Live price updates must reach the user’s browser within about 1-2 seconds of the exchange publishing them (via WebSocket)
 - NFR-2 (Security): All sensitive data (passwords, API keys) must be hashed or encrypted at rest; all traffic served over HTTPS
 - NFR-3 (Reliability): Background prediction jobs run on a fixed schedule, independent of user traffic
-- NFR-4 (Scalability): Initial deployment targets a single small VM; the architecture should allow moving the database or backend to separate, larger instances later without a full rewrite
+- NFR-4 (Scalability): Initial deployment targets free-tier Cloudflare Pages/Workers and Supabase; the architecture should allow scaling tiers or moving services to larger instances later without a full rewrite
 - NFR-5 (Usability): Explanations must be written in plain, non-technical English
 - NFR-6 (Cost): Prefer free-tier data sources and APIs; keep paid AI usage within the free student allowance where possible; avoid unnecessary AI calls (see FR-25)
 - NFR-7 (Transparency): Every prediction must visibly state it is not guaranteed and not financial advice
@@ -233,37 +234,37 @@ None beyond those captured above; supporting design detail follows in the Append
 Four layers:
 
 1. Frontend (React) - chart view, dashboard, news feed, prediction cards, learning center, settings
-2. API layer (Python + FastAPI) - REST endpoints and WebSocket for live updates; handles auth, routing
-3. Service layer - indicator calculations, pattern/SMC detection, Fibonacci calculation, news sentiment scoring, AI orchestration (multi-agent pipeline), exchange data fetching (ccxt)
-4. Data layer - PostgreSQL + TimescaleDB (candles, users, predictions, outcomes), plus external APIs (exchanges, CoinGecko, CryptoPanic, NewsAPI, Glassnode, Alternative.me, LunarCrush, Gemini API)
+2. API layer (TypeScript + Hono on Cloudflare Workers) - REST endpoints, auth, and routing
+3. Service layer (TypeScript) - indicator calculations, pattern/SMC detection, Fibonacci calculation, news sentiment scoring, AI orchestration (multi-agent pipeline), exchange REST/WebSocket data fetching
+4. Data layer - Supabase PostgreSQL via Drizzle ORM (candles, users, predictions, outcomes), plus external APIs (exchanges, CoinGecko, CryptoPanic, NewsAPI, Glassnode, Alternative.me, LunarCrush, Gemini API)
 
-A separate background scheduler (APScheduler) runs independently of user requests: on a timer, it pulls new candle data, recomputes indicators/patterns/SMC zones, fetches fresh news, calls the AI pipeline, stores new predictions, and pushes live updates via Socket.IO.
+A background scheduler (Cloudflare Cron Triggers) runs independently of user requests: on a timer, it pulls new candle data, recomputes indicators/patterns/SMC zones, fetches fresh news, calls the AI pipeline, and stores new predictions.
 
 ## Appendix B: Technology Stack
 
 | Layer | Choice |
 | --- | --- |
-| Frontend | React |
+| Frontend | React (Vite + TypeScript) |
 | Charting | TradingView Lightweight Charts |
-| Backend | Python + FastAPI |
-| Real-time | Socket.IO |
-| Database | PostgreSQL + TimescaleDB |
-| Exchange connectivity | ccxt (any major exchange) |
-| Indicators | pandas-ta |
+| Backend | TypeScript + Hono (Cloudflare Workers) |
+| Real-time | Exchange public WebSockets + Workers SSE/polling |
+| Database | Supabase (PostgreSQL + Drizzle ORM) |
+| Exchange connectivity | Exchange REST/WebSocket APIs (Binance, KuCoin, etc.) |
+| Indicators | TypeScript (`technicalindicators` + custom SMC/Fibonacci) |
 | Market data | Exchange public APIs, CoinGecko |
 | News | CryptoPanic, NewsAPI |
 | On-chain / sentiment | Glassnode, Alternative.me Fear and Greed Index, LunarCrush |
 | AI reasoning | Gemini API (selectable), optional open-source model for lightweight tasks |
-| Hosting | Single Google Cloud Compute Engine VM (frontend + backend + database) |
-| Auth | Email/password (fastapi-users), Google OAuth, 2FA (pyotp, TOTP + email OTP) |
-| CI/CD | GitHub Actions (build/test/preview, deploy to VM via SSH) |
+| Hosting | Cloudflare Pages (frontend) + Cloudflare Workers (backend) + Supabase (DB) |
+| Auth | Email/password (Web Crypto / scrypt + JWT), Google OAuth, 2FA (TOTP + email OTP) |
+| CI/CD | GitHub Actions + Wrangler (build/test/preview, auto-deploy to Cloudflare) |
 
 ## Appendix C: Database Design (key tables)
 
 - users - id, email, password\_hash, auth\_provider, google\_id, is\_verified, two\_factor\_secret, two\_factor\_enabled, two\_factor\_method, created\_at
 - exchange\_api\_keys - id, user\_id, exchange\_name, api\_key\_encrypted, api\_secret\_encrypted, permission\_level, created\_at
 - watchlists - id, user\_id, symbol, added\_at
-- candles (TimescaleDB hypertable) - symbol, timeframe, timestamp, open, high, low, close, volume
+- candles (indexed by symbol, timeframe, timestamp) - symbol, timeframe, timestamp, open, high, low, close, volume
 - predictions - id, symbol, timeframe, direction, entry\_price, stop\_loss, risk\_reward\_ratio, confidence\_score, explanation\_text, ai\_model\_used, created\_at
 - prediction\_targets - id, prediction\_id, target\_order (1,2,3,...), target\_price, hit (bool), hit\_at
 - prediction\_outcomes - id, prediction\_id, hit\_stop\_loss, closed\_price, closed\_at, ai\_review\_text (post-outcome explanation)
@@ -274,17 +275,21 @@ A separate background scheduler (APScheduler) runs independently of user request
 ## Appendix D: Folder Structure (summary)
 
 ```
-trading-platform/
+candlemind/
+package.json (npm workspaces root — single shared node_modules/, `npm run dev`)
 backend/
-  app/
-    api/v1/ (auth, users, exchange_keys, predictions, market, news, alerts)
+  wrangler.toml, drizzle.config.ts
+  src/
+    routes/ (health, auth, users, exchange_keys, predictions, market, news, alerts, learn)
     services/ (indicators, patterns, smc, fibonacci, news, onchain, ai, exchange)
-    models/, schemas/, db/, websocket/, tasks/
-    main.py
+    db/ (client.ts, schema.ts), schemas/, types/
+    index.ts
 frontend/
-  app/ ((auth)/, dashboard/, chart/[symbol]/, predictions/, news/, learn/, settings/)
-  components/ (Chart, PredictionCard, NewsFeed, HeatMap, ChatPanel)
-  lib/ (api.ts, socket.ts)
+  public/ (_redirects)
+  src/
+    pages/ (auth, dashboard, chart, predictions, news, learn, settings)
+    components/ (Chart, PredictionCard, NewsFeed, HeatMap, ChatPanel)
+    lib/ (api.ts, ws.ts)
 ```
 
 ## Appendix E: AI Prediction Methodology
@@ -303,7 +308,7 @@ Each step can use the same underlying model (the user’s selected model, e.g. G
 
 - Market prediction is inherently uncertain; no model guarantees profitable outcomes. The platform must present predictions as analysis/decision support, not guaranteed advice.
 - Free-tier API rate limits may constrain how often predictions can be refreshed.
-- The free Google Cloud VM tier has limited CPU/RAM.
+- Free-tier Cloudflare Workers CPU limits and Supabase storage/connection quotas may constrain heavy workloads as usage grows.
 - Regulatory disclaimers may be required depending on jurisdiction.
 
 ## Appendix G: Future Enhancements (not in initial build)

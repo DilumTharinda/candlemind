@@ -1,0 +1,87 @@
+# API Reference
+
+Backend REST and WebSocket endpoints, grouped to match `backend/app/api/v1/`. All REST endpoints are served under `/api/v1`. All authenticated endpoints require a valid JWT access token in the `Authorization: Bearer <token>` header unless noted.
+
+## Health (`/api/v1/health`)
+| Method & Path | Purpose | Auth required |
+|---|---|---|
+| GET `/health` | Service health and PostgreSQL/TimescaleDB connectivity status | No |
+
+## Auth (`/api/v1/auth`)
+| Method & Path | Purpose | Auth required |
+|---|---|---|
+| POST `/auth/signup` | Create an account (email + password) | No |
+| POST `/auth/login` | Log in, returns access + refresh tokens | No |
+| POST `/auth/refresh` | Exchange a refresh token for a new access token | No (refresh token) |
+| POST `/auth/logout` | Invalidate the current refresh token | Yes |
+| GET `/auth/google` | Start Google OAuth sign-in | No |
+| GET `/auth/google/callback` | Google OAuth callback | No |
+| POST `/auth/2fa/enable` | Enable 2FA (TOTP or email OTP) | Yes |
+| POST `/auth/2fa/verify` | Verify a 2FA code at login | No (login flow) |
+
+## Users (`/api/v1/users`)
+| Method & Path | Purpose |
+|---|---|
+| GET `/users/me` | Get the current user's profile |
+| PATCH `/users/me` | Update profile/settings (incl. AI model selection, automation permissions) |
+
+## Exchange Keys (`/api/v1/exchange_keys`)
+| Method & Path | Purpose |
+|---|---|
+| GET `/exchange_keys` | List the user's linked exchange accounts |
+| POST `/exchange_keys` | Link a new exchange account (read-only); requires 2FA enabled |
+| DELETE `/exchange_keys/{id}` | Unlink an exchange account |
+| GET `/exchange_keys/{id}/positions` | Read the user's currently open positions (for monitoring/alerts, FR-40) |
+
+## Market (`/api/v1/market`)
+| Method & Path | Purpose |
+|---|---|
+| GET `/market/candles?symbol=&timeframe=` | Historical + recent OHLCV candles |
+| GET `/market/symbols` | List of supported coins/symbols |
+| GET `/market/heatmap` | Liquidation heat map data (FR-35) |
+| GET `/market/community-opinion?symbol=` | Aggregated community/market opinion (FR-36) |
+
+## Predictions (`/api/v1/predictions`)
+| Method & Path | Purpose |
+|---|---|
+| GET `/predictions/{symbol}/{timeframe}` | Get (or generate) the current AI prediction |
+| GET `/predictions/best-coins` | "Best coin(s) to trade" screening result (FR-16) |
+| GET `/predictions/{id}/why-not` | Explanation for why a coin/setup wasn't selected (FR-17) |
+| POST `/predictions/{id}/chat` | Send a message to the chat panel; may return a revised prediction (FR-23) |
+| GET `/predictions/history` | Track record / past predictions and outcomes (FR-43) |
+
+## News (`/api/v1/news`)
+| Method & Path | Purpose |
+|---|---|
+| GET `/news?symbol=` | News feed, optionally filtered by coin |
+| GET `/news/listings` | New listing/delisting news (FR-28) |
+
+## Alerts (`/api/v1/alerts`)
+| Method & Path | Purpose |
+|---|---|
+| GET `/alerts` | List the user's alerts |
+| POST `/alerts` | Create an alert (e.g. SL/target proximity) |
+| DELETE `/alerts/{id}` | Remove an alert |
+
+## Learn (`/api/v1/learn`)
+| Method & Path | Purpose |
+|---|---|
+| GET `/learn` | Full curriculum index |
+| GET `/learn/{lesson_slug}` | A single lesson's content |
+
+## WebSocket (Socket.IO)
+| Event | Direction | Purpose |
+|---|---|---|
+| `candle_update` | server -> client | Live price/candle tick for a subscribed symbol/timeframe |
+| `prediction_update` | server -> client | A new or revised prediction for a subscribed symbol |
+| `alert_triggered` | server -> client | An alert condition has fired |
+| `subscribe` | client -> server | Subscribe to a symbol/timeframe channel |
+| `unsubscribe` | client -> server | Unsubscribe from a channel |
+
+All WebSocket connections authenticate via the JWT access token passed at connection time.
+
+## Conventions
+- All timestamps are ISO 8601 UTC.
+- All monetary/price values are returned as strings to avoid floating-point precision issues (parse as `Decimal` client-side).
+- Error responses follow `{ "error": { "code": "...", "message": "..." } }`.
+- Every prediction response includes a disclaimer field stating it is not financial advice (NFR-7).

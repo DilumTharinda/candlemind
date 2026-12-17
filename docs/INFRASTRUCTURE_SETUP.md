@@ -37,7 +37,7 @@ This is a one-time setup guide, meant to be followed at the start of Phase 0. Wo
 5. Generate an SSH key pair locally and add the public key to the VM (via the Cloud Console or `gcloud`).
 6. SSH into the VM and install:
    - Python 3.11+ and `pip`
-   - Node.js (LTS) and `npm`
+   - Node.js 24 (LTS) and `npm`
    - PostgreSQL, then the TimescaleDB extension
    - `nginx` (to route `/api/...` to the backend and everything else to the frontend)
 7. Create the application database and a dedicated database user (not the Postgres superuser) for the backend to connect with.

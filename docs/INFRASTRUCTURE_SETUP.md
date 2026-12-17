@@ -1,103 +1,84 @@
 # Infrastructure Setup Guide
 
-This is a one-time setup guide, meant to be followed at the start of Phase 0. Work through each section in order.
+This is a one-time setup guide, meant to be followed at the start of Phase 0. All services below are **\$0 free-tier with no credit card required**.
 
 ---
 
 ## 1. GitHub Repository Setup
 
-1. Create a new GitHub repository (`candlemind`).
-2. Set the default branch to `main`.
-3. Enable **branch protection** on `main`:
+1. Create a GitHub repository (`candlemind`) with `main` as the default branch.
+2. Enable **branch protection** on `main`:
    - Require a pull request before merging.
-   - Require the CI build/test check to pass before merging.
-4. Create the base folder structure and commit it:
+   - Require `Backend Tests` and `Frontend Lint & Build` checks to pass.
+3. Base folder structure (npm workspaces monorepo with a single shared root `node_modules/`):
    ```
    candlemind/
+   ├── package.json     # npm workspaces root (`npm run dev` starts both)
    ├── docs/
-   ├── backend/
-   ├── frontend/
+   ├── backend/         # TypeScript + Hono (Cloudflare Workers)
+   ├── frontend/        # React + Vite (Cloudflare Pages)
    └── .github/workflows/
    ```
-5. Add a `.gitignore` covering: `node_modules/`, `.env`, `__pycache__/`, `.venv/`, build output folders.
-6. Create a `.env.example` file (committed) listing every environment variable name used by the project, with placeholder values — never commit a real `.env` file with real keys.
+4. Keep `.env` and `backend/.dev.vars` out of Git (`.gitignore` covers them); commit `.env.example` with placeholders only.
 
 ---
 
-## 2. Google Cloud Setup
+## 2. Supabase Database Setup (Free PostgreSQL)
 
-1. Create a new Google Cloud project (or use an existing one tied to your student account, being mindful of the free-tier eligibility rules).
-2. Enable billing (required even for the free tier, though you won't be charged within free limits) — set a billing budget alert as a safety net.
-3. Enable the **Compute Engine API**.
-4. Create a VM instance:
-   - Machine type: `e2-micro` (the "always free" eligible type).
-   - Region: one of the free-tier-eligible regions — `us-central1`, `us-west1`, or `us-east1`.
-   - Boot disk: Ubuntu LTS (e.g. 22.04), within the free 30GB standard persistent disk limit.
-   - Firewall: allow HTTP (80), HTTPS (443), and your backend's port (e.g. 8000) from the internet; keep SSH (22) restricted to your IP where possible.
-5. Generate an SSH key pair locally and add the public key to the VM (via the Cloud Console or `gcloud`).
-6. SSH into the VM and install:
-   - Python 3.11+ and `pip`
-   - Node.js 24 (LTS) and `npm`
-   - PostgreSQL, then the TimescaleDB extension
-   - `nginx` (to route `/api/...` to the backend and everything else to the frontend)
-7. Create the application database and a dedicated database user (not the Postgres superuser) for the backend to connect with.
-8. Reserve a **static external IP** for the VM so it doesn't change on restart, and (optional but recommended) point a domain name at it.
-9. Set up HTTPS — e.g. via `certbot`/Let's Encrypt through `nginx` — once you have a domain pointed at the VM's static IP.
+1. Sign up at [supabase.com](https://supabase.com) (free tier, no credit card).
+2. Create a new project (e.g. `candlemind`), choose a region close to your users, and save the database password.
+3. Open **Project Settings → Database → Connect**:
+   - Copy the **Transaction Pooler** URI (port `6543`) — use this as `DATABASE_URL` for Cloudflare Workers.
+   - Copy the **Project URL** (`SUPABASE_URL`) and **anon public key** (`SUPABASE_ANON_KEY`) from **Project Settings → API**.
 
 ---
 
-## 3. API Key & Account Setup
+## 3. Cloudflare Setup (Pages + Workers)
 
-Go through each of these and store the resulting keys only in your `.env` file (never committed) and as GitHub Actions secrets (for CI/CD use).
+1. Sign up at [dash.cloudflare.com](https://dash.cloudflare.com) (free tier, no credit card).
+2. Copy your **Account ID** from the right sidebar (`CLOUDFLARE_ACCOUNT_ID`).
+3. Create an API Token (**My Profile → API Tokens → Create Token**):
+   - Permissions: **Account → Workers Scripts → Edit** and **Account → Cloudflare Pages → Edit**.
+   - Save the token as `CLOUDFLARE_API_TOKEN` in GitHub Actions secrets.
+4. Create a **Cloudflare Pages** project (`Workers & Pages → Create → Pages → Connect to Git`):
+   - Repository: `candlemind`
+   - Production branch: `main`
+   - Root directory: *(leave blank / repo root, since `package-lock.json` lives at the root)*
+   - Build command: `npm run build`
+   - Build output directory: `frontend/dist`
+   - Environment variable: `NODE_VERSION=24` and `VITE_API_URL=https://candlemind-api.<your-subdomain>.workers.dev`
+5. Set **Cloudflare Workers runtime secrets** (once the Worker is deployed, either in Cloudflare Dashboard → Workers → `candlemind-api` → Settings → Variables & Secrets, or via `npx wrangler secret put`):
+   - `DATABASE_URL` (Supabase Transaction Pooler URI)
+   - `CORS_ORIGINS` (your Cloudflare Pages URL, e.g. `https://candlemind.pages.dev`)
+   - `JWT_SECRET`
+   - `EXCHANGE_KEY_ENCRYPTION_SECRET`
+   - Plus AI/news API keys as you reach Phases 5–6.
+
+---
+
+## 4. Local Development Requirements
+
+- **Node.js 24 (LTS)** and `npm`
+- **Docker** (optional, for local PostgreSQL via `docker compose up -d`)
+- Run `npm install` once at the repo root (`candlemind/`) to install dependencies into a single shared `node_modules/`.
+- Run `npm run dev` at the repo root to start both the backend Worker (`localhost:8787`) and the React frontend (`localhost:5173`) with one command.
+- For local Worker secrets, copy `.env.example` values into `backend/.dev.vars` (ignored by Git).
+
+---
+
+## 5. Third-Party API Keys (Phases 2, 5, 6)
 
 | Service | What it's for | How to get a key |
 |---|---|---|
-| **Gemini API** | Primary AI reasoning layer | Use your university student Gemini Pro offer account; generate an API key from Google AI Studio under that account |
-| **CoinGecko** | Coin metadata, market data | Free tier — sign up at coingecko.com/api, generate a free API key |
-| **CryptoPanic** | Crypto news feed | Free tier — sign up at cryptopanic.com, generate an API token from your account settings |
-| **NewsAPI** | Broader finance/world news | Free tier — sign up at newsapi.org, generate an API key |
-| **Glassnode** | On-chain data | Free tier — sign up at glassnode.com, generate an API key |
-| **Alternative.me Fear & Greed Index** | Market mood index | No key required — it's a fully open public endpoint |
-| **LunarCrush** | Social volume/sentiment | Free tier — sign up at lunarcrush.com, generate an API key |
-| **Binance / KuCoin / other exchanges** | Market data (public, no key needed) and, if a user links their account, read-only trading data | Market data needs no key. For a user's own linked account, *they* generate their own read-only API key on their exchange account and enter it in the app — the platform does not need its own exchange account for this |
-| **Google OAuth (Sign-In)** | Google login | Create OAuth 2.0 credentials in Google Cloud Console → APIs & Services → Credentials; add your domain/VM address as an authorized redirect URI |
-| **GitHub Actions secrets** | CI/CD deploy credentials | Store the VM's SSH private key, VM IP/hostname, and any production `.env` values as encrypted repository secrets under Settings → Secrets and variables → Actions |
+| **Gemini API** | Primary AI reasoning layer | Google AI Studio (student account) |
+| **CoinGecko** | Coin metadata, market data | Free tier at coingecko.com/api |
+| **CryptoPanic** | Crypto news feed | Free tier at cryptopanic.com |
+| **NewsAPI** | Broader finance/world news | Free tier at newsapi.org |
+| **Glassnode** | On-chain data | Free tier at glassnode.com |
+| **Alternative.me Fear & Greed Index** | Market mood index | No key required (public endpoint) |
+| **LunarCrush** | Social volume/sentiment | Free tier at lunarcrush.com |
+| **Google OAuth** | Google Sign-In (Phase 2) | Google Cloud Console → APIs & Services → Credentials |
 
 **Security notes:**
-- Store every key only in `.env` (local) or GitHub Actions secrets (CI) — never in code, never committed.
-- Any key a *user* supplies (their own exchange API key) must be encrypted before being stored in the `exchange_api_keys` table, using a server-side encryption key that is itself stored only as an environment variable/secret, never in the repo.
-- Rotate the Gemini key if the student-offer account's terms or access ever change (see `SRS.md` Appendix F — Risks).
-
----
-
-## 4. Environment Variables Template (`.env.example`)
-
-```
-# Database
-DATABASE_URL=postgresql://user:password@localhost:5432/candlemind
-
-# AI
-GEMINI_API_KEY=
-OPEN_SOURCE_MODEL_ENDPOINT=   # optional, if self-hosting a fallback model
-
-# Market/news/data APIs
-COINGECKO_API_KEY=
-CRYPTOPANIC_API_KEY=
-NEWSAPI_API_KEY=
-GLASSNODE_API_KEY=
-LUNARCRUSH_API_KEY=
-
-# Auth
-JWT_SECRET=
-GOOGLE_OAUTH_CLIENT_ID=
-GOOGLE_OAUTH_CLIENT_SECRET=
-
-# Encryption (for stored exchange API keys)
-EXCHANGE_KEY_ENCRYPTION_SECRET=
-
-# Deployment
-VM_HOST=
-VM_SSH_PRIVATE_KEY=
-```
-
-Once this file's real values are filled in on the VM (as an actual `.env`, not committed) and mirrored into GitHub Actions secrets for CI, Phase 0 of `DEVELOPMENT_ROADMAP.md` is unblocked.
+- Never commit `.env` or `backend/.dev.vars`.
+- User-supplied exchange API keys must always be read-only and encrypted at rest using `EXCHANGE_KEY_ENCRYPTION_SECRET`.

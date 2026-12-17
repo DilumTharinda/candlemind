@@ -19,15 +19,15 @@
 
 Tasks:
 
-- Follow `INFRASTRUCTURE_SETUP.md` in full: GitHub repo, Google Cloud VM, all third-party API keys/accounts.
-- Scaffold `backend/` (FastAPI, minimal "hello world" endpoint) and `frontend/` (React via Vite, default page).
-- Set up PostgreSQL + TimescaleDB on the VM; confirm connection from the backend.
-- Set up the basic CI/CD pipeline from `DEPLOYMENT.md` (build + deploy on push to `main`), even before there's real functionality to deploy.
+- Follow `INFRASTRUCTURE_SETUP.md` in full: GitHub repo, Cloudflare Pages & Workers, Supabase PostgreSQL, and third-party API keys/accounts.
+- Scaffold `backend/` (TypeScript + Hono on Cloudflare Workers, minimal root & `/api/v1/health` endpoints) and `frontend/` (React via Vite, default page).
+- Set up Supabase PostgreSQL; confirm connection from the backend `/api/v1/health` endpoint.
+- Set up the basic CI/CD pipeline from `DEPLOYMENT.md` (build + test + deploy on push to `main`), even before there's real functionality to deploy.
 
 Acceptance criteria:
 
-- Visiting the VM's public address shows the default React page.
-- The FastAPI backend responds to a health-check endpoint.
+- Visiting the Cloudflare Pages URL shows the default React page.
+- The Cloudflare Workers backend responds to `/api/v1/health` with `"database": "connected"`.
 - Pushing to `main` triggers an automatic deploy that succeeds.
 
 ---
@@ -38,7 +38,7 @@ Acceptance criteria:
 
 Tasks:
 
-- Implement email + password signup/login (`fastapi-users`, bcrypt/argon2 hashing).
+- Implement email + password signup/login in Hono (TypeScript, Web Crypto / scrypt password hashing).
 - Implement JWT access + refresh token flow.
 - Build basic frontend login/signup pages.
 - Add the `users` table (see `DATABASE_SCHEMA.md`).
@@ -54,7 +54,7 @@ Acceptance criteria: a user can sign up, log in, log out, and stay logged in acr
 Tasks:
 
 - Add Google OAuth sign-in, linking by email to an existing account where applicable.
-- Add TOTP-based 2FA (`pyotp`) and email-OTP 2FA as a user-selectable option.
+- Add TOTP-based 2FA (`otpauth`) and email-OTP 2FA as a user-selectable option.
 - Enforce: 2FA required before an exchange API key can be linked (relevant once Phase 9 exists — just add the check now).
 
 Acceptance criteria: a user can enable either 2FA method and is prompted for it at login once enabled.
@@ -67,8 +67,8 @@ Acceptance criteria: a user can enable either 2FA method and is prompted for it 
 
 Tasks:
 
-- Backend: pull live + historical candles from exchange public APIs via `ccxt`; store in the `candles` TimescaleDB hypertable.
-- Backend: WebSocket (Socket.IO) channel streaming live price updates.
+- Backend: pull historical + recent candles from exchange public REST APIs; store in the Supabase `candles` table.
+- Frontend: connect to exchange public WebSockets for live 1–2s price updates.
 - Frontend: integrate TradingView Lightweight Charts; wire up the WebSocket feed.
 - Frontend: full timeframe switcher (the complete TradingView-style range, not a fixed shortlist).
 - Frontend: manual drawing tools (trendlines, channels, Fibonacci, Gann) and the full indicator toggle set (EMA, RSI, MACD, ADX, Bollinger Bands, Ichimoku, Stochastic, CCI, Williams %R, ATR, Keltner Channels, OBV, VWAP, Volume Profile, Elliott Wave tools, pivot points).
@@ -83,7 +83,7 @@ Acceptance criteria: a logged-in user can open a live chart for any supported co
 
 Tasks:
 
-- Build the `services/indicators/` module (pandas-ta wrappers).
+- Build the `backend/src/services/indicators/` module (TypeScript `technicalindicators` wrappers).
 - Build `services/patterns/` (chart pattern + candlestick pattern detection).
 - Build `services/smc/` (order blocks, break of structure, supply/demand zones, Wyckoff phase).
 - Build `services/fibonacci/` (retracement level calculator).
@@ -163,7 +163,7 @@ Acceptance criteria: a prediction that has run its course shows up in the track 
 
 Tasks:
 
-- Build exchange API key linking (any ccxt-supported exchange), encrypted at rest, read-only by default.
+- Build exchange API key linking (major supported exchanges via REST API + Web Crypto HMAC signing), encrypted at rest, read-only by default.
 - Pull the user's open positions from the linked exchange.
 - Build alerting/analysis on open positions (price nearing SL/target, changed conditions) — using the Phase 6/7 AI pipeline, not a separate system.
 

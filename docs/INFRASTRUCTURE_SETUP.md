@@ -9,7 +9,7 @@ This is a one-time setup guide, meant to be followed at the start of Phase 0. Al
 1. Create a GitHub repository (`candlemind`) with `main` as the default branch.
 2. Enable **branch protection** on `main`:
    - Require a pull request before merging.
-   - Require `Backend Typecheck & Tests` and `Frontend Lint & Build` checks to pass.
+   - Require `Backend Tests` and `Frontend Lint & Build` checks to pass.
 3. Base folder structure (npm workspaces monorepo with a single shared root `node_modules/`):
    ```
    candlemind/

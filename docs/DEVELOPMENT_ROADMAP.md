@@ -66,17 +66,19 @@ Acceptance criteria:
 
 ---
 
-## Phase 3 — UI Design System, Dark/Light Theme & App Shell
+## Phase 3 — UI Design System, Dark/Light Theme & App Shell *(Completed)*
 
 **Depends on:** Phase 2.
+**Status:** Completed (Dark/Light RGB theme system defaulting to Dark Mode, Settings-only theme switcher, CandleMind brand mark, full-width scrolling candlestick animation, responsive `AppShell`, and upgraded split-screen auth, dashboard, settings, and home pages).
 
 Tasks:
 
-- Set up Dark and Light theme system (`ThemeContext`, Tailwind `darkMode: "class"`, CSS custom properties, persisted in `localStorage`) ready for TradingView Lightweight Charts dynamic theming in Phase 4.
-- Build CandleMind brand mark (`CandleMindLogo`), `ThemeToggle`, and shared `AppShell` layout (compact left icon navigation rail, top bar with search placeholder, theme toggle, user avatar menu, and responsive mobile nav).
-- Upgrade all existing pages (`LoginPage`, `SignupPage`, `AuthCallbackPage`, `DashboardPage`, `SettingsPage`, `HomePage`) to the split-screen auth and card-based dashboard aesthetic in both Dark and Light modes, keeping honest empty states for upcoming phases and NFR-7 disclaimers.
+- [x] Set up Dark and Light theme system (`ThemeContext`, Tailwind `darkMode: "class"`, CSS custom properties, persisted in `localStorage`) ready for TradingView Lightweight Charts dynamic theming in Phase 4.
+- [x] Build CandleMind brand mark (`CandleMindLogo`), minimalist scrolling `CandlestickGraphic`, and shared `AppShell` layout (compact left icon navigation rail, top bar with search pill, user avatar menu, and responsive mobile nav).
+- [x] Upgrade all existing pages (`LoginPage`, `SignupPage`, `AuthCallbackPage`, `DashboardPage`, `SettingsPage`, `HomePage`) to the split-screen auth and card-based dashboard aesthetic in both Dark and Light modes, keeping honest empty states for upcoming phases and NFR-7 disclaimers.
 
-Acceptance criteria: all existing pages render cleanly in both Dark and Light themes, theme preference persists across page reloads, and navigation/auth/2FA flows continue working on desktop and mobile browsers.
+Acceptance criteria:
+- [x] All existing pages render cleanly in both Dark and Light themes, theme preference persists across page reloads, and navigation/auth/2FA flows continue working on desktop and mobile browsers.
 
 ---
 

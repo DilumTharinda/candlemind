@@ -61,9 +61,14 @@ jobs:
       - name: Install workspace dependencies
         run: npm ci
 
-      - name: Run Supabase DB migrations (if DATABASE_URL is set)
+      - name: Run Supabase DB migrations (when migrations exist)
         if: env.DATABASE_URL != ''
-        run: npm run db:migrate
+        run: |
+          if [ -f "backend/drizzle/meta/_journal.json" ]; then
+            npm run db:migrate
+          else
+            echo "No Drizzle migrations found yet — skipping."
+          fi
 
       - name: Build frontend and deploy unified Cloudflare Worker
         run: |

@@ -1,5 +1,11 @@
 # CandleMind — AI-Assisted Trading Analysis Platform
 
+[![CI](https://github.com/DilumTharinda/candlemind/actions/workflows/ci.yml/badge.svg)](https://github.com/DilumTharinda/candlemind/actions/workflows/ci.yml)
+[![PR Preview](https://github.com/DilumTharinda/candlemind/actions/workflows/preview.yml/badge.svg)](https://github.com/DilumTharinda/candlemind/actions/workflows/preview.yml)
+[![Production Deploy](https://github.com/DilumTharinda/candlemind/actions/workflows/deploy.yml/badge.svg)](https://github.com/DilumTharinda/candlemind/actions/workflows/deploy.yml)
+
+**Live App:** [https://candlemind.official-web-site.workers.dev](https://candlemind.official-web-site.workers.dev) · **API Health:** [`/api/v1/health`](https://candlemind.official-web-site.workers.dev/api/v1/health)
+
 ## What this is
 
 **CandleMind** is a web-based trading analysis platform combining TradingView-style manual charting with an AI assistant that analyzes charts, news, and fundamentals to produce decision-support trade predictions (entry, stop loss, one or more profit targets, risk/reward ratio). It links to major crypto exchanges for reference and optional open-trade monitoring. It does **not** place trades automatically — all execution is manual, by the user, in their own exchange app.

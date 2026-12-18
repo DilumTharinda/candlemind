@@ -38,5 +38,23 @@ export const refresh_tokens = pgTable(
   (table) => [index("refresh_tokens_user_id_idx").on(table.user_id)]
 );
 
+export const email_otp_codes = pgTable(
+  "email_otp_codes",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    user_id: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    code_hash: text("code_hash").notNull(),
+    purpose: text("purpose").notNull(), // "2fa_setup" | "2fa_login" | "2fa_disable"
+    expires_at: timestamp("expires_at", { withTimezone: true }).notNull(),
+    created_at: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [index("email_otp_codes_user_id_idx").on(table.user_id)]
+);
+
 export type UserRow = typeof users.$inferSelect;
 export type RefreshTokenRow = typeof refresh_tokens.$inferSelect;
+export type EmailOtpCodeRow = typeof email_otp_codes.$inferSelect;

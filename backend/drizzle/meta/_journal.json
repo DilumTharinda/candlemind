@@ -15,6 +15,13 @@
       "when": 1797585299784,
       "tag": "0001_grant_service_role_and_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797590506581,
+      "tag": "0002_melted_cargill",
+      "breakpoints": true
     }
   ]
 }

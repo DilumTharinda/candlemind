@@ -99,19 +99,22 @@ Acceptance criteria:
 
 ---
 
-## Phase 5 — Indicator, Pattern & SMC Engine (service layer only, no AI yet)
+## Phase 5 — Indicator, Pattern & SMC Engine (service layer + live Signals Drawer, no AI yet) — ✅ Completed
 
 **Depends on:** Phase 4.
 
 Tasks:
 
-- Build the `backend/src/services/indicators/` module (TypeScript `technicalindicators` wrappers).
-- Build `services/patterns/` (chart pattern + candlestick pattern detection).
-- Build `services/smc/` (order blocks, break of structure, supply/demand zones, Wyckoff phase).
-- Build `services/fibonacci/` (retracement level calculator).
-- Expose these as an internal API the AI layer will call in Phase 7 — test them directly first with known historical data to confirm correctness, independent of any AI.
+- [x] Build `backend/src/services/indicators/` (full server-side indicator suite, TradingView-style Technical Rating gauge, RSI/MACD divergence detector, and Market Regime & Volatility classifier — FR-19 prep).
+- [x] Build `backend/src/services/patterns/` (candlestick pattern + chart pattern detection with confidence & bias).
+- [x] Build `backend/src/services/smc/` (BOS, CHoCH, Bullish/Bearish Order Blocks, Fair Value Gaps, clustered S/R zones, liquidity sweeps, and Wyckoff phase).
+- [x] Build `backend/src/services/fibonacci/` (swing-based retracement levels, Golden Pocket check, and extension targets).
+- [x] Build `backend/src/services/signals/` (unified `TechnicalSignalsReport` aggregator, Multi-Timeframe Alignment matrix across `15m`/`1h`/`4h`/`1d` — FR-18 prep, and deterministic structural SL/TP candidate framing — FR-15 prep).
+- [x] Expose `GET /api/v1/market/signals` and `GET /api/v1/market/mtf-alignment` + unit tests (`backend/tests/signals.test.ts`) proving correctness on known OHLCV fixtures independent of any AI.
+- [x] Frontend: add collapsible **Signals Drawer** on `ChartPage` with Technical Rating gauge, MTF alignment grid, patterns/divergences, and 1-click real backend SMC Order Block / FVG overlay on the chart.
 
-Acceptance criteria: given a symbol + timeframe, the backend can return a structured JSON object of all computed signals (indicator values, detected patterns, SMC zones, Fibonacci levels) with no AI call involved.
+Acceptance criteria:
+- [x] Given a symbol + timeframe, the backend returns a verified structured JSON object of all computed signals (indicators, divergences, patterns, SMC zones, Fibonacci levels, MTF alignment, regime, and structural SL/TP candidates) with no AI call involved, and the user can inspect them live in the Chart Signals Drawer.
 
 ---
 

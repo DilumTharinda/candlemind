@@ -10,8 +10,8 @@
     "frontend"
   ],
   "scripts": {
-    "dev": "concurrently -n backend,frontend -c blue,green \"npm run dev -w backend\" \"npm run dev -w frontend\"",
-    "dev:backend": "npm run dev -w backend",
+    "dev": "concurrently -n backend,frontend -c blue,green \"npm run dev:backend\" \"npm run dev:frontend\"",
+    "dev:backend": "wrangler dev --port 8787",
     "dev:frontend": "npm run dev -w frontend",
     "typecheck": "npm run typecheck -w backend",
     "test": "npm test -w backend",

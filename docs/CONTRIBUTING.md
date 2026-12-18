@@ -5,7 +5,7 @@ This applies equally to a human contributor and to Google Antigravity working on
 ## Branching
 
 - `main` is always deployable. Never commit directly to it (branch protection enforces this).
-- Branch naming: `phase-<n>-<short-description>`, e.g. `phase-3-manual-charting`.
+- Branch naming: `phase-<n>-<short-description>`, e.g. `phase-4-manual-charting`.
 - One phase (or one clearly-scoped task within a phase) per pull request where practical — keep PRs reviewable.
 
 ## Commits
@@ -52,7 +52,7 @@ This applies equally to a human contributor and to Google Antigravity working on
 
 ## Testing expectations
 
-- Indicator, pattern, and SMC detection logic needs unit tests against known historical data with known expected output (see `DEVELOPMENT_ROADMAP.md` Phase 12) — these are the easiest bugs to introduce silently and the hardest to notice without a fixed-answer test.
+- Indicator, pattern, and SMC detection logic needs unit tests against known historical data with known expected output (see `DEVELOPMENT_ROADMAP.md` Phase 13) — these are the easiest bugs to introduce silently and the hardest to notice without a fixed-answer test.
 - Auth and 2FA flows need tests covering both the happy path and expired/invalid token cases.
 
 ## Questions or ambiguity

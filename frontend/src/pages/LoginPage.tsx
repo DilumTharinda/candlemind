@@ -1,6 +1,8 @@
 import { useState, type FormEvent } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 
+import { CandleMindLogo } from "../components/CandleMindLogo";
+import { CandlestickGraphic } from "../components/CandlestickGraphic";
 import { useAuth } from "../context/AuthContext";
 import { ApiError, getGoogleAuthUrl } from "../lib/api";
 
@@ -93,151 +95,201 @@ export function LoginPage() {
   }
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-6">
-      <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-8 shadow-lg">
-        <div className="mb-6">
-          <Link
-            to="/"
-            className="text-xs font-semibold uppercase tracking-wider text-emerald-400"
-          >
-            CandleMind
+    <div className="grid min-h-screen grid-cols-1 bg-auth-form text-ink lg:grid-cols-12">
+      {/* Left Brand Panel */}
+      <aside className="hidden flex-col justify-between overflow-hidden border-r border-subtle bg-auth-panel py-10 lg:col-span-5 lg:flex">
+        <div className="px-10">
+          <Link to="/">
+            <CandleMindLogo />
           </Link>
-          <h1 className="mt-2 text-2xl font-bold text-white">
-            {pending2FA ? "Two-Factor Verification" : "Sign in"}
-          </h1>
-          <p className="mt-1 text-sm text-slate-400">
-            {pending2FA
-              ? pending2FA.message
-              : "Enter your email and password or continue with Google."}
-          </p>
         </div>
 
-        {error && (
-          <div className="mb-4 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-sm text-rose-200">
-            {error}
+        <div className="my-auto flex flex-col gap-10 py-8">
+          <div className="px-10">
+            <h2 className="text-4xl font-bold leading-tight tracking-tight text-ink">
+              Clarity before
+              <br />
+              you trade.
+            </h2>
+            <p className="mt-4 max-w-sm text-sm leading-relaxed text-ink-secondary">
+              AI-assisted analysis for manual traders who want the full picture
+              — charts, news, and fundamentals in one place.
+            </p>
           </div>
-        )}
 
-        {pending2FA ? (
-          <form onSubmit={handle2FASubmit} className="space-y-4">
-            <div>
-              <label
-                htmlFor="otp-code"
-                className="block text-sm font-medium text-slate-300"
-              >
-                6-digit verification code
-              </label>
-              <input
-                id="otp-code"
-                type="text"
-                inputMode="numeric"
-                maxLength={6}
-                required
-                autoFocus
-                value={otpCode}
-                onChange={(e) =>
-                  setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))
-                }
-                placeholder="123456"
-                className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-center text-lg tracking-widest text-white placeholder-slate-600 focus:border-emerald-500 focus:outline-none"
-              />
+          <CandlestickGraphic />
+        </div>
+
+        <div className="px-10">
+          <div className="rounded-xl border border-subtle bg-surface p-5 shadow-sm dark:shadow-none">
+            <p className="text-base font-bold text-emerald-600 dark:text-emerald-400">
+              Transparent by design
+            </p>
+            <p className="mt-1 text-xs text-ink-secondary">
+              Every prediction is permanently logged and explained in plain
+              English — decision support only, never financial advice.
+            </p>
+          </div>
+        </div>
+      </aside>
+
+      {/* Right Form Panel */}
+      <main className="relative flex flex-col justify-center bg-auth-form px-5 py-16 sm:px-10 lg:col-span-7 lg:py-12">
+        <div className="mb-8 flex justify-center lg:hidden">
+          <Link to="/">
+            <CandleMindLogo />
+          </Link>
+        </div>
+
+        <div className="mx-auto w-full max-w-sm">
+          <div className="mb-8 text-center">
+            <h1 className="text-2xl font-bold tracking-tight text-ink">
+              {pending2FA ? "Two-Factor Verification" : "Welcome back"}
+            </h1>
+            <p className="mt-1.5 text-sm text-ink-secondary">
+              {pending2FA
+                ? pending2FA.message
+                : "Log in to continue to CandleMind"}
+            </p>
+          </div>
+
+          {error && (
+            <div className="mb-5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-sm text-rose-500 dark:text-rose-200">
+              {error}
             </div>
+          )}
 
-            <button
-              type="submit"
-              disabled={submitting || otpCode.length !== 6}
-              className="w-full rounded-lg bg-emerald-500 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {submitting ? "Verifying..." : "Verify & Sign In"}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setPending2FA(null);
-                setOtpCode("");
-                setError(null);
-              }}
-              className="w-full text-center text-xs text-slate-400 hover:text-slate-200"
-            >
-              Back to sign in
-            </button>
-          </form>
-        ) : (
-          <>
-            <a
-              href={getGoogleAuthUrl()}
-              className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700 bg-slate-950 py-2.5 text-sm font-semibold text-white transition hover:border-slate-500 hover:bg-slate-900"
-            >
-              Continue with Google
-            </a>
-
-            <div className="my-5 flex items-center gap-3">
-              <div className="h-px flex-1 bg-slate-800" />
-              <span className="text-xs uppercase text-slate-500">or</span>
-              <div className="h-px flex-1 bg-slate-800" />
-            </div>
-
-            <form onSubmit={handleLoginSubmit} className="space-y-4">
+          {pending2FA ? (
+            <form onSubmit={handle2FASubmit} className="space-y-4">
               <div>
                 <label
-                  htmlFor="email"
-                  className="block text-sm font-medium text-slate-300"
+                  htmlFor="otp-code"
+                  className="block text-xs font-medium text-ink-secondary"
                 >
-                  Email address
+                  6-digit verification code
                 </label>
                 <input
-                  id="email"
-                  type="email"
+                  id="otp-code"
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
                   required
-                  autoComplete="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@example.com"
-                  className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="password"
-                  className="block text-sm font-medium text-slate-300"
-                >
-                  Password
-                </label>
-                <input
-                  id="password"
-                  type="password"
-                  required
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter your password"
-                  className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+                  autoFocus
+                  value={otpCode}
+                  onChange={(e) =>
+                    setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))
+                  }
+                  placeholder="123456"
+                  className="mt-1.5 w-full rounded-lg border border-subtle bg-surface px-3.5 py-2.5 text-center text-lg tracking-widest text-ink placeholder-ink-muted focus:border-brand focus:outline-none"
                 />
               </div>
 
               <button
                 type="submit"
-                disabled={submitting}
-                className="w-full rounded-lg bg-emerald-500 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"
+                disabled={submitting || otpCode.length !== 6}
+                className="w-full rounded-lg bg-brand py-2.5 text-sm font-semibold text-brand-fg transition hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-60"
               >
-                {submitting ? "Signing in..." : "Sign In"}
+                {submitting ? "Verifying..." : "Verify & Log in"}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setPending2FA(null);
+                  setOtpCode("");
+                  setError(null);
+                }}
+                className="w-full text-center text-xs text-ink-secondary hover:text-ink"
+              >
+                Back to log in
               </button>
             </form>
+          ) : (
+            <>
+              <form onSubmit={handleLoginSubmit} className="space-y-4">
+                <div>
+                  <label
+                    htmlFor="email"
+                    className="block text-xs font-medium text-ink-secondary"
+                  >
+                    Email
+                  </label>
+                  <input
+                    id="email"
+                    type="email"
+                    required
+                    autoComplete="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    className="mt-1.5 w-full rounded-lg border border-subtle bg-surface px-3.5 py-2.5 text-sm text-ink placeholder-ink-muted focus:border-brand focus:outline-none"
+                  />
+                </div>
 
-            <p className="mt-6 text-center text-sm text-slate-400">
-              New to CandleMind?{" "}
-              <Link
-                to="/signup"
-                className="font-medium text-emerald-400 hover:text-emerald-300"
+                <div>
+                  <label
+                    htmlFor="password"
+                    className="block text-xs font-medium text-ink-secondary"
+                  >
+                    Password
+                  </label>
+                  <input
+                    id="password"
+                    type="password"
+                    required
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••••••"
+                    className="mt-1.5 w-full rounded-lg border border-subtle bg-surface px-3.5 py-2.5 text-sm text-ink placeholder-ink-muted focus:border-brand focus:outline-none"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full rounded-lg bg-brand py-2.5 text-sm font-semibold text-brand-fg transition hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {submitting ? "Logging in..." : "Log in"}
+                </button>
+              </form>
+
+              <div className="my-5 flex items-center gap-3">
+                <div className="h-px flex-1 bg-subtle" />
+                <span className="text-xs text-ink-muted">or</span>
+                <div className="h-px flex-1 bg-subtle" />
+              </div>
+
+              <a
+                href={getGoogleAuthUrl()}
+                className="flex w-full items-center justify-center gap-2.5 rounded-lg border border-subtle bg-surface py-2.5 text-sm font-medium text-ink transition hover:border-brand/60 hover:bg-surface-muted"
               >
-                Create an account
-              </Link>
-            </p>
-          </>
-        )}
-      </div>
-    </main>
+                <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    fill="currentColor"
+                    d="M21.35 11.1h-9.18v2.92h5.27c-.23 1.48-1.71 4.34-5.27 4.34-3.17 0-5.76-2.62-5.76-5.86s2.59-5.86 5.76-5.86c1.81 0 3.02.77 3.71 1.43l2.53-2.44C16.78 4.12 14.68 3.2 12.17 3.2 7.21 3.2 3.2 7.21 3.2 12.5s4.01 9.3 8.97 9.3c5.18 0 8.61-3.64 8.61-8.77 0-.59-.06-1.04-.14-1.48l.71-.45Z"
+                  />
+                </svg>
+                Continue with Google
+              </a>
+
+              <p className="mt-4 text-center text-[11px] text-ink-muted">
+                Two-factor authentication may be requested after signing in.
+              </p>
+
+              <p className="mt-6 text-center text-xs text-ink-secondary">
+                Don&apos;t have an account?{" "}
+                <Link
+                  to="/signup"
+                  className="font-semibold text-brand-text hover:underline"
+                >
+                  Sign up
+                </Link>
+              </p>
+            </>
+          )}
+        </div>
+      </main>
+    </div>
   );
 }

@@ -1,95 +1,164 @@
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 
+import { AppShell } from "../components/AppShell";
 import { useAuth } from "../context/AuthContext";
 
 export function DashboardPage() {
-  const { user, logout } = useAuth();
-  const navigate = useNavigate();
-
-  async function handleLogout() {
-    await logout();
-    navigate("/login", { replace: true });
-  }
+  const { user } = useAuth();
 
   return (
-    <div className="min-h-screen">
-      <header className="border-b border-slate-800 bg-slate-900/70">
-        <div className="mx-auto flex max-w-5xl items-center justify-between px-6 py-4">
-          <span className="text-lg font-bold tracking-tight text-white">
-            CandleMind
-          </span>
-          <div className="flex items-center gap-4">
+    <AppShell title="Dashboard">
+      {/* Top 4 KPI Cards */}
+      <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-xl border border-subtle bg-surface p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-none">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+            Open Predictions
+          </p>
+          <p className="mt-2 text-2xl font-bold text-ink">0</p>
+          <p className="mt-1 text-xs text-ink-muted">
+            AI predictions launch in Phase 7
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-subtle bg-surface p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-none">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+            30D Hit Rate
+          </p>
+          <p className="mt-2 text-2xl font-bold text-emerald-600 dark:text-emerald-400">
+            —
+          </p>
+          <p className="mt-1 text-xs text-ink-muted">
+            Track record launches in Phase 9
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-subtle bg-surface p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-none">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+            Account Security
+          </p>
+          <p
+            className={`mt-2 text-xl font-bold ${
+              user?.two_factor_enabled
+                ? "text-emerald-600 dark:text-emerald-400"
+                : "text-brand-text"
+            }`}
+          >
+            {user?.two_factor_enabled ? "2FA Active" : "2FA Off"}
+          </p>
+          <p className="mt-1 text-xs text-ink-muted">
             <Link
               to="/settings"
-              className="text-sm font-medium text-slate-300 hover:text-emerald-300"
-            >
-              Security Settings
-            </Link>
-            <span className="hidden text-sm text-slate-400 sm:inline">
-              {user?.email}
-            </span>
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="rounded-lg border border-slate-700 bg-slate-800 px-3.5 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-slate-500 hover:text-white"
-            >
-              Sign Out
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <main className="mx-auto max-w-5xl px-6 py-10">
-        <h1 className="text-2xl font-bold text-white">Welcome back</h1>
-        <p className="mt-2 text-sm text-slate-400">
-          You are signed in as{" "}
-          <span className="font-medium text-slate-200">{user?.email}</span>.
-          Your session stays active across page refreshes via refresh tokens.
-        </p>
-
-        <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5">
-            <p className="text-xs font-medium uppercase tracking-wider text-slate-400">
-              Sign-in Method
-            </p>
-            <p className="mt-1 text-base font-semibold capitalize text-white">
-              {user?.auth_provider}
-            </p>
-          </div>
-
-          <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5">
-            <p className="text-xs font-medium uppercase tracking-wider text-slate-400">
-              Two-Factor Auth
-            </p>
-            <p
-              className={`mt-1 text-base font-semibold ${
-                user?.two_factor_enabled ? "text-emerald-400" : "text-amber-300"
-              }`}
+              className="font-medium text-brand-text hover:underline"
             >
               {user?.two_factor_enabled
-                ? user.two_factor_method === "totp"
-                  ? "Enabled (Authenticator)"
-                  : "Enabled (Email OTP)"
-                : "Not enabled"}
-            </p>
-            <Link
-              to="/settings"
-              className="mt-2 inline-block text-xs font-medium text-emerald-400 hover:text-emerald-300"
-            >
-              Manage 2FA →
+                ? `${user.two_factor_method === "totp" ? "Authenticator App" : "Email OTP"} · Manage →`
+                : "Enable 2FA in Settings →"}
             </Link>
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-subtle bg-surface p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-none">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+            Linked Exchanges
+          </p>
+          <p className="mt-2 text-xl font-bold text-ink">None yet</p>
+          <p className="mt-1 text-xs text-ink-muted">
+            Read-only linking in Phase 10
+          </p>
+        </div>
+      </section>
+
+      {/* Main 2-Column Workspace Grid */}
+      <section className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-12">
+        {/* Left: Best Coins to Trade */}
+        <div className="flex flex-col justify-between rounded-xl border border-subtle bg-surface p-6 lg:col-span-7">
+          <div>
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-base font-semibold text-ink">
+                  Best Coins to Trade
+                </h2>
+                <p className="mt-0.5 text-xs text-ink-muted">
+                  Screened across technicals, fundamentals, and news sentiment
+                </p>
+              </div>
+              <span className="rounded-full border border-subtle bg-surface-muted px-2.5 py-1 text-[11px] font-medium text-ink-secondary">
+                Phase 8
+              </span>
+            </div>
+
+            <div className="mt-6 rounded-lg border border-dashed border-subtle bg-surface-muted/40 px-5 py-10 text-center">
+              <p className="text-sm font-medium text-ink">
+                Market screener not enabled yet
+              </p>
+              <p className="mt-1 text-xs text-ink-secondary">
+                Live candlestick charts arrive next in Phase 4, followed by
+                computed technical signals and AI market screening.
+              </p>
+            </div>
           </div>
 
-          <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5">
-            <p className="text-xs font-medium uppercase tracking-wider text-slate-400">
-              Trading Mode
+          <p className="mt-5 text-[11px] text-ink-muted">
+            Not financial advice — decision support only
+          </p>
+        </div>
+
+        {/* Right: Watchlist + Recent News */}
+        <div className="flex flex-col gap-5 lg:col-span-5">
+          <div className="rounded-xl border border-subtle bg-surface p-6">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-semibold text-ink">Watchlist</h2>
+              <span className="rounded-full border border-subtle bg-surface-muted px-2.5 py-1 text-[11px] font-medium text-ink-secondary">
+                Phase 4
+              </span>
+            </div>
+            <p className="mt-4 text-xs text-ink-secondary">
+              Your pinned pairs (BTC/USDT, ETH/USDT, SOL/USDT) with live
+              exchange price ticks will appear here once Phase 4 charting is
+              connected.
             </p>
-            <p className="mt-1 text-base font-semibold text-emerald-400">
-              Analysis Only (No Auto-Trading)
+          </div>
+
+          <div className="rounded-xl border border-subtle bg-surface p-6">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-semibold text-ink">Recent News</h2>
+              <span className="rounded-full border border-subtle bg-surface-muted px-2.5 py-1 text-[11px] font-medium text-ink-secondary">
+                Phase 6
+              </span>
+            </div>
+            <p className="mt-4 text-xs text-ink-secondary">
+              Sentiment-scored crypto headlines and new listing/delisting alerts
+              will stream here in Phase 6.
             </p>
           </div>
         </div>
-      </main>
-    </div>
+      </section>
+
+      {/* Bottom: Monitored Open Trades */}
+      <section className="mt-5 rounded-xl border border-subtle bg-surface p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-ink">
+              Monitored Open Trades
+            </h2>
+            <p className="mt-0.5 text-xs text-ink-muted">
+              From your linked, read-only exchange accounts — alerts only, no
+              auto-trading
+            </p>
+          </div>
+          <span className="rounded-full border border-subtle bg-surface-muted px-2.5 py-1 text-[11px] font-medium text-ink-secondary">
+            Phase 10
+          </span>
+        </div>
+
+        <div className="mt-5 rounded-lg border border-dashed border-subtle bg-surface-muted/40 px-5 py-7 text-center">
+          <p className="text-xs text-ink-secondary">
+            No exchange accounts linked yet. Signed in as{" "}
+            <span className="font-semibold text-ink">{user?.email}</span> (
+            {user?.auth_provider}).
+          </p>
+        </div>
+      </section>
+    </AppShell>
   );
 }

@@ -1,0 +1,361 @@
+import { useState, type ReactNode } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+
+import { useAuth } from "../context/AuthContext";
+import { CandleMindLogo } from "./CandleMindLogo";
+
+interface AppShellProps {
+  title: string;
+  children: ReactNode;
+}
+
+interface NavItem {
+  label: string;
+  to?: string;
+  phaseHint?: string;
+  icon: ReactNode;
+}
+
+const NAV_ITEMS: NavItem[] = [
+  {
+    label: "Dashboard",
+    to: "/dashboard",
+    icon: (
+      <svg
+        width="18"
+        height="18"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <rect x="3" y="3" width="18" height="18" rx="3" />
+        <path d="M9 9h6v6H9z" />
+      </svg>
+    ),
+  },
+  {
+    label: "Charts",
+    phaseHint: "Phase 4",
+    icon: (
+      <svg
+        width="18"
+        height="18"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M3 3v18h18" />
+        <path d="m19 9-5 5-4-4-3 3" />
+      </svg>
+    ),
+  },
+  {
+    label: "Screener",
+    phaseHint: "Phase 8",
+    icon: (
+      <svg
+        width="18"
+        height="18"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <circle cx="11" cy="11" r="8" />
+        <path d="m21 21-4.3-4.3" />
+      </svg>
+    ),
+  },
+  {
+    label: "News",
+    phaseHint: "Phase 6",
+    icon: (
+      <svg
+        width="18"
+        height="18"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2" />
+        <path d="M18 14h-8" />
+        <path d="M15 18h-5" />
+        <path d="M10 6h8v4h-8V6Z" />
+      </svg>
+    ),
+  },
+  {
+    label: "Track Record",
+    phaseHint: "Phase 9",
+    icon: (
+      <svg
+        width="18"
+        height="18"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M8 6h13" />
+        <path d="M8 12h13" />
+        <path d="M8 18h13" />
+        <path d="M3 6h.01" />
+        <path d="M3 12h.01" />
+        <path d="M3 18h.01" />
+      </svg>
+    ),
+  },
+  {
+    label: "Learn",
+    phaseHint: "Phase 12",
+    icon: (
+      <svg
+        width="18"
+        height="18"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20" />
+      </svg>
+    ),
+  },
+  {
+    label: "Security Settings",
+    to: "/settings",
+    icon: (
+      <svg
+        width="18"
+        height="18"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <circle cx="12" cy="12" r="3" />
+        <path d="M12 2v2" />
+        <path d="M12 20v2" />
+        <path d="m4.93 4.93 1.41 1.41" />
+        <path d="m17.66 17.66 1.41 1.41" />
+        <path d="M2 12h2" />
+        <path d="M20 12h2" />
+        <path d="m6.34 17.66-1.41 1.41" />
+        <path d="m19.07 4.93-1.41 1.41" />
+      </svg>
+    ),
+  },
+];
+
+export function AppShell({ title, children }: AppShellProps) {
+  const { user, logout } = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  const initial = (user?.email?.charAt(0) ?? "U").toUpperCase();
+
+  async function handleLogout() {
+    setMenuOpen(false);
+    await logout();
+    navigate("/login", { replace: true });
+  }
+
+  return (
+    <div className="flex min-h-screen flex-col bg-canvas text-ink">
+      {/* Top Bar */}
+      <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-subtle bg-rail/95 px-4 backdrop-blur">
+        <div className="flex items-center gap-4">
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen((prev) => !prev)}
+            aria-label="Toggle navigation menu"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-subtle text-ink-secondary hover:text-ink md:hidden"
+          >
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+            >
+              <path d="M4 6h16M4 12h16M4 18h16" />
+            </svg>
+          </button>
+
+          <Link to="/dashboard" className="flex items-center">
+            <CandleMindLogo />
+          </Link>
+
+          <span className="hidden h-4 w-px bg-subtle sm:inline-block" />
+          <span className="hidden text-sm font-semibold text-ink sm:inline-block">
+            {title}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-3">
+          {/* Quick search pill + integrated avatar on desktop (matching mockup) */}
+          <div className="relative flex items-center gap-2 rounded-xl border border-subtle bg-surface-muted/80 py-1 pl-3 pr-1 sm:pl-3.5">
+            <span className="hidden items-center gap-2 text-xs text-ink-muted md:inline-flex">
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
+                <circle cx="11" cy="11" r="8" />
+                <path d="m21 21-4.3-4.3" />
+              </svg>
+              <span className="w-40 lg:w-48">
+                Search coins, predictions, news...
+              </span>
+            </span>
+
+            <button
+              type="button"
+              onClick={() => setMenuOpen((prev) => !prev)}
+              aria-label="Account menu"
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-subtle bg-surface text-xs font-bold text-ink transition hover:border-brand/70"
+            >
+              {initial}
+            </button>
+
+            {menuOpen && (
+              <div className="absolute right-0 top-12 w-56 rounded-xl border border-subtle bg-surface p-2 shadow-xl">
+                <div className="border-b border-subtle px-3 py-2">
+                  <p className="truncate text-xs font-semibold text-ink">
+                    {user?.email}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-ink-muted">
+                    {user?.two_factor_enabled
+                      ? "2FA Enabled"
+                      : "2FA Not Enabled"}
+                  </p>
+                </div>
+                <div className="mt-1 space-y-0.5">
+                  <Link
+                    to="/settings"
+                    onClick={() => setMenuOpen(false)}
+                    className="block rounded-lg px-3 py-2 text-xs font-medium text-ink-secondary transition hover:bg-surface-muted hover:text-ink"
+                  >
+                    Security &amp; Theme Settings
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    className="block w-full rounded-lg px-3 py-2 text-left text-xs font-medium text-rose-500 transition hover:bg-rose-500/10"
+                  >
+                    Sign Out
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* Mobile Navigation Drawer */}
+      {mobileNavOpen && (
+        <nav className="border-b border-subtle bg-rail px-4 py-3 md:hidden">
+          <div className="space-y-1">
+            {NAV_ITEMS.map((item) => {
+              const isActive = item.to && location.pathname === item.to;
+              if (!item.to) {
+                return (
+                  <div
+                    key={item.label}
+                    className="flex items-center justify-between rounded-lg px-3 py-2 text-xs text-ink-muted"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      {item.icon}
+                      {item.label}
+                    </span>
+                    <span className="rounded bg-surface-muted px-1.5 py-0.5 text-[10px]">
+                      {item.phaseHint}
+                    </span>
+                  </div>
+                );
+              }
+              return (
+                <Link
+                  key={item.label}
+                  to={item.to}
+                  onClick={() => setMobileNavOpen(false)}
+                  className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium ${
+                    isActive
+                      ? "bg-brand/15 text-brand-text"
+                      : "text-ink-secondary hover:bg-surface-muted hover:text-ink"
+                  }`}
+                >
+                  {item.icon}
+                  {item.label}
+                </Link>
+              );
+            })}
+          </div>
+        </nav>
+      )}
+
+      {/* Body: Left Icon Rail + Main Content */}
+      <div className="flex flex-1">
+        <aside className="hidden w-16 shrink-0 flex-col items-center gap-2 border-r border-subtle bg-rail py-4 md:flex">
+          {NAV_ITEMS.map((item) => {
+            const isActive = item.to && location.pathname === item.to;
+            if (!item.to) {
+              return (
+                <div
+                  key={item.label}
+                  title={`${item.label} — Coming in ${item.phaseHint}`}
+                  className="flex h-10 w-10 cursor-not-allowed items-center justify-center rounded-lg text-ink-muted/60"
+                >
+                  {item.icon}
+                </div>
+              );
+            }
+            return (
+              <Link
+                key={item.label}
+                to={item.to}
+                title={item.label}
+                aria-label={item.label}
+                className={`flex h-10 w-10 items-center justify-center rounded-lg border transition ${
+                  isActive
+                    ? "border-brand/60 bg-brand/15 text-brand-text"
+                    : "border-transparent text-ink-secondary hover:bg-surface-muted hover:text-ink"
+                }`}
+              >
+                {item.icon}
+              </Link>
+            );
+          })}
+        </aside>
+
+        <main className="flex-1 overflow-x-hidden px-4 py-6 sm:px-6 lg:px-8">
+          <div className="mx-auto max-w-6xl">{children}</div>
+        </main>
+      </div>
+    </div>
+  );
+}

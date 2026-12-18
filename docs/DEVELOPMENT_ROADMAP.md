@@ -66,15 +66,29 @@ Acceptance criteria:
 
 ---
 
-## Phase 3 — Market Data & Manual Charting (FR-7 to FR-10)
+## Phase 3 — UI Design System, Dark/Light Theme & App Shell
 
-**Depends on:** Phase 0.
+**Depends on:** Phase 2.
+
+Tasks:
+
+- Set up Dark and Light theme system (`ThemeContext`, Tailwind `darkMode: "class"`, CSS custom properties, persisted in `localStorage`) ready for TradingView Lightweight Charts dynamic theming in Phase 4.
+- Build CandleMind brand mark (`CandleMindLogo`), `ThemeToggle`, and shared `AppShell` layout (compact left icon navigation rail, top bar with search placeholder, theme toggle, user avatar menu, and responsive mobile nav).
+- Upgrade all existing pages (`LoginPage`, `SignupPage`, `AuthCallbackPage`, `DashboardPage`, `SettingsPage`, `HomePage`) to the split-screen auth and card-based dashboard aesthetic in both Dark and Light modes, keeping honest empty states for upcoming phases and NFR-7 disclaimers.
+
+Acceptance criteria: all existing pages render cleanly in both Dark and Light themes, theme preference persists across page reloads, and navigation/auth/2FA flows continue working on desktop and mobile browsers.
+
+---
+
+## Phase 4 — Market Data & Manual Charting (FR-7 to FR-10)
+
+**Depends on:** Phase 3.
 
 Tasks:
 
 - Backend: pull historical + recent candles from exchange public REST APIs; store in the Supabase `candles` table.
 - Frontend: connect to exchange public WebSockets for live 1–2s price updates.
-- Frontend: integrate TradingView Lightweight Charts; wire up the WebSocket feed.
+- Frontend: integrate TradingView Lightweight Charts (wired to `ThemeContext` for dark/light themes); wire up the WebSocket feed.
 - Frontend: full timeframe switcher (the complete TradingView-style range, not a fixed shortlist).
 - Frontend: manual drawing tools (trendlines, channels, Fibonacci, Gann) and the full indicator toggle set (EMA, RSI, MACD, ADX, Bollinger Bands, Ichimoku, Stochastic, CCI, Williams %R, ATR, Keltner Channels, OBV, VWAP, Volume Profile, Elliott Wave tools, pivot points).
 
@@ -82,9 +96,9 @@ Acceptance criteria: a logged-in user can open a live chart for any supported co
 
 ---
 
-## Phase 4 — Indicator, Pattern & SMC Engine (service layer only, no AI yet)
+## Phase 5 — Indicator, Pattern & SMC Engine (service layer only, no AI yet)
 
-**Depends on:** Phase 3.
+**Depends on:** Phase 4.
 
 Tasks:
 
@@ -92,15 +106,15 @@ Tasks:
 - Build `services/patterns/` (chart pattern + candlestick pattern detection).
 - Build `services/smc/` (order blocks, break of structure, supply/demand zones, Wyckoff phase).
 - Build `services/fibonacci/` (retracement level calculator).
-- Expose these as an internal API the AI layer will call in Phase 6 — test them directly first with known historical data to confirm correctness, independent of any AI.
+- Expose these as an internal API the AI layer will call in Phase 7 — test them directly first with known historical data to confirm correctness, independent of any AI.
 
 Acceptance criteria: given a symbol + timeframe, the backend can return a structured JSON object of all computed signals (indicator values, detected patterns, SMC zones, Fibonacci levels) with no AI call involved.
 
 ---
 
-## Phase 5 — News & Supporting Data Sources (FR-26 to FR-36)
+## Phase 6 — News & Supporting Data Sources (FR-26 to FR-36)
 
-**Depends on:** Phase 0.
+**Depends on:** Phase 3.
 
 Tasks:
 
@@ -114,14 +128,14 @@ Acceptance criteria: the news feed shows live, sentiment-tagged items; the heat 
 
 ---
 
-## Phase 6 — AI Prediction Engine, MVP (FR-11 to FR-15, FR-17 to FR-21)
+## Phase 7 — AI Prediction Engine, MVP (FR-11 to FR-15, FR-17 to FR-21)
 
-**Depends on:** Phases 4 and 5.
+**Depends on:** Phases 5 and 6.
 
 Tasks:
 
 - Integrate the Gemini API.
-- Build a single-call prediction pipeline first (not yet multi-agent): feed it the Phase 4 signals + Phase 5 news/fundamentals, get back a prediction with entry/SL/target(s)/risk-reward/confidence/explanation.
+- Build a single-call prediction pipeline first (not yet multi-agent): feed it the Phase 5 signals + Phase 6 news/fundamentals, get back a prediction with entry/SL/target(s)/risk-reward/confidence/explanation.
 - Enforce the minimum risk/reward threshold (FR-15) before a prediction is shown.
 - Store predictions in the `predictions` + `prediction_targets` tables.
 - Frontend: prediction card UI; auto-drawn SL/target overlay on the chart (FR-13).
@@ -130,13 +144,13 @@ Acceptance criteria: selecting a coin + timeframe produces a real AI-generated p
 
 ---
 
-## Phase 7 — Multi-Agent Pipeline, Model Selection & Chat Panel (FR-16, FR-22, FR-23, FR-25)
+## Phase 8 — Multi-Agent Pipeline, Model Selection & Chat Panel (FR-16, FR-22, FR-23, FR-25)
 
-**Depends on:** Phase 6.
+**Depends on:** Phase 7.
 
 Tasks:
 
-- Split the single AI call from Phase 6 into the multi-agent pipeline described in `SRS.md` Appendix E (Technical Analyst → Fundamental Analyst → News Analyst → Risk Manager → Writer).
+- Split the single AI call from Phase 7 into the multi-agent pipeline described in `SRS Document.md` Appendix E (Technical Analyst → Fundamental Analyst → News Analyst → Risk Manager → Writer).
 - Add the "best coin to trade" market screener (FR-16) and "why not" explanations (FR-17).
 - Add multi-timeframe agreement check (FR-18) and risk/volatility warnings (FR-19).
 - Add AI model selection (user can pick which model powers analysis).
@@ -147,9 +161,9 @@ Acceptance criteria: predictions now cite multiple reasoning steps in their expl
 
 ---
 
-## Phase 8 — Track Record & Post-Outcome Review (FR-41 to FR-44, FR-24)
+## Phase 9 — Track Record & Post-Outcome Review (FR-41 to FR-44, FR-24)
 
-**Depends on:** Phase 6.
+**Depends on:** Phase 7.
 
 Tasks:
 
@@ -162,23 +176,23 @@ Acceptance criteria: a prediction that has run its course shows up in the track 
 
 ---
 
-## Phase 9 — Exchange Linking & Open-Trade Monitoring (FR-37 to FR-40)
+## Phase 10 — Exchange Linking & Open-Trade Monitoring (FR-37 to FR-40)
 
-**Depends on:** Phase 2 (2FA required first), Phase 6.
+**Depends on:** Phase 2 (2FA required first), Phase 7.
 
 Tasks:
 
 - Build exchange API key linking (major supported exchanges via REST API + Web Crypto HMAC signing), encrypted at rest, read-only by default.
 - Pull the user's open positions from the linked exchange.
-- Build alerting/analysis on open positions (price nearing SL/target, changed conditions) — using the Phase 6/7 AI pipeline, not a separate system.
+- Build alerting/analysis on open positions (price nearing SL/target, changed conditions) — using the Phase 7/8 AI pipeline, not a separate system.
 
 Acceptance criteria: a user can link a read-only exchange key and see live alerts/analysis on a position they already hold there — with no order ever being placed by the system.
 
 ---
 
-## Phase 10 — AI Mode & Automation Permissions (FR-45 to FR-47)
+## Phase 11 — AI Mode & Automation Permissions (FR-45 to FR-47)
 
-**Depends on:** Phases 3, 6, 7.
+**Depends on:** Phases 4, 7, 8.
 
 Tasks:
 
@@ -189,20 +203,20 @@ Acceptance criteria: in AI mode, the system visibly asks for approval at each ch
 
 ---
 
-## Phase 11 — Trading Education / Learn Section (FR-48 to FR-51)
+## Phase 12 — Trading Education / Learn Section (FR-48 to FR-51)
 
-**Depends on:** nothing but Phase 0 (can be built in parallel with other phases).
+**Depends on:** Phase 3 (can be built in parallel with other phases).
 
 Tasks:
 
-- Build the static `/learn` section with the full curriculum from `SRS.md` Section 4.10, each lesson with at least one visual.
+- Build the static `/learn` section with the full curriculum from `SRS Document.md` Section 4.10, each lesson with at least one visual.
 - Wire up contextual links from live predictions/features to the matching lesson (FR-50).
 
 Acceptance criteria: a brand-new user can read through the curriculum in order, with visuals on every lesson, and land on the right lesson by clicking through from a live prediction.
 
 ---
 
-## Phase 12 — Hardening, Testing & Launch Readiness
+## Phase 13 — Hardening, Testing & Launch Readiness
 
 **Depends on:** all prior phases.
 

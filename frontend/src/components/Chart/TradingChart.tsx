@@ -26,7 +26,11 @@ import {
 } from "react";
 
 import { useTheme } from "../../context/ThemeContext";
-import type { MarketCategory } from "../../lib/api";
+import type {
+  MarketCategory,
+  SmcFvgDto,
+  SmcOrderBlockDto,
+} from "../../lib/api";
 import type { LiveCandleTick } from "../../lib/exchangeWs";
 import {
   type ChartDrawing,
@@ -94,6 +98,10 @@ interface TradingChartProps {
   mainHeight: number;
   subHeights: Record<string, number>;
   compareData?: CompareSeriesData | null;
+  smcOverlay?: {
+    orderBlocks: SmcOrderBlockDto[];
+    fairValueGaps: SmcFvgDto[];
+  } | null;
   jumpToTime?: number | null;
   onMainHeightChange: (height: number) => void;
   onSubHeightChange: (oscId: OscillatorIndicatorId, height: number) => void;
@@ -559,6 +567,7 @@ export function TradingChart({
   mainHeight,
   subHeights,
   compareData,
+  smcOverlay,
   jumpToTime,
   onMainHeightChange,
   onSubHeightChange,
@@ -1536,6 +1545,85 @@ export function TradingChart({
                       height={h}
                       fill="rgba(239, 68, 68, 0.25)"
                     />
+                  </g>
+                );
+              })}
+            </svg>
+          )}
+
+          {/* Real Backend SMC Order Blocks & Fair Value Gaps Overlay (Phase 5) */}
+          {smcOverlay && (
+            <svg
+              width={chartWidth}
+              height={mainHeight}
+              className="pointer-events-none absolute left-0 top-0 z-[6] block"
+            >
+              {smcOverlay.orderBlocks.map((ob, idx) => {
+                const topPx = converter.toPixel({ time: ob.time, price: ob.top });
+                const botPx = converter.toPixel({ time: ob.time, price: ob.bottom });
+                if (!topPx || !botPx) return null;
+                const xStart = Math.max(0, topPx.x);
+                const y = Math.min(topPx.y, botPx.y);
+                const h = Math.max(4, Math.abs(botPx.y - topPx.y));
+                const w = Math.max(24, chartWidth - 68 - xStart);
+                const isBull = ob.type === "bullish";
+                const color = isBull ? "#10b981" : "#ef4444";
+                return (
+                  <g key={`ob-${idx}`}>
+                    <rect
+                      x={xStart}
+                      y={y}
+                      width={w}
+                      height={h}
+                      fill={color}
+                      fillOpacity={0.14}
+                      stroke={color}
+                      strokeWidth={1}
+                    />
+                    <text
+                      x={xStart + 4}
+                      y={y + 11}
+                      fontSize={9}
+                      fontWeight={700}
+                      fill={color}
+                    >
+                      {isBull ? "Bull OB" : "Bear OB"}
+                    </text>
+                  </g>
+                );
+              })}
+              {smcOverlay.fairValueGaps.map((fvg, idx) => {
+                const topPx = converter.toPixel({ time: fvg.time, price: fvg.top });
+                const botPx = converter.toPixel({ time: fvg.time, price: fvg.bottom });
+                if (!topPx || !botPx) return null;
+                const xStart = Math.max(0, topPx.x);
+                const y = Math.min(topPx.y, botPx.y);
+                const h = Math.max(3, Math.abs(botPx.y - topPx.y));
+                const w = Math.max(24, chartWidth - 68 - xStart);
+                const isBull = fvg.type === "bullish";
+                const color = isBull ? "#38bdf8" : "#f59e0b";
+                return (
+                  <g key={`fvg-${idx}`}>
+                    <rect
+                      x={xStart}
+                      y={y}
+                      width={w}
+                      height={h}
+                      fill={color}
+                      fillOpacity={0.14}
+                      stroke={color}
+                      strokeWidth={1}
+                      strokeDasharray="3 3"
+                    />
+                    <text
+                      x={xStart + 4}
+                      y={y + 10}
+                      fontSize={9}
+                      fontWeight={700}
+                      fill={color}
+                    >
+                      {isBull ? "Bull FVG" : "Bear FVG"}
+                    </text>
                   </g>
                 );
               })}

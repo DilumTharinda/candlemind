@@ -40,6 +40,8 @@ Backend REST endpoints, grouped to match `backend/src/routes/`. All REST endpoin
 |---|---|
 | GET `/market/candles?symbol=&timeframe=&limit=&market=` | Historical + recent OHLCV candles across all 9 market categories (`spot`, `futures`, `margin`, `stocks`, `indices`, `forex`, `commodities`, `etfs`, `bonds`) cached in Supabase `candles` |
 | GET `/market/symbols?market=&q=` | Searchable catalog across all 9 market categories with live crypto 24h prices and supported timeframes |
+| GET `/market/signals?symbol=&timeframe=&market=` | Deterministic technical signals report (indicators, divergences, patterns, SMC/Wyckoff, Fibonacci, market regime, structural SL/TP candidates — Phase 5) |
+| GET `/market/mtf-alignment?symbol=&market=` | Multi-timeframe trend & momentum alignment across `15m`, `1h`, `4h`, and `1d` (Phase 5 / FR-18 prep) |
 | GET `/market/heatmap` | Liquidation heat map data (FR-35) |
 | GET `/market/community-opinion?symbol=` | Aggregated community/market opinion (FR-36) |
 

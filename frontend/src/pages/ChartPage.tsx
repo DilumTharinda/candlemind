@@ -24,6 +24,7 @@ import {
 import type { ChartDrawing } from "../components/Chart/DrawingOverlay";
 import { DrawingSettingsModal } from "../components/Chart/DrawingSettingsModal";
 import { DrawingStyleBar } from "../components/Chart/DrawingStyleBar";
+import { SignalsDrawer } from "../components/Chart/SignalsDrawer";
 import { SymbolSearchModal } from "../components/Chart/SymbolSearchModal";
 import {
   type CompareSeriesData,
@@ -54,9 +55,13 @@ import { useAuth } from "../context/AuthContext";
 import {
   type MarketCategory,
   type MarketSymbolInfo,
+  type MtfAlignmentDto,
+  type TechnicalSignalsDto,
   addWatchlistSymbol,
   fetchMarketCandles,
+  fetchMarketSignals,
   fetchMarketSymbols,
+  fetchMtfAlignment,
   fetchWatchlist,
   removeWatchlistSymbol,
 } from "../lib/api";
@@ -206,6 +211,12 @@ export function ChartPage() {
   const [focusIndicator, setFocusIndicator] = useState<string | null>(null);
   const [editingDrawingId, setEditingDrawingId] = useState<string | null>(null);
   const [objectTreeOpen, setObjectTreeOpen] = useState(false);
+  const [signalsOpen, setSignalsOpen] = useState(false);
+  const [signalsData, setSignalsData] = useState<TechnicalSignalsDto | null>(null);
+  const [mtfData, setMtfData] = useState<MtfAlignmentDto | null>(null);
+  const [signalsLoading, setSignalsLoading] = useState(false);
+  const [signalsError, setSignalsError] = useState<string | null>(null);
+  const [showSmcOverlay, setShowSmcOverlay] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [goToDateOpen, setGoToDateOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -324,6 +335,32 @@ export function ChartPage() {
     setAppearance(next);
     writeStored("candlemind_chart_appearance", next);
   };
+
+  // Load backend Technical Signals & MTF Alignment when Signals Drawer is open
+  const loadSignals = useCallback(() => {
+    setSignalsLoading(true);
+    setSignalsError(null);
+    Promise.all([
+      fetchMarketSignals(activeSymbol, timeframe, activeMarket),
+      fetchMtfAlignment(activeSymbol, activeMarket),
+    ])
+      .then(([sig, mtf]) => {
+        setSignalsData(sig);
+        setMtfData(mtf);
+      })
+      .catch((err) => {
+        setSignalsError(
+          err instanceof Error ? err.message : "Failed to load signals."
+        );
+      })
+      .finally(() => setSignalsLoading(false));
+  }, [activeSymbol, timeframe, activeMarket]);
+
+  useEffect(() => {
+    if (signalsOpen || showSmcOverlay) {
+      loadSignals();
+    }
+  }, [signalsOpen, showSmcOverlay, loadSignals]);
 
   // Load multi-market symbol catalog
   useEffect(() => {
@@ -1083,6 +1120,19 @@ export function ChartPage() {
 
             <button
               type="button"
+              onClick={() => setSignalsOpen((o) => !o)}
+              title="Open Technical Signals, Patterns, MTF & SMC Engine"
+              className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                signalsOpen
+                  ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-500"
+                  : "border-subtle bg-surface-muted/70 text-ink-secondary hover:border-brand/50 hover:text-ink"
+              }`}
+            >
+              Signals
+            </button>
+
+            <button
+              type="button"
               onClick={() => setObjectTreeOpen((o) => !o)}
               title="Object Tree (Layers & Drawings)"
               className={`rounded-lg border px-2 py-1.5 text-xs font-semibold transition ${
@@ -1512,6 +1562,14 @@ export function ChartPage() {
                   }
                   subHeights={subHeights}
                   compareData={compareData}
+                  smcOverlay={
+                    showSmcOverlay && signalsData
+                      ? {
+                          orderBlocks: signalsData.smc.orderBlocks,
+                          fairValueGaps: signalsData.smc.fairValueGaps,
+                        }
+                      : null
+                  }
                   jumpToTime={jumpToTime}
                   onMainHeightChange={handleMainHeightChange}
                   onSubHeightChange={handleSubHeightChange}
@@ -1675,6 +1733,19 @@ export function ChartPage() {
               </>
             )}
           </div>
+
+          {/* Technical Signals Drawer (Phase 5 Deterministic Engine) */}
+          <SignalsDrawer
+            open={signalsOpen}
+            loading={signalsLoading}
+            error={signalsError}
+            signals={signalsData}
+            mtf={mtfData}
+            showSmcOverlay={showSmcOverlay}
+            onToggleSmcOverlay={() => setShowSmcOverlay((v) => !v)}
+            onRefresh={loadSignals}
+            onClose={() => setSignalsOpen(false)}
+          />
 
           {/* TradingView Object Tree Drawer */}
           <ObjectTreeDrawer
@@ -1866,6 +1937,20 @@ export function ChartPage() {
                     }`}
                   >
                     Replay
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      setSignalsOpen((o) => !o);
+                    }}
+                    className={`rounded-lg border px-2.5 py-2 font-semibold ${
+                      signalsOpen
+                        ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-500"
+                        : "border-subtle bg-surface-muted/60 text-ink"
+                    }`}
+                  >
+                    Signals
                   </button>
                   <button
                     type="button"

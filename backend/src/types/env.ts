@@ -6,6 +6,7 @@ export interface Env {
   DATABASE_URL?: string;
   SUPABASE_URL?: string;
   SUPABASE_PUBLISHABLE_KEY?: string;
+  HYPERDRIVE?: { connectionString: string };
   JWT_SECRET?: string;
   EXCHANGE_KEY_ENCRYPTION_SECRET?: string;
 }

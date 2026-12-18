@@ -7,8 +7,8 @@
     "node": ">=24.0.0"
   },
   "scripts": {
-    "dev": "wrangler dev --env-file ../.env",
-    "deploy": "wrangler deploy",
+    "dev": "wrangler dev --config ../wrangler.jsonc --port 8787",
+    "deploy": "wrangler deploy --config ../wrangler.jsonc",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "db:generate": "node --env-file-if-exists=../.env ../node_modules/.bin/drizzle-kit generate",
@@ -17,12 +17,14 @@
   "dependencies": {
     "drizzle-orm": "^0.39.0",
     "hono": "^4.7.0",
+    "pg": "^8.23.1",
     "postgres": "^3.4.5",
     "zod": "^3.24.2"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250214.0",
     "@types/node": "^22.13.0",
+    "@types/pg": "^8.23.1",
     "drizzle-kit": "^0.30.4",
     "typescript": "~5.7.2",
     "vitest": "^3.0.5",

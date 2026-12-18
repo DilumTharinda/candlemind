@@ -7,7 +7,7 @@ import type { Env } from "../types/env";
 export const healthRoute = new Hono<{ Bindings: Env }>();
 
 healthRoute.get("/health", async (c) => {
-  const dbCheck = await checkDatabaseConnection(c.env?.DATABASE_URL);
+  const dbCheck = await checkDatabaseConnection(c.env);
   if (!dbCheck.connected && dbCheck.error) {
     console.error("Database health check failed:", dbCheck.error);
   }

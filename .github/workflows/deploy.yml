@@ -5,6 +5,10 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+  deployments: write
+
 jobs:
   verify:
     name: Build & Test (main)
@@ -34,6 +38,9 @@ jobs:
     name: Deploy to Cloudflare
     needs: verify
     runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ steps.deploy.outputs.url }}
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -71,9 +78,15 @@ jobs:
           fi
 
       - name: Build frontend and deploy unified Cloudflare Worker
+        id: deploy
         run: |
           npm run build
-          npx wrangler deploy
+          OUTPUT=$(npx wrangler deploy 2>&1 | tee /dev/stderr)
+          DEPLOY_URL=$(echo "$OUTPUT" | grep -Eo 'https://[a-zA-Z0-9.-]+\.workers\.dev' | head -n 1 || true)
+          if [ -z "$DEPLOY_URL" ]; then
+            DEPLOY_URL="https://candlemind.official-web-site.workers.dev"
+          fi
+          echo "url=$DEPLOY_URL" >> "$GITHUB_OUTPUT"
 
       - name: Health check deployed application
         if: env.WORKERS_HEALTH_URL != ''

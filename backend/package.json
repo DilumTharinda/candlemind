@@ -15,8 +15,10 @@
     "db:migrate": "node --env-file-if-exists=../.env ../node_modules/.bin/drizzle-kit migrate"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.120.1",
     "drizzle-orm": "^0.39.0",
     "hono": "^4.7.0",
+    "jose": "^6.3.1",
     "pg": "^8.23.1",
     "postgres": "^3.4.5",
     "zod": "^3.24.2"

@@ -29,7 +29,7 @@ This is a one-time setup guide, meant to be followed at the start of Phase 0. Al
 2. Create a new project (e.g. `candlemind`), choose a region close to your users, and save the database password.
 3. Open **Project Settings → Database → Connect**:
    - Copy the **Transaction Pooler** URI (port `6543`) — use this as `DATABASE_URL` for Cloudflare Workers.
-   - Copy the **Project URL** (`SUPABASE_URL`) from **Project Settings → Data API** and the **Publishable key** (`SUPABASE_PUBLISHABLE_KEY`) from **Project Settings → API Keys**.
+   - Copy the **Project URL** (`SUPABASE_URL`) from **Project Settings → Data API**, plus the **Publishable key** (`SUPABASE_PUBLISHABLE_KEY`) and **Secret key** (`SUPABASE_SECRET_KEY`, server-only) from **Project Settings → API Keys**.
 
 ---
 
@@ -48,6 +48,9 @@ This is a one-time setup guide, meant to be followed at the start of Phase 0. Al
    - Path: `/` (repo root)
 5. Set **Cloudflare Worker runtime secrets** (Cloudflare Dashboard → Workers & Pages → `candlemind` → Settings → Variables and Secrets):
    - `DATABASE_URL` (Supabase Transaction Pooler URI)
+   - `SUPABASE_URL` (Supabase Project URL)
+   - `SUPABASE_PUBLISHABLE_KEY` (`sb_publishable_...`)
+   - `SUPABASE_SECRET_KEY` (`sb_secret_...`, server-only Secret)
    - `JWT_SECRET`
    - `EXCHANGE_KEY_ENCRYPTION_SECRET`
    - Plus AI/news API keys as you reach Phases 5–6.

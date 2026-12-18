@@ -9,12 +9,21 @@ export interface DatabaseCheckResult {
   error: string | null;
 }
 
-export function createDb(databaseUrl: string) {
-  const client = postgres(databaseUrl, {
+function buildPostgresOptions(databaseUrl: string) {
+  const isLocal =
+    databaseUrl.includes("localhost") || databaseUrl.includes("127.0.0.1");
+
+  return {
     prepare: false,
+    fetch_types: false,
     max: 1,
-    connect_timeout: 5,
-  });
+    connect_timeout: 10,
+    ...(isLocal ? {} : { ssl: "require" as const }),
+  };
+}
+
+export function createDb(databaseUrl: string) {
+  const client = postgres(databaseUrl, buildPostgresOptions(databaseUrl));
   return { client, db: drizzle(client, { schema }) };
 }
 
@@ -29,11 +38,7 @@ export async function checkDatabaseConnection(
     };
   }
 
-  const client = postgres(databaseUrl, {
-    prepare: false,
-    max: 1,
-    connect_timeout: 5,
-  });
+  const client = postgres(databaseUrl, buildPostgresOptions(databaseUrl));
 
   try {
     await client`SELECT 1`;

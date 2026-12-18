@@ -1,0 +1,18 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "candlemind",
+  "main": "backend/src/index.ts",
+  "compatibility_date": "2025-02-14",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./frontend/dist",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "vars": {
+    "APP_NAME": "CandleMind API",
+    "APP_VERSION": "0.1.0",
+    "APP_ENV": "production",
+    "CORS_ORIGINS": "http://localhost:5173"
+  }
+}

@@ -37,7 +37,6 @@ jobs:
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      CLOUDFLARE_PAGES_PROJECT: ${{ secrets.CLOUDFLARE_PAGES_PROJECT }}
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       VITE_API_URL: ${{ secrets.VITE_API_URL }}
       WORKERS_HEALTH_URL: ${{ secrets.WORKERS_HEALTH_URL }}
@@ -66,16 +65,12 @@ jobs:
         if: env.DATABASE_URL != ''
         run: npm run db:migrate
 
-      - name: Deploy backend to Cloudflare Workers
-        run: npm run deploy -w backend
-
-      - name: Build and deploy frontend to Cloudflare Pages (if project name is set)
-        if: env.CLOUDFLARE_PAGES_PROJECT != ''
+      - name: Build frontend and deploy unified Cloudflare Worker
         run: |
           npm run build
-          npx wrangler pages deploy frontend/dist --project-name="$CLOUDFLARE_PAGES_PROJECT" --branch=main
+          npx wrangler deploy
 
-      - name: Health check deployed Worker
+      - name: Health check deployed application
         if: env.WORKERS_HEALTH_URL != ''
         run: |
           sleep 3

@@ -32,8 +32,7 @@ flowchart TD
 ### 3. On push to `main` (`deploy.yml`)
 - Re-runs backend + frontend tests and builds against `main` via root npm workspaces.
 - Applies pending Drizzle migrations to Supabase (`npm run db:migrate`) when `DATABASE_URL` is configured.
-- Deploys `backend/` to **Cloudflare Workers** via `npm run deploy -w backend` (Wrangler bundles only backend code and backend dependencies).
-- Deploys `frontend/dist` to **Cloudflare Pages** via `npx wrangler pages deploy frontend/dist` (Vite bundles only frontend browser code).
+- Builds the React SPA (`npm run build` → `frontend/dist`) and deploys the unified Cloudflare Worker (`npx wrangler deploy` using root `wrangler.jsonc`), serving both static frontend assets and `/api/*` Hono routes on one domain.
 - Runs a health check against `WORKERS_HEALTH_URL` (`/api/v1/health`), failing loudly if it doesn't return HTTP 200.
 
 ## Workflow file layout
@@ -47,12 +46,10 @@ flowchart TD
 
 ## Secrets required (GitHub repo → Settings → Secrets and variables → Actions)
 
-- `CLOUDFLARE_API_TOKEN` — API token with Workers Scripts Edit + Cloudflare Pages Edit permissions
+- `CLOUDFLARE_API_TOKEN` — API token with Workers Scripts Write + Pages Write + Account Settings Read permissions
 - `CLOUDFLARE_ACCOUNT_ID` — your Cloudflare account ID
-- `CLOUDFLARE_PAGES_PROJECT` — Cloudflare Pages project name (e.g. `candlemind`)
 - `DATABASE_URL` — Supabase PostgreSQL connection string (for Drizzle migrations)
-- `VITE_API_URL` — deployed Cloudflare Workers base URL (e.g. `https://candlemind-api.<subdomain>.workers.dev`)
-- `WORKERS_HEALTH_URL` — full health check URL (`<VITE_API_URL>/api/v1/health`)
+- `WORKERS_HEALTH_URL` — full health check URL (`https://candlemind.<subdomain>.workers.dev/api/v1/health`)
 
 ## Rollback
 

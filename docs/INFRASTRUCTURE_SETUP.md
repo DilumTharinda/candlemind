@@ -29,7 +29,7 @@ This is a one-time setup guide, meant to be followed at the start of Phase 0. Al
 2. Create a new project (e.g. `candlemind`), choose a region close to your users, and save the database password.
 3. Open **Project Settings → Database → Connect**:
    - Copy the **Transaction Pooler** URI (port `6543`) — use this as `DATABASE_URL` for Cloudflare Workers.
-   - Copy the **Project URL** (`SUPABASE_URL`) and **anon public key** (`SUPABASE_ANON_KEY`) from **Project Settings → API**.
+   - Copy the **Project URL** (`SUPABASE_URL`) from **Project Settings → Data API** and the **Publishable key** (`SUPABASE_PUBLISHABLE_KEY`) from **Project Settings → API Keys**.
 
 ---
 
@@ -40,16 +40,14 @@ This is a one-time setup guide, meant to be followed at the start of Phase 0. Al
 3. Create an API Token (**My Profile → API Tokens → Create Token**):
    - Permissions: **Account → Workers Scripts → Edit** and **Account → Cloudflare Pages → Edit**.
    - Save the token as `CLOUDFLARE_API_TOKEN` in GitHub Actions secrets.
-4. Create a **Cloudflare Pages** project (`Workers & Pages → Create → Pages → Connect to Git`):
+4. Create the unified **Cloudflare Worker (with Static Assets)** project (`Workers & Pages → Create → Import a repository`):
    - Repository: `candlemind`
-   - Production branch: `main`
-   - Root directory: *(leave blank / repo root, since `package-lock.json` lives at the root)*
+   - Project name: `candlemind` (matches root `wrangler.jsonc`)
    - Build command: `npm run build`
-   - Build output directory: `frontend/dist`
-   - Environment variable: `NODE_VERSION=24` and `VITE_API_URL=https://candlemind-api.<your-subdomain>.workers.dev`
-5. Set **Cloudflare Workers runtime secrets** (once the Worker is deployed, either in Cloudflare Dashboard → Workers → `candlemind-api` → Settings → Variables & Secrets, or via `npx wrangler secret put`):
+   - Deploy command: `npx wrangler deploy`
+   - Path: `/` (repo root)
+5. Set **Cloudflare Worker runtime secrets** (Cloudflare Dashboard → Workers & Pages → `candlemind` → Settings → Variables and Secrets):
    - `DATABASE_URL` (Supabase Transaction Pooler URI)
-   - `CORS_ORIGINS` (your Cloudflare Pages URL, e.g. `https://candlemind.pages.dev`)
    - `JWT_SECRET`
    - `EXCHANGE_KEY_ENCRYPTION_SECRET`
    - Plus AI/news API keys as you reach Phases 5–6.

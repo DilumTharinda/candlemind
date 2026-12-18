@@ -5,7 +5,7 @@ export interface Env {
   CORS_ORIGINS?: string;
   DATABASE_URL?: string;
   SUPABASE_URL?: string;
-  SUPABASE_ANON_KEY?: string;
+  SUPABASE_PUBLISHABLE_KEY?: string;
   JWT_SECRET?: string;
   EXCHANGE_KEY_ENCRYPTION_SECRET?: string;
 }

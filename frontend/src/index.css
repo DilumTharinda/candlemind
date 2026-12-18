@@ -2,8 +2,80 @@
 @tailwind components;
 @tailwind utilities;
 
-body {
-  background-color: #0b0f19;
-  color: #f3f4f6;
+:root {
+  --bg-canvas: 245 247 250;       /* #f5f7fa — dashboard/app canvas */
+  --bg-surface: 255 255 255;      /* #ffffff — crisp white cards & inputs */
+  --bg-surface-muted: 241 244 249;/* #f1f4f9 — search bar, pills, hover */
+  --bg-rail: 255 255 255;         /* #ffffff — top bar & left icon rail */
+  --bg-auth-panel: 238 242 247;   /* #eef2f7 — auth left split panel */
+  --bg-auth-form: 255 255 255;    /* #ffffff — auth right form panel */
+  --border-subtle: 222 228 236;   /* #dee4ec — light hairline border */
+  --text-primary: 17 24 39;       /* #111827 */
+  --text-secondary: 75 85 99;     /* #4b5563 */
+  --text-muted: 120 132 150;      /* #788496 */
+  --accent: 236 159 44;           /* #ec9f2c — warm gold CTA */
+  --accent-hover: 217 139 24;     /* #d98b18 */
+  --accent-fg: 17 24 39;          /* #111827 */
+  --accent-text: 194 114 14;      /* #c2720e — crisp amber link in light mode */
 }
 
+.dark {
+  --bg-canvas: 10 14 23;          /* #0a0e17 — deep midnight navy */
+  --bg-surface: 15 22 35;         /* #0f1623 — elevated card/input */
+  --bg-surface-muted: 21 29 46;   /* #151d2e — hover/secondary */
+  --bg-rail: 13 18 29;            /* #0d121d — sidebar/top bar */
+  --bg-auth-panel: 13 18 29;      /* #0d121d — auth left split panel */
+  --bg-auth-form: 10 14 23;       /* #0a0e17 — auth right form panel */
+  --border-subtle: 30 41 59;      /* #1e293b — subtle slate border */
+  --text-primary: 241 245 249;    /* #f1f5f9 */
+  --text-secondary: 148 163 184;  /* #94a3b8 */
+  --text-muted: 100 116 139;      /* #64748b */
+  --accent: 243 169 56;           /* #f3a938 — exact mockup gold CTA */
+  --accent-hover: 247 185 85;     /* #f7b955 */
+  --accent-fg: 10 14 23;          /* #0a0e17 */
+  --accent-text: 243 169 56;      /* #f3a938 */
+}
+
+body {
+  background-color: rgb(var(--bg-canvas));
+  color: rgb(var(--text-primary));
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+    "Segoe UI", Roboto, sans-serif;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+@keyframes candle-scroll-rtl {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-360px);
+  }
+}
+
+.animate-candle-rtl {
+  animation: candle-scroll-rtl 14s linear infinite;
+}
+
+.candle-edge-mask {
+  mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    black 8%,
+    black 92%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    black 8%,
+    black 92%,
+    transparent 100%
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-candle-rtl {
+    animation: none;
+  }
+}

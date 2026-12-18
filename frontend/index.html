@@ -1,13 +1,21 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>CandleMind — AI-Assisted Trading Analysis</title>
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem("candlemind_theme");
+          var theme = saved === "light" ? "light" : "dark";
+          document.documentElement.classList.toggle("dark", theme === "dark");
+        } catch (_) {}
+      })();
+    </script>
   </head>
   <body class="min-h-screen antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
-

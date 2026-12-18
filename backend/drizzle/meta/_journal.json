@@ -1,0 +1,20 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1797583918641,
+      "tag": "0000_bent_solo",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797585299784,
+      "tag": "0001_grant_service_role_and_rls",
+      "breakpoints": true
+    }
+  ]
+}

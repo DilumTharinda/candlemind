@@ -1,4 +1,4 @@
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import { useAuth } from "../context/AuthContext";
 
@@ -19,7 +19,15 @@ export function DashboardPage() {
             CandleMind
           </span>
           <div className="flex items-center gap-4">
-            <span className="text-sm text-slate-300">{user?.email}</span>
+            <Link
+              to="/settings"
+              className="text-sm font-medium text-slate-300 hover:text-emerald-300"
+            >
+              Security Settings
+            </Link>
+            <span className="hidden text-sm text-slate-400 sm:inline">
+              {user?.email}
+            </span>
             <button
               type="button"
               onClick={handleLogout}
@@ -48,14 +56,30 @@ export function DashboardPage() {
               {user?.auth_provider}
             </p>
           </div>
+
           <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5">
             <p className="text-xs font-medium uppercase tracking-wider text-slate-400">
               Two-Factor Auth
             </p>
-            <p className="mt-1 text-base font-semibold text-amber-300">
-              {user?.two_factor_enabled ? "Enabled" : "Not enabled (Phase 2)"}
+            <p
+              className={`mt-1 text-base font-semibold ${
+                user?.two_factor_enabled ? "text-emerald-400" : "text-amber-300"
+              }`}
+            >
+              {user?.two_factor_enabled
+                ? user.two_factor_method === "totp"
+                  ? "Enabled (Authenticator)"
+                  : "Enabled (Email OTP)"
+                : "Not enabled"}
             </p>
+            <Link
+              to="/settings"
+              className="mt-2 inline-block text-xs font-medium text-emerald-400 hover:text-emerald-300"
+            >
+              Manage 2FA →
+            </Link>
           </div>
+
           <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5">
             <p className="text-xs font-medium uppercase tracking-wider text-slate-400">
               Trading Mode

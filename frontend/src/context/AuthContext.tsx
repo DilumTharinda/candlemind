@@ -9,21 +9,30 @@ import {
 
 import {
   type AuthTokenResponse,
+  type TwoFactorChallengeResponse,
   type UserProfile,
   loginUser,
   logoutUser,
   refreshSession,
   signupUser,
+  verifyTwoFactorLogin,
 } from "../lib/api";
 
 const REFRESH_TOKEN_STORAGE_KEY = "candlemind_refresh_token";
+
+export type LoginResult =
+  | { requires_2fa: false }
+  | TwoFactorChallengeResponse;
 
 interface AuthContextValue {
   user: UserProfile | null;
   accessToken: string | null;
   isLoading: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string) => Promise<LoginResult>;
+  verify2FA: (twoFactorToken: string, code: string) => Promise<void>;
   signup: (email: string, password: string) => Promise<void>;
+  completeOAuthWithRefreshToken: (refreshToken: string) => Promise<void>;
+  setUserProfile: (profile: UserProfile) => void;
   logout: () => Promise<void>;
 }
 
@@ -46,7 +55,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY);
   }, []);
 
-  // Restore session across page reloads using stored refresh token (FR-6)
   useEffect(() => {
     let active = true;
     const storedRefresh = localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY);
@@ -73,8 +81,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [applySession, clearSession]);
 
   const login = useCallback(
-    async (email: string, password: string) => {
-      const session = await loginUser(email, password);
+    async (email: string, password: string): Promise<LoginResult> => {
+      const response = await loginUser(email, password);
+      if ("requires_2fa" in response) {
+        return response;
+      }
+      applySession(response);
+      return { requires_2fa: false };
+    },
+    [applySession]
+  );
+
+  const verify2FA = useCallback(
+    async (twoFactorToken: string, code: string) => {
+      const session = await verifyTwoFactorLogin(twoFactorToken, code);
       applySession(session);
     },
     [applySession]
@@ -88,13 +108,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [applySession]
   );
 
+  const completeOAuthWithRefreshToken = useCallback(
+    async (refreshToken: string) => {
+      const session = await refreshSession(refreshToken);
+      applySession(session);
+    },
+    [applySession]
+  );
+
   const logout = useCallback(async () => {
     const storedRefresh = localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY);
     if (accessToken && storedRefresh) {
       try {
         await logoutUser(accessToken, storedRefresh);
       } catch {
-        // Clear local session even if the token was already expired
+        // Clear local session even if token already expired
       }
     }
     clearSession();
@@ -102,13 +130,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ user, accessToken, isLoading, login, signup, logout }}
+      value={{
+        user,
+        accessToken,
+        isLoading,
+        login,
+        verify2FA,
+        signup,
+        completeOAuthWithRefreshToken,
+        setUserProfile: setUser,
+        logout,
+      }}
     >
       {children}
     </AuthContext.Provider>
   );
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function useAuth(): AuthContextValue {
   const ctx = useContext(AuthContext);
   if (!ctx) {

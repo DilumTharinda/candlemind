@@ -27,10 +27,10 @@ Full requirements are in [`SRS.md`](./SRS.md) (IEEE 830 format) — treat that a
 | [`DEVELOPMENT_ROADMAP.md`](./DEVELOPMENT_ROADMAP.md)   | The requirements broken into small, ordered build phases — the main guide for Google Antigravity |
 | [`INFRASTRUCTURE_SETUP.md`](./INFRASTRUCTURE_SETUP.md) | Cloudflare Pages/Workers, Supabase PostgreSQL, GitHub repo, and API key setup                    |
 | [`ARCHITECTURE.md`](./ARCHITECTURE.md)                 | System architecture with text diagrams (layers, data flow, AI pipeline)                          |
-| `DATABASE_SCHEMA.md`                                   | Full table-by-table database schema _(planned)_                                                  |
-| `API_REFERENCE.md`                                     | Backend REST/WebSocket endpoint reference _(planned)_                                            |
-| `DEPLOYMENT.md`                                        | CI/CD pipeline detail _(planned)_                                                                |
-| `CONTRIBUTING.md`                                      | Coding conventions and working agreements _(planned)_                                            |
+| [`DATABASE_SCHEMA.md`](./DATABASE_SCHEMA.md)           | Full table-by-table database schema                                                              |
+| [`API_REFERENCE.md`](./API_REFERENCE.md)               | Backend REST & real-time endpoint reference                                                      |
+| [`DEPLOYMENT.md`](./DEPLOYMENT.md)                     | CI/CD pipeline detail                                                                            |
+| [`CONTRIBUTING.md`](./CONTRIBUTING.md)                 | Coding conventions and working agreements                                                        |
 
 ## Tech stack (summary — see `ARCHITECTURE.md` for detail)
 
@@ -49,7 +49,7 @@ Full requirements are in [`SRS.md`](./SRS.md) (IEEE 830 format) — treat that a
 
 ## Project status
 
-Specification complete (`SRS.md`, v2.0, IEEE 830 format). Build has not yet started. Follow `DEVELOPMENT_ROADMAP.md` phase by phase, starting from Phase 0.
+**Phase 0 (Project & Infrastructure Setup) is complete** and deployed live on Cloudflare Workers + Static Assets + Supabase with automated GitHub Actions CI, PR previews, and production deploys. Next up: **Phase 1 — Authentication & Account Management** (see `DEVELOPMENT_ROADMAP.md`).
 
 ## Folder structure (see `ARCHITECTURE.md` Appendix D in SRS for full detail)
 

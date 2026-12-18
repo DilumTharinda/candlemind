@@ -12,23 +12,24 @@
 
 ---
 
-## Phase 0 — Project & Infrastructure Setup
+## Phase 0 — Project & Infrastructure Setup *(Completed)*
 
 **Goal:** a working, empty skeleton that runs, deployed, with nothing built yet.
 **Depends on:** nothing (first phase).
+**Status:** Completed (live on Cloudflare Workers + Static Assets + Supabase + GitHub Actions CI/CD).
 
 Tasks:
 
-- Follow `INFRASTRUCTURE_SETUP.md` in full: GitHub repo, Cloudflare Pages & Workers, Supabase PostgreSQL, and third-party API keys/accounts.
-- Scaffold `backend/` (TypeScript + Hono on Cloudflare Workers, minimal root & `/api/v1/health` endpoints) and `frontend/` (React via Vite, default page).
-- Set up Supabase PostgreSQL; confirm connection from the backend `/api/v1/health` endpoint.
-- Set up the basic CI/CD pipeline from `DEPLOYMENT.md` (build + test + deploy on push to `main`), even before there's real functionality to deploy.
+- [x] Follow `INFRASTRUCTURE_SETUP.md` in full: GitHub repo, Cloudflare Pages & Workers, Supabase PostgreSQL, and third-party API keys/accounts.
+- [x] Scaffold `backend/` (TypeScript + Hono on Cloudflare Workers, minimal root & `/api/v1/health` endpoints) and `frontend/` (React via Vite, default page).
+- [x] Set up Supabase PostgreSQL; confirm connection from the backend `/api/v1/health` endpoint.
+- [x] Set up the basic CI/CD pipeline from `DEPLOYMENT.md` (build + test + preview + deploy on push to `main`), even before there's real functionality to deploy.
 
 Acceptance criteria:
 
-- Visiting the Cloudflare Pages URL shows the default React page.
-- The Cloudflare Workers backend responds to `/api/v1/health` with `"database": "connected"`.
-- Pushing to `main` triggers an automatic deploy that succeeds.
+- [x] Visiting the Cloudflare URL shows the default React page.
+- [x] The Cloudflare Workers backend responds to `/api/v1/health` with `"database": "connected"`.
+- [x] Pushing to `main` triggers an automatic deploy that succeeds.
 
 ---
 

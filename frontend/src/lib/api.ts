@@ -14,7 +14,7 @@ export interface UserProfile {
   auth_provider: string;
   is_verified: boolean;
   two_factor_enabled: boolean;
-  two_factor_method: string | null;
+  two_factor_method: "totp" | "email_otp" | null;
   created_at: string;
 }
 
@@ -25,6 +25,30 @@ export interface AuthTokenResponse {
   expires_in: number;
   user: UserProfile;
 }
+
+export interface TwoFactorChallengeResponse {
+  requires_2fa: true;
+  two_factor_method: "totp" | "email_otp";
+  two_factor_token: string;
+  message: string;
+}
+
+export type LoginResponse = AuthTokenResponse | TwoFactorChallengeResponse;
+
+export interface Enable2FATotpResponse {
+  method: "totp";
+  otpauth_uri: string;
+  manual_secret: string;
+  message: string;
+}
+
+export interface Enable2FAEmailResponse {
+  method: "email_otp";
+  email_delivered: boolean;
+  message: string;
+}
+
+export type Enable2FAResponse = Enable2FATotpResponse | Enable2FAEmailResponse;
 
 interface ApiErrorBody {
   error?: {
@@ -46,6 +70,10 @@ export class ApiError extends Error {
 }
 
 const API_BASE_URL = (import.meta.env.VITE_API_URL ?? "").replace(/\/$/, "");
+
+export function getGoogleAuthUrl(): string {
+  return `${API_BASE_URL}/api/v1/auth/google`;
+}
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
@@ -89,11 +117,65 @@ export function signupUser(
 export function loginUser(
   email: string,
   password: string
-): Promise<AuthTokenResponse> {
-  return request<AuthTokenResponse>("/api/v1/auth/login", {
+): Promise<LoginResponse> {
+  return request<LoginResponse>("/api/v1/auth/login", {
     method: "POST",
     body: JSON.stringify({ email, password }),
   });
+}
+
+export function verifyTwoFactorLogin(
+  twoFactorToken: string,
+  code: string
+): Promise<AuthTokenResponse> {
+  return request<AuthTokenResponse>("/api/v1/auth/2fa/verify", {
+    method: "POST",
+    body: JSON.stringify({ two_factor_token: twoFactorToken, code }),
+  });
+}
+
+export function enableTwoFactor(
+  accessToken: string,
+  method: "totp" | "email_otp"
+): Promise<Enable2FAResponse> {
+  return request<Enable2FAResponse>("/api/v1/auth/2fa/enable", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ method }),
+  });
+}
+
+export function confirmTwoFactor(
+  accessToken: string,
+  method: "totp" | "email_otp",
+  code: string
+): Promise<{ message: string; user: UserProfile }> {
+  return request<{ message: string; user: UserProfile }>(
+    "/api/v1/auth/2fa/confirm",
+    {
+      method: "POST",
+      headers: { Authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify({ method, code }),
+    }
+  );
+}
+
+export function disableTwoFactor(
+  accessToken: string,
+  payload: { code?: string; send_email_code?: boolean }
+): Promise<{
+  message: string;
+  user?: UserProfile;
+  code_sent?: boolean;
+}> {
+  return request<{ message: string; user?: UserProfile; code_sent?: boolean }>(
+    "/api/v1/auth/2fa/disable",
+    {
+      method: "POST",
+      headers: { Authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify(payload),
+    }
+  );
 }
 
 export function refreshSession(

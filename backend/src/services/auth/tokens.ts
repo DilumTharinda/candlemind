@@ -2,12 +2,20 @@ import { SignJWT, jwtVerify } from "jose";
 
 export const ACCESS_TOKEN_TTL_SECONDS = 15 * 60; // 15 minutes
 export const REFRESH_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days
+export const TWO_FACTOR_CHALLENGE_TTL_SECONDS = 5 * 60; // 5 minutes
+export const OAUTH_STATE_TTL_SECONDS = 10 * 60; // 10 minutes
 
 const JWT_ISSUER = "candlemind";
 
 export interface AccessTokenPayload {
   sub: string;
   email: string;
+}
+
+export interface TwoFactorChallengePayload {
+  sub: string;
+  email: string;
+  method: "totp" | "email_otp";
 }
 
 function getSecretKey(secret: string): Uint8Array {
@@ -22,7 +30,7 @@ export async function signAccessToken(
   secret: string,
   ttlSeconds: number = ACCESS_TOKEN_TTL_SECONDS
 ): Promise<string> {
-  return new SignJWT({ email: payload.email })
+  return new SignJWT({ email: payload.email, purpose: "access" })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(payload.sub)
     .setIssuer(JWT_ISSUER)
@@ -39,11 +47,80 @@ export async function verifyAccessToken(
     issuer: JWT_ISSUER,
   });
 
-  if (typeof payload.sub !== "string" || typeof payload.email !== "string") {
+  if (
+    typeof payload.sub !== "string" ||
+    typeof payload.email !== "string" ||
+    (payload.purpose !== undefined && payload.purpose !== "access")
+  ) {
     throw new Error("Invalid access token payload");
   }
 
   return { sub: payload.sub, email: payload.email };
+}
+
+export async function signTwoFactorChallengeToken(
+  payload: TwoFactorChallengePayload,
+  secret: string,
+  ttlSeconds: number = TWO_FACTOR_CHALLENGE_TTL_SECONDS
+): Promise<string> {
+  return new SignJWT({
+    email: payload.email,
+    method: payload.method,
+    purpose: "2fa_challenge",
+  })
+    .setProtectedHeader({ alg: "HS256" })
+    .setSubject(payload.sub)
+    .setIssuer(JWT_ISSUER)
+    .setIssuedAt()
+    .setExpirationTime(`${ttlSeconds}s`)
+    .sign(getSecretKey(secret));
+}
+
+export async function verifyTwoFactorChallengeToken(
+  token: string,
+  secret: string
+): Promise<TwoFactorChallengePayload> {
+  const { payload } = await jwtVerify(token, getSecretKey(secret), {
+    issuer: JWT_ISSUER,
+  });
+
+  if (
+    payload.purpose !== "2fa_challenge" ||
+    typeof payload.sub !== "string" ||
+    typeof payload.email !== "string" ||
+    (payload.method !== "totp" && payload.method !== "email_otp")
+  ) {
+    throw new Error("Invalid two-factor challenge token");
+  }
+
+  return { sub: payload.sub, email: payload.email, method: payload.method };
+}
+
+export async function signOAuthStateToken(
+  secret: string,
+  ttlSeconds: number = OAUTH_STATE_TTL_SECONDS
+): Promise<string> {
+  const nonce = generateRefreshToken();
+  return new SignJWT({ nonce, purpose: "google_oauth_state" })
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuer(JWT_ISSUER)
+    .setIssuedAt()
+    .setExpirationTime(`${ttlSeconds}s`)
+    .sign(getSecretKey(secret));
+}
+
+export async function verifyOAuthStateToken(
+  state: string,
+  secret: string
+): Promise<boolean> {
+  try {
+    const { payload } = await jwtVerify(state, getSecretKey(secret), {
+      issuer: JWT_ISSUER,
+    });
+    return payload.purpose === "google_oauth_state";
+  } catch {
+    return false;
+  }
 }
 
 export function generateRefreshToken(): string {

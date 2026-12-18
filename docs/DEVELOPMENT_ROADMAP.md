@@ -50,17 +50,19 @@ Acceptance criteria:
 
 ---
 
-## Phase 2 — Google Sign-In & Two-Factor Authentication (FR-2, FR-3, FR-4)
+## Phase 2 — Google Sign-In & Two-Factor Authentication (FR-2, FR-3, FR-4) *(Completed)*
 
 **Depends on:** Phase 1.
+**Status:** Completed (Google OAuth 2.0 with automatic email linking, TOTP Authenticator App & Email OTP 2FA with AES-256-GCM secret encryption, `require2FA` guard, and React OAuth/2FA/Settings UI).
 
 Tasks:
 
-- Add Google OAuth sign-in, linking by email to an existing account where applicable.
-- Add TOTP-based 2FA (`otpauth`) and email-OTP 2FA as a user-selectable option.
-- Enforce: 2FA required before an exchange API key can be linked (relevant once Phase 9 exists — just add the check now).
+- [x] Add Google OAuth sign-in, linking by email to an existing account where applicable.
+- [x] Add TOTP-based 2FA (`otpauth`) and email-OTP 2FA as a user-selectable option.
+- [x] Enforce: 2FA required before an exchange API key can be linked (`require2FA` middleware ready for exchange linking).
 
-Acceptance criteria: a user can enable either 2FA method and is prompted for it at login once enabled.
+Acceptance criteria:
+- [x] A user can enable either 2FA method and is prompted for it at login once enabled.
 
 ---
 

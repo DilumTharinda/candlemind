@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
 
 import { useAuth } from "../context/AuthContext";
-import { ApiError } from "../lib/api";
+import { ApiError, getGoogleAuthUrl } from "../lib/api";
 
 export function SignupPage() {
   const { user, signup } = useAuth();
@@ -65,6 +65,19 @@ export function SignupPage() {
             {error}
           </div>
         )}
+
+        <a
+          href={getGoogleAuthUrl()}
+          className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700 bg-slate-950 py-2.5 text-sm font-semibold text-white transition hover:border-slate-500 hover:bg-slate-900"
+        >
+          Continue with Google
+        </a>
+
+        <div className="my-5 flex items-center gap-3">
+          <div className="h-px flex-1 bg-slate-800" />
+          <span className="text-xs uppercase text-slate-500">or</span>
+          <div className="h-px flex-1 bg-slate-800" />
+        </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>

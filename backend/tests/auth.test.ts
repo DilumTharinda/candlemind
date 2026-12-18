@@ -2,79 +2,19 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import app from "../src/index";
 import * as authRepoModule from "../src/services/auth/repository";
-import type {
-  AuthRepository,
-  RefreshTokenRecord,
-  UserRecord,
-} from "../src/services/auth/repository";
 import { signAccessToken } from "../src/services/auth/tokens";
+import { createInMemoryAuthRepo } from "./helpers/inMemoryAuthRepo";
 
 const TEST_ENV = {
   APP_ENV: "test",
   JWT_SECRET: "super-secret-test-jwt-key-at-least-32-chars",
 };
 
-function createInMemoryRepo(): {
-  repo: AuthRepository;
-  users: Map<string, UserRecord>;
-  tokens: Map<string, RefreshTokenRecord>;
-} {
-  const users = new Map<string, UserRecord>();
-  const tokens = new Map<string, RefreshTokenRecord>();
-
-  const repo: AuthRepository = {
-    async findUserByEmail(email) {
-      for (const user of users.values()) {
-        if (user.email === email) return user;
-      }
-      return null;
-    },
-    async findUserById(id) {
-      return users.get(id) ?? null;
-    },
-    async createUser(input) {
-      const user: UserRecord = {
-        id: crypto.randomUUID(),
-        email: input.email,
-        password_hash: input.password_hash,
-        auth_provider: input.auth_provider,
-        google_id: null,
-        is_verified: false,
-        two_factor_enabled: false,
-        two_factor_method: null,
-        two_factor_secret: null,
-        created_at: new Date().toISOString(),
-      };
-      users.set(user.id, user);
-      return user;
-    },
-    async storeRefreshToken(input) {
-      const record: RefreshTokenRecord = {
-        id: crypto.randomUUID(),
-        user_id: input.user_id,
-        token_hash: input.token_hash,
-        expires_at: input.expires_at,
-        created_at: new Date().toISOString(),
-      };
-      tokens.set(record.token_hash, record);
-      return record;
-    },
-    async findRefreshTokenByHash(tokenHash) {
-      return tokens.get(tokenHash) ?? null;
-    },
-    async deleteRefreshTokenByHash(tokenHash) {
-      tokens.delete(tokenHash);
-    },
-  };
-
-  return { repo, users, tokens };
-}
-
 describe("Phase 1 — Authentication & Account Management (FR-1, FR-5, FR-6)", () => {
-  let store: ReturnType<typeof createInMemoryRepo>;
+  let store: ReturnType<typeof createInMemoryAuthRepo>;
 
   beforeEach(() => {
-    store = createInMemoryRepo();
+    store = createInMemoryAuthRepo();
     vi.restoreAllMocks();
     vi.spyOn(authRepoModule, "createAuthRepository").mockReturnValue(
       store.repo

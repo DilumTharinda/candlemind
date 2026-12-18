@@ -33,18 +33,20 @@ Acceptance criteria:
 
 ---
 
-## Phase 1 — Authentication & Account Management (FR-1 to FR-6)
+## Phase 1 — Authentication & Account Management (FR-1, FR-5, FR-6) *(Completed)*
 
 **Depends on:** Phase 0.
+**Status:** Completed (email/password signup & login, PBKDF2-SHA256 hashing, JWT access + rotating refresh tokens, Supabase RLS migrations, and React auth pages with session persistence).
 
 Tasks:
 
-- Implement email + password signup/login in Hono (TypeScript, Web Crypto / scrypt password hashing).
-- Implement JWT access + refresh token flow.
-- Build basic frontend login/signup pages.
-- Add the `users` table (see `DATABASE_SCHEMA.md`).
+- [x] Implement email + password signup/login in Hono (TypeScript, Web Crypto PBKDF2-SHA256 password hashing).
+- [x] Implement JWT access + refresh token flow.
+- [x] Build basic frontend login/signup pages.
+- [x] Add the `users` and `refresh_tokens` tables (see `DATABASE_SCHEMA.md`).
 
-Acceptance criteria: a user can sign up, log in, log out, and stay logged in across a page refresh via refresh token.
+Acceptance criteria:
+- [x] A user can sign up, log in, log out, and stay logged in across a page refresh via refresh token.
 
 ---
 

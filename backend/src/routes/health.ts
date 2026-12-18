@@ -8,6 +8,9 @@ export const healthRoute = new Hono<{ Bindings: Env }>();
 
 healthRoute.get("/health", async (c) => {
   const dbCheck = await checkDatabaseConnection(c.env?.DATABASE_URL);
+  if (!dbCheck.connected && dbCheck.error) {
+    console.error("Database health check failed:", dbCheck.error);
+  }
 
   const payload: HealthResponse = {
     status: "ok",

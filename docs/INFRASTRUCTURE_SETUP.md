@@ -19,7 +19,7 @@ This is a one-time setup guide, meant to be followed at the start of Phase 0. Al
    ├── frontend/        # React + Vite (Cloudflare Pages)
    └── .github/workflows/
    ```
-4. Keep `.env` and `backend/.dev.vars` out of Git (`.gitignore` covers them); commit `.env.example` with placeholders only.
+4. Keep `.env` out of Git (`.gitignore` covers it); commit `.env.example` with placeholders only.
 
 ---
 
@@ -60,7 +60,7 @@ This is a one-time setup guide, meant to be followed at the start of Phase 0. Al
 - **Docker** (optional, for local PostgreSQL via `docker compose up -d`)
 - Run `npm install` once at the repo root (`candlemind/`) to install dependencies into a single shared `node_modules/`.
 - Run `npm run dev` at the repo root to start both the backend Worker (`localhost:8787`) and the React frontend (`localhost:5173`) with one command.
-- For local Worker secrets, copy `.env.example` values into `backend/.dev.vars` (ignored by Git).
+- Copy `.env.example` to `.env` at the repo root (`candlemind/.env`) and fill in your local values — backend (`wrangler dev`), frontend (`vite`), and Drizzle all read from this single root `.env` file.
 
 ---
 
@@ -78,5 +78,5 @@ This is a one-time setup guide, meant to be followed at the start of Phase 0. Al
 | **Google OAuth** | Google Sign-In (Phase 2) | Google Cloud Console → APIs & Services → Credentials |
 
 **Security notes:**
-- Never commit `.env` or `backend/.dev.vars`.
+- Never commit `.env`.
 - User-supplied exchange API keys must always be read-only and encrypted at rest using `EXCHANGE_KEY_ENCRYPTION_SECRET`.

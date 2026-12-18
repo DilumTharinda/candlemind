@@ -7,12 +7,12 @@
     "node": ">=24.0.0"
   },
   "scripts": {
-    "dev": "wrangler dev",
+    "dev": "wrangler dev --env-file ../.env",
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate"
+    "db:generate": "node --env-file-if-exists=../.env ../node_modules/.bin/drizzle-kit generate",
+    "db:migrate": "node --env-file-if-exists=../.env ../node_modules/.bin/drizzle-kit migrate"
   },
   "dependencies": {
     "drizzle-orm": "^0.39.0",

@@ -29,6 +29,37 @@ export const LogoutRequestSchema = z.object({
   refresh_token: z.string().min(1, "Refresh token is required."),
 });
 
+export const TwoFactorMethodSchema = z.enum(["totp", "email_otp"]);
+
+export const Enable2FARequestSchema = z.object({
+  method: TwoFactorMethodSchema,
+});
+
+export const Confirm2FARequestSchema = z.object({
+  method: TwoFactorMethodSchema,
+  code: z
+    .string()
+    .trim()
+    .regex(/^\d{6}$/, "Please enter the 6-digit verification code."),
+});
+
+export const Verify2FARequestSchema = z.object({
+  two_factor_token: z.string().min(1, "Two-factor session token is required."),
+  code: z
+    .string()
+    .trim()
+    .regex(/^\d{6}$/, "Please enter the 6-digit verification code."),
+});
+
+export const Disable2FARequestSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .regex(/^\d{6}$/, "Please enter your 6-digit verification code.")
+    .optional(),
+  send_email_code: z.boolean().optional(),
+});
+
 export const UserProfileSchema = z.object({
   id: z.string().uuid(),
   email: z.string().email(),
@@ -47,5 +78,15 @@ export const AuthTokenResponseSchema = z.object({
   user: UserProfileSchema,
 });
 
+export const TwoFactorChallengeResponseSchema = z.object({
+  requires_2fa: z.literal(true),
+  two_factor_method: TwoFactorMethodSchema,
+  two_factor_token: z.string(),
+  message: z.string(),
+});
+
 export type UserProfile = z.infer<typeof UserProfileSchema>;
 export type AuthTokenResponse = z.infer<typeof AuthTokenResponseSchema>;
+export type TwoFactorChallengeResponse = z.infer<
+  typeof TwoFactorChallengeResponseSchema
+>;

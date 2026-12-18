@@ -78,7 +78,8 @@ This is a one-time setup guide, meant to be followed at the start of Phase 0. Al
 | **Glassnode** | On-chain data | Free tier at glassnode.com |
 | **Alternative.me Fear & Greed Index** | Market mood index | No key required (public endpoint) |
 | **LunarCrush** | Social volume/sentiment | Free tier at lunarcrush.com |
-| **Google OAuth** | Google Sign-In (Phase 2) | Google Cloud Console → APIs & Services → Credentials |
+| **Google OAuth** | Google Sign-In (Phase 2) | Google Cloud Console → APIs & Services → Credentials (`GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, redirect URI `/api/v1/auth/google/callback`) |
+| **Resend** | Email OTP 2FA delivery (Phase 2) | Free tier at resend.com (`RESEND_API_KEY`, `EMAIL_FROM`; optional locally — codes log to terminal if omitted) |
 
 **Security notes:**
 - Never commit `.env`.

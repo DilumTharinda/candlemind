@@ -115,6 +115,16 @@ Primary key: composite (`symbol`, `timeframe`, `timestamp`), with an index on (`
 | expires_at | TIMESTAMPTZ | |
 | created_at | TIMESTAMPTZ, default now() | |
 
+## email_otp_codes
+| Column | Type | Notes |
+|---|---|---|
+| id | UUID, PK | |
+| user_id | UUID, FK -> users.id | |
+| code_hash | TEXT | SHA-256 hash of 6-digit OTP; never store raw code |
+| purpose | TEXT | `"2fa_setup"`, `"2fa_login"`, or `"2fa_disable"` |
+| expires_at | TIMESTAMPTZ | 10-minute expiration |
+| created_at | TIMESTAMPTZ, default now() | |
+
 ## Relationships
 
 ```mermaid

@@ -16,8 +16,10 @@ Backend REST endpoints, grouped to match `backend/src/routes/`. All REST endpoin
 | POST `/auth/logout` | Invalidate the current refresh token | Yes |
 | GET `/auth/google` | Start Google OAuth sign-in | No |
 | GET `/auth/google/callback` | Google OAuth callback | No |
-| POST `/auth/2fa/enable` | Enable 2FA (TOTP or email OTP) | Yes |
+| POST `/auth/2fa/enable` | Start 2FA setup (TOTP QR/secret or Email OTP code) | Yes |
+| POST `/auth/2fa/confirm` | Confirm initial 6-digit code to activate 2FA | Yes |
 | POST `/auth/2fa/verify` | Verify a 2FA code at login | No (login flow) |
+| POST `/auth/2fa/disable` | Disable 2FA after verifying a current 6-digit code | Yes |
 
 ## Users (`/api/v1/users`)
 | Method & Path | Purpose |

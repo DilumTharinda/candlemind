@@ -49,7 +49,7 @@ Full requirements are in [`SRS.md`](./SRS.md) (IEEE 830 format) — treat that a
 
 ## Project status
 
-**Phase 0 (Project & Infrastructure Setup) is complete** and deployed live on Cloudflare Workers + Static Assets + Supabase with automated GitHub Actions CI, PR previews, and production deploys. Next up: **Phase 1 — Authentication & Account Management** (see `DEVELOPMENT_ROADMAP.md`).
+**Phases 0 and 1 are complete** and deployed live on Cloudflare Workers + Static Assets + Supabase (project skeleton, CI/CD, and email/password authentication with JWT + refresh tokens). Next up: **Phase 2 — Google Sign-In & Two-Factor Authentication** (see `DEVELOPMENT_ROADMAP.md`).
 
 ## Folder structure (see `ARCHITECTURE.md` Appendix D in SRS for full detail)
 

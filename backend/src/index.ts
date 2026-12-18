@@ -3,7 +3,9 @@ import { cors } from "hono/cors";
 
 import { authRoute } from "./routes/auth";
 import { healthRoute } from "./routes/health";
+import { marketRoute } from "./routes/market";
 import { usersRoute } from "./routes/users";
+import { watchlistRoute } from "./routes/watchlist";
 import type { RootResponse } from "./schemas/health";
 import type { Env } from "./types/env";
 
@@ -49,5 +51,7 @@ app.get("/", (c) => {
 app.route("/api/v1", healthRoute);
 app.route("/api/v1/auth", authRoute);
 app.route("/api/v1/users", usersRoute);
+app.route("/api/v1/market", marketRoute);
+app.route("/api/v1/watchlist", watchlistRoute);
 
 export default app;

@@ -6,6 +6,7 @@ import { CandleMindLogo } from "./CandleMindLogo";
 
 interface AppShellProps {
   title: string;
+  fullWidth?: boolean;
   children: ReactNode;
 }
 
@@ -38,7 +39,7 @@ const NAV_ITEMS: NavItem[] = [
   },
   {
     label: "Charts",
-    phaseHint: "Phase 4",
+    to: "/chart/BTC-USDT",
     icon: (
       <svg
         width="18"
@@ -164,7 +165,11 @@ const NAV_ITEMS: NavItem[] = [
   },
 ];
 
-export function AppShell({ title, children }: AppShellProps) {
+export function AppShell({
+  title,
+  fullWidth = false,
+  children,
+}: AppShellProps) {
   const { user, logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
@@ -213,66 +218,46 @@ export function AppShell({ title, children }: AppShellProps) {
           </span>
         </div>
 
-        <div className="flex items-center gap-3">
-          {/* Quick search pill + integrated avatar on desktop (matching mockup) */}
-          <div className="relative flex items-center gap-2 rounded-xl border border-subtle bg-surface-muted/80 py-1 pl-3 pr-1 sm:pl-3.5">
-            <span className="hidden items-center gap-2 text-xs text-ink-muted md:inline-flex">
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-              >
-                <circle cx="11" cy="11" r="8" />
-                <path d="m21 21-4.3-4.3" />
-              </svg>
-              <span className="w-40 lg:w-48">
-                Search coins, predictions, news...
-              </span>
-            </span>
+        <div className="relative flex items-center">
+          <button
+            type="button"
+            onClick={() => setMenuOpen((prev) => !prev)}
+            aria-label="Account menu"
+            className="flex h-9 w-9 items-center justify-center rounded-full border border-subtle bg-surface-muted text-xs font-bold text-ink transition hover:border-brand/70"
+          >
+            {initial}
+          </button>
 
-            <button
-              type="button"
-              onClick={() => setMenuOpen((prev) => !prev)}
-              aria-label="Account menu"
-              className="flex h-8 w-8 items-center justify-center rounded-full border border-subtle bg-surface text-xs font-bold text-ink transition hover:border-brand/70"
-            >
-              {initial}
-            </button>
-
-            {menuOpen && (
-              <div className="absolute right-0 top-12 w-56 rounded-xl border border-subtle bg-surface p-2 shadow-xl">
-                <div className="border-b border-subtle px-3 py-2">
-                  <p className="truncate text-xs font-semibold text-ink">
-                    {user?.email}
-                  </p>
-                  <p className="mt-0.5 text-[11px] text-ink-muted">
-                    {user?.two_factor_enabled
-                      ? "2FA Enabled"
-                      : "2FA Not Enabled"}
-                  </p>
-                </div>
-                <div className="mt-1 space-y-0.5">
-                  <Link
-                    to="/settings"
-                    onClick={() => setMenuOpen(false)}
-                    className="block rounded-lg px-3 py-2 text-xs font-medium text-ink-secondary transition hover:bg-surface-muted hover:text-ink"
-                  >
-                    Security &amp; Theme Settings
-                  </Link>
-                  <button
-                    type="button"
-                    onClick={handleLogout}
-                    className="block w-full rounded-lg px-3 py-2 text-left text-xs font-medium text-rose-500 transition hover:bg-rose-500/10"
-                  >
-                    Sign Out
-                  </button>
-                </div>
+          {menuOpen && (
+            <div className="absolute right-0 top-11 z-40 w-56 rounded-xl border border-subtle bg-surface p-2 shadow-xl">
+              <div className="border-b border-subtle px-3 py-2">
+                <p className="truncate text-xs font-semibold text-ink">
+                  {user?.email}
+                </p>
+                <p className="mt-0.5 text-[11px] text-ink-muted">
+                  {user?.two_factor_enabled
+                    ? "2FA Enabled"
+                    : "2FA Not Enabled"}
+                </p>
               </div>
-            )}
-          </div>
+              <div className="mt-1 space-y-0.5">
+                <Link
+                  to="/settings"
+                  onClick={() => setMenuOpen(false)}
+                  className="block rounded-lg px-3 py-2 text-xs font-medium text-ink-secondary transition hover:bg-surface-muted hover:text-ink"
+                >
+                  Security &amp; Theme Settings
+                </Link>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="block w-full rounded-lg px-3 py-2 text-left text-xs font-medium text-rose-500 transition hover:bg-rose-500/10"
+                >
+                  Sign Out
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </header>
 
@@ -281,7 +266,11 @@ export function AppShell({ title, children }: AppShellProps) {
         <nav className="border-b border-subtle bg-rail px-4 py-3 md:hidden">
           <div className="space-y-1">
             {NAV_ITEMS.map((item) => {
-              const isActive = item.to && location.pathname === item.to;
+              const isActive =
+                item.to &&
+                (location.pathname === item.to ||
+                  (item.to.startsWith("/chart") &&
+                    location.pathname.startsWith("/chart")));
               if (!item.to) {
                 return (
                   <div
@@ -322,7 +311,11 @@ export function AppShell({ title, children }: AppShellProps) {
       <div className="flex flex-1">
         <aside className="hidden w-16 shrink-0 flex-col items-center gap-2 border-r border-subtle bg-rail py-4 md:flex">
           {NAV_ITEMS.map((item) => {
-            const isActive = item.to && location.pathname === item.to;
+            const isActive =
+              item.to &&
+              (location.pathname === item.to ||
+                (item.to.startsWith("/chart") &&
+                  location.pathname.startsWith("/chart")));
             if (!item.to) {
               return (
                 <div
@@ -352,8 +345,16 @@ export function AppShell({ title, children }: AppShellProps) {
           })}
         </aside>
 
-        <main className="flex-1 overflow-x-hidden px-4 py-6 sm:px-6 lg:px-8">
-          <div className="mx-auto max-w-6xl">{children}</div>
+        <main
+          className={
+            fullWidth
+              ? "flex-1 overflow-x-hidden px-2 py-2 sm:px-3"
+              : "flex-1 overflow-x-hidden px-4 py-6 sm:px-6 lg:px-8"
+          }
+        >
+          <div className={fullWidth ? "w-full" : "mx-auto max-w-6xl"}>
+            {children}
+          </div>
         </main>
       </div>
     </div>

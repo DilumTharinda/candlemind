@@ -49,7 +49,7 @@ Full requirements are in [`SRS.md`](./SRS.md) (IEEE 830 format) — treat that a
 
 ## Project status
 
-**Phases 0, 1, 2, and 3 are complete** and deployed live on Cloudflare Workers + Static Assets + Supabase (project skeleton, CI/CD, email/password auth, Google Sign-In, TOTP/Email OTP 2FA, and Dark/Light UI design system + `AppShell`). Next up: **Phase 4 — Market Data & Manual Charting** (see `DEVELOPMENT_ROADMAP.md`).
+**Phases 0, 1, 2, 3, and 4 are complete** and deployed live on Cloudflare Workers + Static Assets + Supabase (project skeleton, CI/CD, email/password auth, Google Sign-In, TOTP/Email OTP 2FA, Dark/Light UI design system + `AppShell`, and full-width TradingView-grade multi-market manual charting across 9 asset categories). Next up: **Phase 5 — Indicator, Pattern & SMC Engine** (see `DEVELOPMENT_ROADMAP.md`).
 
 ## Folder structure (see `ARCHITECTURE.md` Appendix D in SRS for full detail)
 

@@ -82,19 +82,20 @@ Acceptance criteria:
 
 ---
 
-## Phase 4 — Market Data & Manual Charting (FR-7 to FR-10)
+## Phase 4 — Market Data & Manual Charting (FR-7 to FR-10) — ✅ Completed
 
 **Depends on:** Phase 3.
 
 Tasks:
 
-- Backend: pull historical + recent candles from exchange public REST APIs; store in the Supabase `candles` table.
-- Frontend: connect to exchange public WebSockets for live 1–2s price updates.
-- Frontend: integrate TradingView Lightweight Charts (wired to `ThemeContext` for dark/light themes); wire up the WebSocket feed.
-- Frontend: full timeframe switcher (the complete TradingView-style range, not a fixed shortlist).
-- Frontend: manual drawing tools (trendlines, channels, Fibonacci, Gann) and the full indicator toggle set (EMA, RSI, MACD, ADX, Bollinger Bands, Ichimoku, Stochastic, CCI, Williams %R, ATR, Keltner Channels, OBV, VWAP, Volume Profile, Elliott Wave tools, pivot points).
+- [x] Backend: pull historical + recent candles across all 9 market categories (`spot`, `futures`, `margin`, `stocks`, `indices`, `forex`, `commodities`, `etfs`, `bonds`) with multi-exchange Cloudflare fallback (Binance → KuCoin → OKX) and Yahoo Finance; add `candles` + `watchlists` Drizzle migration (`0003`) and `/api/v1/watchlist` CRUD.
+- [x] Frontend: connect to exchange public WebSockets (Binance Spot & USD-M Futures) for live 1–2s price updates + 15s REST refresh for traditional markets + `IndexedDB` local deep-history cache with infinite scroll-back.
+- [x] Frontend: integrate TradingView Lightweight Charts v5 (wired to `ThemeContext` for dark/light themes) in a full-width desktop & responsive mobile layout with 9 chart types (incl. Heikin Ashi, Renko, Line Break), resizable panes, multi-chart splits (`2H`, `2V`, `4 Grid`), Bar Replay, Symbol Comparison, and Templates.
+- [x] Frontend: full 15-timeframe switcher (`1m`–`1M`) + multi-market Symbol Search modal (`/` shortcut) + customizable `★` Favorites Bar.
+- [x] Frontend: full interactive drawing suite (Trendline, Ray, H/V Line, Channel, Fib Retracement/Extension, Gann Fan, Rectangle, Ellipse, Triangle, Brush, Arrow, Text, Callout, Price Label, Long/Short R:R, Measure, Magnet, Eraser, Drag-to-Move/Resize, Undo/Redo, 4-tab Settings modal, Object Tree) and full indicator suite (12 overlays incl. Volume Profile VPVR + 8 simultaneous sub-pane oscillators).
 
-Acceptance criteria: a logged-in user can open a live chart for any supported coin, switch timeframes, add an indicator, and draw on the chart manually — with no AI involved yet. This is "Manual mode" (FR-45) fully working.
+Acceptance criteria:
+- [x] A logged-in user can open a live chart for any supported market/symbol, switch timeframes, stack multiple indicators, resize panes, customize tool/indicator settings, and draw on the chart manually — with no AI involved yet. "Manual mode" (FR-45) is fully working on desktop and mobile.
 
 ---
 

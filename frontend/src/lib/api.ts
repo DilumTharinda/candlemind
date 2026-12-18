@@ -312,3 +312,155 @@ export function removeWatchlistSymbol(
     headers: { Authorization: `Bearer ${accessToken}` },
   });
 }
+
+// --- Technical Signals & Multi-Timeframe Alignment (Phase 5) ---
+
+export interface SmcOrderBlockDto {
+  type: "bullish" | "bearish";
+  top: number;
+  bottom: number;
+  time: number;
+  mitigated: boolean;
+}
+
+export interface SmcFvgDto {
+  type: "bullish" | "bearish";
+  top: number;
+  bottom: number;
+  time: number;
+  filled: boolean;
+}
+
+export interface TechnicalSignalsDto {
+  symbol: string;
+  market: MarketCategory;
+  timeframe: string;
+  analyzedAt: string;
+  barsAnalyzed: number;
+  disclaimer: string;
+  summary: {
+    rating: "strong_buy" | "buy" | "neutral" | "sell" | "strong_sell";
+    score: number;
+    bias: "bullish" | "bearish" | "neutral";
+    headline: string;
+  };
+  indicators: {
+    lastPrice: number;
+    oscillators: {
+      rsi14: number | null;
+      adx14: number | null;
+      macd: { crossover: "bullish" | "bearish" | "none" };
+    };
+    divergences: Array<{
+      indicator: "rsi" | "macd";
+      type: string;
+      bias: "bullish" | "bearish";
+      description: string;
+    }>;
+    regime: {
+      regime: string;
+      atrPercent: number | null;
+      squeeze: boolean;
+      highVolatilityWarning: boolean;
+      summary: string;
+    };
+    rating: {
+      overall: string;
+      score: number;
+      buyVotes: number;
+      neutralVotes: number;
+      sellVotes: number;
+      movingAverages: string;
+      oscillators: string;
+    };
+  };
+  patterns: Array<{
+    name: string;
+    category: "candlestick" | "chart";
+    bias: "bullish" | "bearish" | "neutral";
+    confidence: number;
+    description: string;
+  }>;
+  smc: {
+    marketStructure: "bullish" | "bearish" | "ranging";
+    wyckoffPhase: string;
+    lastEvent: {
+      type: "BOS" | "CHoCH";
+      bias: "bullish" | "bearish";
+      level: number;
+      description: string;
+    } | null;
+    orderBlocks: SmcOrderBlockDto[];
+    fairValueGaps: SmcFvgDto[];
+    supportResistanceZones: Array<{
+      type: "support" | "resistance";
+      price: number;
+      touches: number;
+      strength: "strong" | "moderate";
+    }>;
+  };
+  fibonacci: {
+    direction: "uptrend" | "downtrend";
+    goldenPocket: {
+      top: number;
+      bottom: number;
+      inGoldenPocket: boolean;
+    };
+  } | null;
+  tradeFraming: {
+    long: {
+      entry: number;
+      stopLoss: number;
+      target1: number;
+      target2: number;
+      riskReward1: number;
+      riskReward2: number;
+      invalidationBasis: string;
+    };
+    short: {
+      entry: number;
+      stopLoss: number;
+      target1: number;
+      target2: number;
+      riskReward1: number;
+      riskReward2: number;
+      invalidationBasis: string;
+    };
+  };
+}
+
+export interface MtfAlignmentDto {
+  symbol: string;
+  market: MarketCategory;
+  overallBias: "bullish" | "bearish" | "mixed";
+  confluenceScore: number;
+  timeframes: Array<{
+    timeframe: string;
+    rating: string;
+    score: number;
+    bias: "bullish" | "bearish" | "neutral";
+    rsi14: number | null;
+    marketStructure: "bullish" | "bearish" | "ranging";
+  }>;
+}
+
+export function fetchMarketSignals(
+  symbol: string,
+  timeframe: string,
+  market: MarketCategory = "spot"
+): Promise<TechnicalSignalsDto> {
+  const params = new URLSearchParams({ symbol, timeframe, market });
+  return request<TechnicalSignalsDto>(
+    `/api/v1/market/signals?${params.toString()}`
+  );
+}
+
+export function fetchMtfAlignment(
+  symbol: string,
+  market: MarketCategory = "spot"
+): Promise<MtfAlignmentDto> {
+  const params = new URLSearchParams({ symbol, market });
+  return request<MtfAlignmentDto>(
+    `/api/v1/market/mtf-alignment?${params.toString()}`
+  );
+}

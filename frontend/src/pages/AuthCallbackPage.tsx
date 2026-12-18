@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
+import { CandleMindLogo } from "../components/CandleMindLogo";
 import { useAuth } from "../context/AuthContext";
 
 export function AuthCallbackPage() {
@@ -17,7 +18,6 @@ export function AuthCallbackPage() {
     const params = new URLSearchParams(hash);
     const refreshToken = params.get("refresh_token");
 
-    // Clear token from URL hash immediately after capturing it
     window.history.replaceState(null, "", window.location.pathname);
 
     if (!refreshToken) {
@@ -33,20 +33,25 @@ export function AuthCallbackPage() {
   }, [completeOAuthWithRefreshToken, navigate]);
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center px-6 text-center">
+    <main className="mx-auto flex min-h-screen flex-col items-center justify-center bg-canvas px-6 text-center text-ink">
+      <div className="mb-6">
+        <CandleMindLogo />
+      </div>
       {error ? (
-        <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-6 text-sm text-rose-200">
+        <div className="w-full max-w-sm rounded-xl border border-rose-500/40 bg-rose-500/10 p-6 text-sm text-rose-500 dark:text-rose-200">
           <p>{error}</p>
           <button
             type="button"
             onClick={() => navigate("/login", { replace: true })}
-            className="mt-4 rounded-lg bg-slate-800 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-700"
+            className="mt-4 rounded-lg bg-brand px-4 py-2 text-xs font-semibold text-brand-fg transition hover:bg-brand-hover"
           >
-            Back to Sign In
+            Back to Log in
           </button>
         </div>
       ) : (
-        <p className="text-sm text-slate-300">Completing Google sign-in...</p>
+        <p className="text-sm text-ink-secondary">
+          Completing Google sign-in...
+        </p>
       )}
     </main>
   );

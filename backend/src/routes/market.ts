@@ -3,13 +3,20 @@ import { Hono } from "hono";
 import {
   CandlesQuerySchema,
   MARKET_CATEGORIES,
+  MtfAlignmentQuerySchema,
   SUPPORTED_TIMEFRAMES,
+  SignalsQuerySchema,
   SymbolsQuerySchema,
 } from "../schemas/market";
 import {
   fetchCandlesFromExchange,
   fetchSupportedSymbolsWithTickers,
 } from "../services/exchange/marketData";
+import {
+  analyzeMultiTimeframeAlignment,
+  analyzeTechnicalSignals,
+  dtoToBars,
+} from "../services/signals";
 import type { Env } from "../types/env";
 
 export const marketRoute = new Hono<{ Bindings: Env }>();
@@ -99,6 +106,104 @@ marketRoute.get("/candles", async (c) => {
           code: "MARKET_DATA_UNAVAILABLE",
           message:
             "Unable to load market candles right now. Please try another symbol or try again shortly.",
+        },
+      },
+      502
+    );
+  }
+});
+
+marketRoute.get("/signals", async (c) => {
+  const parsed = SignalsQuerySchema.safeParse({
+    symbol: c.req.query("symbol"),
+    market: c.req.query("market") ?? "spot",
+    timeframe: c.req.query("timeframe") ?? "1h",
+  });
+
+  if (!parsed.success) {
+    return c.json(
+      {
+        error: {
+          code: "VALIDATION_ERROR",
+          message:
+            parsed.error.issues[0]?.message ??
+            "Invalid symbol, market, or timeframe parameter.",
+        },
+      },
+      400
+    );
+  }
+
+  const { symbol, market, timeframe } = parsed.data;
+  try {
+    const candles = await fetchCandlesFromExchange(
+      symbol,
+      timeframe,
+      250,
+      market
+    );
+    const bars = dtoToBars(candles);
+    if (bars.length < 20) {
+      return c.json(
+        {
+          error: {
+            code: "INSUFFICIENT_DATA",
+            message: "Not enough candle history to compute technical signals.",
+          },
+        },
+        422
+      );
+    }
+
+    const report = analyzeTechnicalSignals(symbol, market, timeframe, bars);
+    return c.json(report, 200);
+  } catch (err) {
+    console.error("Error computing signals:", err);
+    return c.json(
+      {
+        error: {
+          code: "SIGNALS_UNAVAILABLE",
+          message: "Unable to compute technical signals right now.",
+        },
+      },
+      502
+    );
+  }
+});
+
+marketRoute.get("/mtf-alignment", async (c) => {
+  const parsed = MtfAlignmentQuerySchema.safeParse({
+    symbol: c.req.query("symbol"),
+    market: c.req.query("market") ?? "spot",
+  });
+
+  if (!parsed.success) {
+    return c.json(
+      {
+        error: {
+          code: "VALIDATION_ERROR",
+          message:
+            parsed.error.issues[0]?.message ??
+            "Invalid symbol or market parameter.",
+        },
+      },
+      400
+    );
+  }
+
+  try {
+    const report = await analyzeMultiTimeframeAlignment(
+      parsed.data.symbol,
+      parsed.data.market
+    );
+    return c.json(report, 200);
+  } catch (err) {
+    console.error("Error computing MTF alignment:", err);
+    return c.json(
+      {
+        error: {
+          code: "MTF_UNAVAILABLE",
+          message: "Unable to compute multi-timeframe alignment right now.",
         },
       },
       502

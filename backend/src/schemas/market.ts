@@ -59,6 +59,17 @@ export const SymbolsQuerySchema = z.object({
   q: z.string().trim().max(40).optional(),
 });
 
+export const SignalsQuerySchema = z.object({
+  symbol: SymbolSchema,
+  market: MarketCategorySchema.default("spot"),
+  timeframe: TimeframeSchema.default("1h"),
+});
+
+export const MtfAlignmentQuerySchema = z.object({
+  symbol: SymbolSchema,
+  market: MarketCategorySchema.default("spot"),
+});
+
 export const AddWatchlistSchema = z.object({
   symbol: SymbolSchema,
 });

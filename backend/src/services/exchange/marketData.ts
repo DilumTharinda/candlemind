@@ -1,0 +1,448 @@
+import { createSupabaseAdminClient } from "../../db/supabase";
+import type {
+  CandleDto,
+  MarketCategory,
+  SymbolInfoDto,
+  Timeframe,
+} from "../../schemas/market";
+import type { Env } from "../../types/env";
+
+interface CatalogEntry {
+  symbol: string;
+  market: MarketCategory;
+  exchange: string;
+  base: string;
+  quote: string;
+  name: string;
+  providerSymbol?: string; // Yahoo Finance ticker override when different
+}
+
+const CRYPTO_BASE_PAIRS: Array<{ base: string; name: string }> = [
+  { base: "BTC", name: "Bitcoin" },
+  { base: "ETH", name: "Ethereum" },
+  { base: "SOL", name: "Solana" },
+  { base: "BNB", name: "BNB" },
+  { base: "XRP", name: "XRP" },
+  { base: "ADA", name: "Cardano" },
+  { base: "DOGE", name: "Dogecoin" },
+  { base: "AVAX", name: "Avalanche" },
+  { base: "LINK", name: "Chainlink" },
+  { base: "DOT", name: "Polkadot" },
+  { base: "LTC", name: "Litecoin" },
+  { base: "SUI", name: "Sui" },
+  { base: "ARB", name: "Arbitrum" },
+  { base: "OP", name: "Optimism" },
+  { base: "ATOM", name: "Cosmos" },
+  { base: "NEAR", name: "NEAR Protocol" },
+];
+
+const CRYPTO_CATALOG: CatalogEntry[] = CRYPTO_BASE_PAIRS.flatMap((c) => [
+  {
+    symbol: `${c.base}/USDT`,
+    market: "spot" as const,
+    exchange: "Binance Spot",
+    base: c.base,
+    quote: "USDT",
+    name: `${c.name} / Tether Spot`,
+  },
+  {
+    symbol: `${c.base}/USDT`,
+    market: "futures" as const,
+    exchange: "Binance Perp",
+    base: c.base,
+    quote: "USDT",
+    name: `${c.name} / Tether Perpetual Futures`,
+  },
+  {
+    symbol: `${c.base}/USDT`,
+    market: "margin" as const,
+    exchange: "Binance Margin",
+    base: c.base,
+    quote: "USDT",
+    name: `${c.name} / Tether Margin`,
+  },
+]);
+
+const TRADFI_CATALOG: CatalogEntry[] = [
+  // Shares (Stocks)
+  { symbol: "AAPL", market: "stocks", exchange: "NASDAQ", base: "AAPL", quote: "USD", name: "Apple Inc." },
+  { symbol: "TSLA", market: "stocks", exchange: "NASDAQ", base: "TSLA", quote: "USD", name: "Tesla, Inc." },
+  { symbol: "NVDA", market: "stocks", exchange: "NASDAQ", base: "NVDA", quote: "USD", name: "NVIDIA Corporation" },
+  { symbol: "MSFT", market: "stocks", exchange: "NASDAQ", base: "MSFT", quote: "USD", name: "Microsoft Corporation" },
+  { symbol: "GOOGL", market: "stocks", exchange: "NASDAQ", base: "GOOGL", quote: "USD", name: "Alphabet Inc." },
+  { symbol: "AMZN", market: "stocks", exchange: "NASDAQ", base: "AMZN", quote: "USD", name: "Amazon.com, Inc." },
+  { symbol: "META", market: "stocks", exchange: "NASDAQ", base: "META", quote: "USD", name: "Meta Platforms, Inc." },
+  { symbol: "AMD", market: "stocks", exchange: "NASDAQ", base: "AMD", quote: "USD", name: "Advanced Micro Devices" },
+  { symbol: "NFLX", market: "stocks", exchange: "NASDAQ", base: "NFLX", quote: "USD", name: "Netflix, Inc." },
+  { symbol: "JPM", market: "stocks", exchange: "NYSE", base: "JPM", quote: "USD", name: "JPMorgan Chase & Co." },
+
+  // Indices
+  { symbol: "^GSPC", market: "indices", exchange: "INDEX", base: "SPX", quote: "USD", name: "S&P 500 Index" },
+  { symbol: "^IXIC", market: "indices", exchange: "INDEX", base: "IXIC", quote: "USD", name: "NASDAQ Composite" },
+  { symbol: "^DJI", market: "indices", exchange: "INDEX", base: "DJI", quote: "USD", name: "Dow Jones Industrial" },
+  { symbol: "^FTSE", market: "indices", exchange: "INDEX", base: "FTSE", quote: "GBP", name: "FTSE 100 Index" },
+  { symbol: "^N225", market: "indices", exchange: "INDEX", base: "N225", quote: "JPY", name: "Nikkei 225" },
+  { symbol: "DX-Y.NYB", market: "indices", exchange: "ICE", base: "DXY", quote: "USD", name: "US Dollar Index (DXY)" },
+
+  // Forex
+  { symbol: "EUR/USD", market: "forex", exchange: "FX", base: "EUR", quote: "USD", name: "Euro / US Dollar", providerSymbol: "EURUSD=X" },
+  { symbol: "GBP/USD", market: "forex", exchange: "FX", base: "GBP", quote: "USD", name: "British Pound / US Dollar", providerSymbol: "GBPUSD=X" },
+  { symbol: "USD/JPY", market: "forex", exchange: "FX", base: "USD", quote: "JPY", name: "US Dollar / Japanese Yen", providerSymbol: "USDJPY=X" },
+  { symbol: "AUD/USD", market: "forex", exchange: "FX", base: "AUD", quote: "USD", name: "Australian Dollar / US Dollar", providerSymbol: "AUDUSD=X" },
+  { symbol: "USD/CAD", market: "forex", exchange: "FX", base: "USD", quote: "CAD", name: "US Dollar / Canadian Dollar", providerSymbol: "USDCAD=X" },
+  { symbol: "USD/CHF", market: "forex", exchange: "FX", base: "USD", quote: "CHF", name: "US Dollar / Swiss Franc", providerSymbol: "USDCHF=X" },
+  { symbol: "EUR/GBP", market: "forex", exchange: "FX", base: "EUR", quote: "GBP", name: "Euro / British Pound", providerSymbol: "EURGBP=X" },
+
+  // Commodities
+  { symbol: "GC=F", market: "commodities", exchange: "COMEX", base: "GOLD", quote: "USD", name: "Gold Futures" },
+  { symbol: "SI=F", market: "commodities", exchange: "COMEX", base: "SILVER", quote: "USD", name: "Silver Futures" },
+  { symbol: "CL=F", market: "commodities", exchange: "NYMEX", base: "WTI", quote: "USD", name: "Crude Oil WTI Futures" },
+  { symbol: "NG=F", market: "commodities", exchange: "NYMEX", base: "NATGAS", quote: "USD", name: "Natural Gas Futures" },
+  { symbol: "HG=F", market: "commodities", exchange: "COMEX", base: "COPPER", quote: "USD", name: "Copper Futures" },
+
+  // ETFs
+  { symbol: "SPY", market: "etfs", exchange: "NYSE Arca", base: "SPY", quote: "USD", name: "SPDR S&P 500 ETF Trust" },
+  { symbol: "QQQ", market: "etfs", exchange: "NASDAQ", base: "QQQ", quote: "USD", name: "Invesco QQQ Trust" },
+  { symbol: "IWM", market: "etfs", exchange: "NYSE Arca", base: "IWM", quote: "USD", name: "iShares Russell 2000 ETF" },
+  { symbol: "GLD", market: "etfs", exchange: "NYSE Arca", base: "GLD", quote: "USD", name: "SPDR Gold Shares ETF" },
+  { symbol: "TLT", market: "etfs", exchange: "NASDAQ", base: "TLT", quote: "USD", name: "iShares 20+ Year Treasury Bond ETF" },
+  { symbol: "IBIT", market: "etfs", exchange: "NASDAQ", base: "IBIT", quote: "USD", name: "iShares Bitcoin Trust ETF" },
+
+  // Bonds / Yields
+  { symbol: "^TNX", market: "bonds", exchange: "CBOE", base: "US10Y", quote: "%", name: "US 10-Year Treasury Yield" },
+  { symbol: "^TYX", market: "bonds", exchange: "CBOE", base: "US30Y", quote: "%", name: "US 30-Year Treasury Yield" },
+  { symbol: "^IRX", market: "bonds", exchange: "CBOE", base: "US13W", quote: "%", name: "US 13-Week Treasury Bill" },
+];
+
+export const FULL_MARKET_CATALOG: CatalogEntry[] = [
+  ...CRYPTO_CATALOG,
+  ...TRADFI_CATALOG,
+];
+
+const BINANCE_SPOT_ENDPOINTS = [
+  "https://data-api.binance.vision",
+  "https://api.binance.com",
+];
+
+const BINANCE_FUTURES_ENDPOINTS = ["https://fapi.binance.com"];
+
+export function toBinanceSymbol(symbol: string): string {
+  return symbol.replace("/", "").toUpperCase();
+}
+
+export function isCryptoMarket(market: MarketCategory): boolean {
+  return market === "spot" || market === "futures" || market === "margin";
+}
+
+async function fetchJsonWithFallback<T>(
+  baseUrls: string[],
+  pathWithQuery: string
+): Promise<T> {
+  let lastError: Error | null = null;
+  for (const baseUrl of baseUrls) {
+    try {
+      const res = await fetch(`${baseUrl}${pathWithQuery}`, {
+        headers: {
+          Accept: "application/json",
+          "User-Agent": "CandleMind/1.0",
+        },
+      });
+      if (res.ok) {
+        return (await res.json()) as T;
+      }
+      lastError = new Error(`Market data API returned HTTP ${res.status}`);
+    } catch (err) {
+      lastError =
+        err instanceof Error ? err : new Error("Market data request failed");
+    }
+  }
+  throw lastError ?? new Error("Unable to reach market data provider");
+}
+
+type BinanceKline = [
+  number,
+  string,
+  string,
+  string,
+  string,
+  string,
+  number,
+];
+
+async function fetchCryptoCandles(
+  symbol: string,
+  market: "spot" | "futures" | "margin",
+  timeframe: Timeframe,
+  limit: number,
+  endTime?: number
+): Promise<CandleDto[]> {
+  const binanceSymbol = toBinanceSymbol(symbol);
+  const endpoints =
+    market === "futures" ? BINANCE_FUTURES_ENDPOINTS : BINANCE_SPOT_ENDPOINTS;
+  const apiPrefix = market === "futures" ? "/fapi/v1/klines" : "/api/v3/klines";
+  const endParam = endTime ? `&endTime=${endTime * 1000}` : "";
+
+  const raw = await fetchJsonWithFallback<BinanceKline[]>(
+    endpoints,
+    `${apiPrefix}?symbol=${encodeURIComponent(binanceSymbol)}&interval=${encodeURIComponent(timeframe)}&limit=${limit}${endParam}`
+  );
+
+  return raw.map((k) => {
+    const openTimeMs = Number(k[0]);
+    return {
+      timestamp: new Date(openTimeMs).toISOString(),
+      time: Math.floor(openTimeMs / 1000),
+      open: k[1],
+      high: k[2],
+      low: k[3],
+      close: k[4],
+      volume: k[5],
+    };
+  });
+}
+
+function mapTimeframeToYahoo(tf: Timeframe): {
+  interval: string;
+  range: string;
+} {
+  switch (tf) {
+    case "1m":
+      return { interval: "1m", range: "7d" };
+    case "3m":
+    case "5m":
+      return { interval: "5m", range: "60d" };
+    case "15m":
+      return { interval: "15m", range: "60d" };
+    case "30m":
+      return { interval: "30m", range: "60d" };
+    case "1h":
+    case "2h":
+    case "4h":
+    case "6h":
+    case "8h":
+    case "12h":
+      return { interval: "60m", range: "1y" };
+    case "1d":
+    case "3d":
+      return { interval: "1d", range: "5y" };
+    case "1w":
+      return { interval: "1wk", range: "10y" };
+    case "1M":
+      return { interval: "1mo", range: "max" };
+  }
+}
+
+function resolveYahooSymbol(symbol: string, market: MarketCategory): string {
+  const entry = FULL_MARKET_CATALOG.find(
+    (item) => item.symbol === symbol && item.market === market
+  );
+  if (entry?.providerSymbol) return entry.providerSymbol;
+  if (market === "forex" && symbol.includes("/")) {
+    return `${symbol.replace("/", "")}=X`;
+  }
+  return symbol;
+}
+
+interface YahooChartResponse {
+  chart?: {
+    result?: Array<{
+      timestamp?: number[];
+      indicators?: {
+        quote?: Array<{
+          open?: Array<number | null>;
+          high?: Array<number | null>;
+          low?: Array<number | null>;
+          close?: Array<number | null>;
+          volume?: Array<number | null>;
+        }>;
+      };
+    }>;
+  };
+}
+
+async function fetchYahooCandles(
+  symbol: string,
+  market: MarketCategory,
+  timeframe: Timeframe,
+  limit: number,
+  endTime?: number
+): Promise<CandleDto[]> {
+  const yahooSymbol = resolveYahooSymbol(symbol, market);
+  const { interval, range } = mapTimeframeToYahoo(timeframe);
+
+  let query = `interval=${interval}&range=${range}`;
+  if (endTime) {
+    const spanSeconds =
+      interval === "1m"
+        ? 5 * 86400
+        : interval === "5m" || interval === "15m" || interval === "30m"
+          ? 45 * 86400
+          : interval === "60m"
+            ? 180 * 86400
+            : 365 * 3 * 86400;
+    const period1 = Math.max(0, endTime - spanSeconds);
+    query = `interval=${interval}&period1=${period1}&period2=${endTime}`;
+  }
+
+  const data = await fetchJsonWithFallback<YahooChartResponse>(
+    ["https://query1.finance.yahoo.com", "https://query2.finance.yahoo.com"],
+    `/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?${query}`
+  );
+
+  const result = data.chart?.result?.[0];
+  const timestamps = result?.timestamp ?? [];
+  const quote = result?.indicators?.quote?.[0];
+  if (!quote || timestamps.length === 0) {
+    return [];
+  }
+
+  const candles: CandleDto[] = [];
+  for (let i = 0; i < timestamps.length; i++) {
+    const o = quote.open?.[i];
+    const h = quote.high?.[i];
+    const l = quote.low?.[i];
+    const c = quote.close?.[i];
+    const v = quote.volume?.[i] ?? 0;
+    if (o == null || h == null || l == null || c == null) continue;
+    const t = timestamps[i];
+    candles.push({
+      timestamp: new Date(t * 1000).toISOString(),
+      time: t,
+      open: String(o),
+      high: String(h),
+      low: String(l),
+      close: String(c),
+      volume: String(v),
+    });
+  }
+
+  return candles.slice(-limit);
+}
+
+export async function fetchCandlesFromExchange(
+  symbol: string,
+  timeframe: Timeframe,
+  limit: number,
+  market: MarketCategory = "spot",
+  endTime?: number
+): Promise<CandleDto[]> {
+  if (isCryptoMarket(market)) {
+    return fetchCryptoCandles(
+      symbol,
+      market as "spot" | "futures" | "margin",
+      timeframe,
+      limit,
+      endTime
+    );
+  }
+  return fetchYahooCandles(symbol, market, timeframe, limit, endTime);
+}
+
+export async function persistCandlesToDb(
+  symbol: string,
+  timeframe: Timeframe,
+  candles: CandleDto[],
+  env?: Env,
+  market: MarketCategory = "spot"
+): Promise<void> {
+  if (!env?.SUPABASE_URL || !env?.SUPABASE_SECRET_KEY || candles.length === 0) {
+    return;
+  }
+
+  try {
+    const supabase = createSupabaseAdminClient(env);
+    const storageSymbol = market === "spot" ? symbol : `${symbol}:${market}`;
+    const rows = candles.map((c) => ({
+      symbol: storageSymbol,
+      timeframe,
+      timestamp: c.timestamp,
+      open: c.open,
+      high: c.high,
+      low: c.low,
+      close: c.close,
+      volume: c.volume,
+    }));
+
+    const { error } = await supabase.from("candles").upsert(rows, {
+      onConflict: "symbol,timeframe,timestamp",
+    });
+
+    if (error) {
+      console.error("Failed to persist candles:", error.message);
+    }
+  } catch (err) {
+    console.error("Candle persistence error:", err);
+  }
+}
+
+interface BinanceTicker24h {
+  symbol: string;
+  lastPrice: string;
+  priceChangePercent: string;
+  quoteVolume: string;
+}
+
+export async function fetchSupportedSymbolsWithTickers(
+  marketFilter: MarketCategory | "all" = "all",
+  query?: string
+): Promise<SymbolInfoDto[]> {
+  let items =
+    marketFilter === "all"
+      ? FULL_MARKET_CATALOG
+      : FULL_MARKET_CATALOG.filter((item) => item.market === marketFilter);
+
+  if (query && query.trim().length > 0) {
+    const needle = query.trim().toLowerCase();
+    items = items.filter(
+      (item) =>
+        item.symbol.toLowerCase().includes(needle) ||
+        item.name.toLowerCase().includes(needle) ||
+        item.base.toLowerCase().includes(needle) ||
+        item.exchange.toLowerCase().includes(needle)
+    );
+  }
+
+  const needsCryptoTickers = items.some((i) => isCryptoMarket(i.market));
+  const tickerMap = new Map<string, BinanceTicker24h>();
+
+  if (needsCryptoTickers) {
+    try {
+      const uniqueCrypto = Array.from(
+        new Set(
+          items
+            .filter((i) => isCryptoMarket(i.market))
+            .map((i) => toBinanceSymbol(i.symbol))
+        )
+      );
+      if (uniqueCrypto.length > 0) {
+        const qParam = encodeURIComponent(JSON.stringify(uniqueCrypto));
+        const tickers = await fetchJsonWithFallback<BinanceTicker24h[]>(
+          BINANCE_SPOT_ENDPOINTS,
+          `/api/v3/ticker/24hr?symbols=${qParam}`
+        );
+        for (const t of tickers) {
+          tickerMap.set(t.symbol, t);
+        }
+      }
+    } catch (err) {
+      console.error("Failed to fetch 24h crypto tickers:", err);
+    }
+  }
+
+  return items.map((item) => {
+    const ticker = isCryptoMarket(item.market)
+      ? tickerMap.get(toBinanceSymbol(item.symbol))
+      : undefined;
+    return {
+      symbol: item.symbol,
+      market: item.market,
+      exchange: item.exchange,
+      base: item.base,
+      quote: item.quote,
+      name: item.name,
+      price: ticker?.lastPrice ?? null,
+      change_24h_percent: ticker?.priceChangePercent ?? null,
+      volume_24h: ticker?.quoteVolume ?? null,
+    };
+  });
+}

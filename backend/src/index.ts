@@ -1,7 +1,9 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 
+import { authRoute } from "./routes/auth";
 import { healthRoute } from "./routes/health";
+import { usersRoute } from "./routes/users";
 import type { RootResponse } from "./schemas/health";
 import type { Env } from "./types/env";
 
@@ -23,6 +25,19 @@ app.use("*", async (c, next) => {
   return middleware(c, next);
 });
 
+app.onError((err, c) => {
+  console.error("Unhandled API error:", err);
+  return c.json(
+    {
+      error: {
+        code: "INTERNAL_ERROR",
+        message: "Something went wrong. Please try again later.",
+      },
+    },
+    500
+  );
+});
+
 app.get("/", (c) => {
   const payload: RootResponse = {
     message: "CandleMind API is running",
@@ -32,5 +47,7 @@ app.get("/", (c) => {
 });
 
 app.route("/api/v1", healthRoute);
+app.route("/api/v1/auth", authRoute);
+app.route("/api/v1/users", usersRoute);
 
 export default app;

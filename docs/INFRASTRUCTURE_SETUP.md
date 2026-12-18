@@ -53,7 +53,7 @@ This is a one-time setup guide, meant to be followed at the start of Phase 0. Al
    - `SUPABASE_SECRET_KEY` (`sb_secret_...`, server-only Secret)
    - `JWT_SECRET`
    - `EXCHANGE_KEY_ENCRYPTION_SECRET`
-   - Plus AI/news API keys as you reach Phases 5–6.
+   - Plus AI/news API keys as you reach Phases 6–7.
 
 ---
 
@@ -67,7 +67,7 @@ This is a one-time setup guide, meant to be followed at the start of Phase 0. Al
 
 ---
 
-## 5. Third-Party API Keys (Phases 2, 5, 6)
+## 5. Third-Party API Keys (Phases 2, 6, 7)
 
 | Service | What it's for | How to get a key |
 |---|---|---|

@@ -4,6 +4,7 @@ import { ProtectedRoute } from "./components/ProtectedRoute";
 import { AuthProvider } from "./context/AuthContext";
 import { ThemeProvider } from "./context/ThemeContext";
 import { AuthCallbackPage } from "./pages/AuthCallbackPage";
+import { ChartPage } from "./pages/ChartPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { HomePage } from "./pages/HomePage";
 import { LoginPage } from "./pages/LoginPage";
@@ -25,6 +26,22 @@ export default function App() {
               element={
                 <ProtectedRoute>
                   <DashboardPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/chart"
+              element={
+                <ProtectedRoute>
+                  <ChartPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/chart/:symbol"
+              element={
+                <ProtectedRoute>
+                  <ChartPage />
                 </ProtectedRoute>
               }
             />

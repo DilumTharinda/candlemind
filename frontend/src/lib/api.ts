@@ -204,3 +204,111 @@ export function fetchCurrentUser(accessToken: string): Promise<UserProfile> {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
 }
+
+// --- Market Data & Watchlist (Phase 4) ---
+
+export type MarketCategory =
+  | "spot"
+  | "futures"
+  | "margin"
+  | "stocks"
+  | "indices"
+  | "forex"
+  | "commodities"
+  | "etfs"
+  | "bonds";
+
+export interface MarketSymbolInfo {
+  symbol: string;
+  market: MarketCategory;
+  exchange: string;
+  base: string;
+  quote: string;
+  name: string;
+  price: string | null;
+  change_24h_percent: string | null;
+  volume_24h: string | null;
+}
+
+export interface MarketCandleDto {
+  timestamp: string;
+  time: number;
+  open: string;
+  high: string;
+  low: string;
+  close: string;
+  volume: string;
+}
+
+export interface WatchlistItem {
+  id: string;
+  user_id: string;
+  symbol: string;
+  added_at: string;
+}
+
+export function fetchMarketSymbols(
+  market: MarketCategory | "all" = "all",
+  q?: string
+): Promise<{
+  symbols: MarketSymbolInfo[];
+  categories: MarketCategory[];
+  timeframes: string[];
+}> {
+  const params = new URLSearchParams({ market });
+  if (q && q.trim()) params.set("q", q.trim());
+  return request(`/api/v1/market/symbols?${params.toString()}`);
+}
+
+export function fetchMarketCandles(
+  symbol: string,
+  timeframe: string,
+  limit = 1000,
+  market: MarketCategory = "spot",
+  endTime?: number
+): Promise<{
+  symbol: string;
+  market: MarketCategory;
+  timeframe: string;
+  count: number;
+  candles: MarketCandleDto[];
+}> {
+  const params = new URLSearchParams({
+    symbol,
+    market,
+    timeframe,
+    limit: String(limit),
+  });
+  if (endTime) params.set("endTime", String(endTime));
+  return request(`/api/v1/market/candles?${params.toString()}`);
+}
+
+export function fetchWatchlist(
+  accessToken: string
+): Promise<{ items: WatchlistItem[] }> {
+  return request<{ items: WatchlistItem[] }>("/api/v1/watchlist", {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+}
+
+export function addWatchlistSymbol(
+  accessToken: string,
+  symbol: string
+): Promise<{ item: WatchlistItem }> {
+  return request<{ item: WatchlistItem }>("/api/v1/watchlist", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ symbol }),
+  });
+}
+
+export function removeWatchlistSymbol(
+  accessToken: string,
+  symbol: string
+): Promise<{ removed: string }> {
+  const slug = symbol.replace("/", "-");
+  return request<{ removed: string }>(`/api/v1/watchlist/${slug}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+}

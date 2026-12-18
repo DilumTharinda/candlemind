@@ -38,10 +38,17 @@ Backend REST endpoints, grouped to match `backend/src/routes/`. All REST endpoin
 ## Market (`/api/v1/market`)
 | Method & Path | Purpose |
 |---|---|
-| GET `/market/candles?symbol=&timeframe=` | Historical + recent OHLCV candles |
-| GET `/market/symbols` | List of supported coins/symbols |
+| GET `/market/candles?symbol=&timeframe=&limit=&market=` | Historical + recent OHLCV candles across all 9 market categories (`spot`, `futures`, `margin`, `stocks`, `indices`, `forex`, `commodities`, `etfs`, `bonds`) cached in Supabase `candles` |
+| GET `/market/symbols?market=&q=` | Searchable catalog across all 9 market categories with live crypto 24h prices and supported timeframes |
 | GET `/market/heatmap` | Liquidation heat map data (FR-35) |
 | GET `/market/community-opinion?symbol=` | Aggregated community/market opinion (FR-36) |
+
+## Watchlist (`/api/v1/watchlist`)
+| Method & Path | Purpose |
+|---|---|
+| GET `/watchlist` | List the current user's pinned symbols (authenticated) |
+| POST `/watchlist` | Add a symbol (e.g. `BTC/USDT`) to the user's watchlist (authenticated) |
+| DELETE `/watchlist/{symbol}` | Remove a symbol (`BTC-USDT` or URL-encoded `BTC%2FUSDT`) from the watchlist (authenticated) |
 
 ## Predictions (`/api/v1/predictions`)
 | Method & Path | Purpose |

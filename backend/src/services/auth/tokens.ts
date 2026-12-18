@@ -1,0 +1,66 @@
+import { SignJWT, jwtVerify } from "jose";
+
+export const ACCESS_TOKEN_TTL_SECONDS = 15 * 60; // 15 minutes
+export const REFRESH_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days
+
+const JWT_ISSUER = "candlemind";
+
+export interface AccessTokenPayload {
+  sub: string;
+  email: string;
+}
+
+function getSecretKey(secret: string): Uint8Array {
+  if (!secret || secret.length < 16) {
+    throw new Error("JWT_SECRET must be configured (at least 16 characters)");
+  }
+  return new TextEncoder().encode(secret);
+}
+
+export async function signAccessToken(
+  payload: AccessTokenPayload,
+  secret: string,
+  ttlSeconds: number = ACCESS_TOKEN_TTL_SECONDS
+): Promise<string> {
+  return new SignJWT({ email: payload.email })
+    .setProtectedHeader({ alg: "HS256" })
+    .setSubject(payload.sub)
+    .setIssuer(JWT_ISSUER)
+    .setIssuedAt()
+    .setExpirationTime(`${ttlSeconds}s`)
+    .sign(getSecretKey(secret));
+}
+
+export async function verifyAccessToken(
+  token: string,
+  secret: string
+): Promise<AccessTokenPayload> {
+  const { payload } = await jwtVerify(token, getSecretKey(secret), {
+    issuer: JWT_ISSUER,
+  });
+
+  if (typeof payload.sub !== "string" || typeof payload.email !== "string") {
+    throw new Error("Invalid access token payload");
+  }
+
+  return { sub: payload.sub, email: payload.email };
+}
+
+export function generateRefreshToken(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  let binary = "";
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+export async function hashToken(token: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(token)
+  );
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}

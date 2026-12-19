@@ -16,4 +16,12 @@ export interface Env {
   GOOGLE_OAUTH_REDIRECT_URI?: string;
   RESEND_API_KEY?: string;
   EMAIL_FROM?: string;
+  CRYPTOPANIC_API_KEY?: string;
+  NEWSAPI_API_KEY?: string;
+  COINGECKO_API_KEY?: string;
+  FINNHUB_API_KEY?: string;
+  MARKETAUX_API_KEY?: string;
+  ALPHAVANTAGE_API_KEY?: string;
+  GLASSNODE_API_KEY?: string;
+  LUNARCRUSH_API_KEY?: string;
 }

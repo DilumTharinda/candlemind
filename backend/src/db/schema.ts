@@ -183,6 +183,8 @@ export const prediction_targets = pgTable(
     label: text("label").notNull(),
     price: numeric("price").notNull(),
     risk_reward: numeric("risk_reward").notNull(),
+    hit: boolean("hit").notNull().default(false),
+    hit_at: timestamp("hit_at", { withTimezone: true }),
   },
   (table) => [
     index("prediction_targets_prediction_id_idx").on(table.prediction_id),
@@ -215,6 +217,55 @@ export const prediction_chat_messages = pgTable(
   ]
 );
 
+export const prediction_outcomes = pgTable(
+  "prediction_outcomes",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    prediction_id: uuid("prediction_id")
+      .notNull()
+      .unique()
+      .references(() => predictions.id, { onDelete: "cascade" }),
+    outcome_status: text("outcome_status").notNull(), // "hit_tp" | "hit_sl" | "expired"
+    hit_stop_loss: boolean("hit_stop_loss").notNull().default(false),
+    highest_target_hit: integer("highest_target_hit").notNull().default(0),
+    closed_price: numeric("closed_price"),
+    realized_r: numeric("realized_r"),
+    closed_at: timestamp("closed_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    ai_review_text: text("ai_review_text"),
+  },
+  (table) => [index("prediction_outcomes_status_idx").on(table.outcome_status)]
+);
+
+export const alerts = pgTable(
+  "alerts",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    user_id: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    prediction_id: uuid("prediction_id").references(() => predictions.id, {
+      onDelete: "cascade",
+    }),
+    symbol: text("symbol").notNull(),
+    market: text("market").notNull().default("spot"),
+    condition: text("condition").notNull(), // "price_near_sl" | "price_near_target" | "price_above" | "price_below"
+    target_price: numeric("target_price").notNull(),
+    proximity_percent: numeric("proximity_percent").notNull().default("1.0"),
+    is_triggered: boolean("is_triggered").notNull().default(false),
+    triggered_at: timestamp("triggered_at", { withTimezone: true }),
+    message: text("message"),
+    created_at: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("alerts_user_created_idx").on(table.user_id, table.created_at),
+    index("alerts_triggered_idx").on(table.user_id, table.is_triggered),
+  ]
+);
+
 export type UserRow = typeof users.$inferSelect;
 export type RefreshTokenRow = typeof refresh_tokens.$inferSelect;
 export type EmailOtpCodeRow = typeof email_otp_codes.$inferSelect;
@@ -225,3 +276,5 @@ export type PredictionRow = typeof predictions.$inferSelect;
 export type PredictionTargetRow = typeof prediction_targets.$inferSelect;
 export type PredictionChatMessageRow =
   typeof prediction_chat_messages.$inferSelect;
+export type PredictionOutcomeRow = typeof prediction_outcomes.$inferSelect;
+export type AlertRow = typeof alerts.$inferSelect;

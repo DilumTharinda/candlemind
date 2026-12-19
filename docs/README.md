@@ -49,7 +49,7 @@ Full requirements are in [`SRS.md`](./SRS.md) (IEEE 830 format) — treat that a
 
 ## Project status
 
-**Phases 0, 1, 2, 3, 4, 5, and 6 are complete** and deployed live on Cloudflare Workers + Static Assets + Supabase (project skeleton, CI/CD, email/password auth, Google Sign-In, TOTP/Email OTP 2FA, Dark/Light UI design system + `AppShell`, TradingView-grade multi-market manual charting, deterministic Indicator/Pattern/SMC/Fibonacci/MTF Signal Engine, and News & Market Intelligence with Liquidation Heat Map & Community Opinion). Next up: **Phase 7 — AI Prediction Engine, MVP** (see `DEVELOPMENT_ROADMAP.md`).
+**Phases 0 through 7 are complete** and deployed live on Cloudflare Workers + Static Assets + Supabase (project skeleton, CI/CD, email/password auth, Google Sign-In, TOTP/Email OTP 2FA, Dark/Light UI design system + `AppShell`, TradingView-grade multi-market manual charting, deterministic Indicator/Pattern/SMC/Fibonacci/MTF Signal Engine, News & Market Intelligence with 2D Liquidation Heat Map, and deterministic 5-pillar Gemini AI Prediction Engine with macro/geopolitical fundamentals, FR-15 R:R gate, full-market AI Chat, and step-by-step animated chart overlays). Next up: **Phase 8 — Multi-Agent Pipeline, Model Selection & Chat Panel** (see `DEVELOPMENT_ROADMAP.md`).
 
 ## Folder structure (see `ARCHITECTURE.md` Appendix D in SRS for full detail)
 

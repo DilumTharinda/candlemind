@@ -7,12 +7,28 @@ interface SymbolSearchModalProps {
   symbols: MarketSymbolInfo[];
   activeSymbol: string;
   activeMarket: MarketCategory;
+  favoriteSymbols?: string[];
+  onToggleFavorite?: (symbol: string, market: MarketCategory) => void;
   onSelect: (symbol: string, market: MarketCategory) => void;
   onClose: () => void;
 }
 
-const CATEGORY_TABS: Array<{ id: MarketCategory | "all"; label: string }> = [
+function toFavoriteKey(symbol: string, market: MarketCategory): string {
+  return `${symbol.toUpperCase()}:${market.toUpperCase()}`;
+}
+
+function normalizeStoredFavoriteKey(raw: string): string {
+  const upper = raw.trim().toUpperCase();
+  if (upper.includes(":")) return upper;
+  return `${upper}:${upper.includes("/") ? "SPOT" : "STOCKS"}`;
+}
+
+const CATEGORY_TABS: Array<{
+  id: MarketCategory | "all" | "favorites";
+  label: string;
+}> = [
   { id: "all", label: "All" },
+  { id: "favorites", label: "★ Favorites" },
   { id: "spot", label: "Spot" },
   { id: "futures", label: "Futures" },
   { id: "margin", label: "Margin" },
@@ -41,11 +57,15 @@ export function SymbolSearchModal({
   symbols,
   activeSymbol,
   activeMarket,
+  favoriteSymbols = [],
+  onToggleFavorite,
   onSelect,
   onClose,
 }: SymbolSearchModalProps) {
   const [query, setQuery] = useState("");
-  const [category, setCategory] = useState<MarketCategory | "all">("all");
+  const [category, setCategory] = useState<
+    MarketCategory | "all" | "favorites"
+  >("all");
 
   useEffect(() => {
     if (!open) return;
@@ -56,10 +76,21 @@ export function SymbolSearchModal({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, onClose]);
 
+  const favoriteSet = useMemo(
+    () => new Set(favoriteSymbols.map(normalizeStoredFavoriteKey)),
+    [favoriteSymbols]
+  );
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return symbols.filter((item) => {
-      if (category !== "all" && item.market !== category) return false;
+      if (category === "favorites") {
+        if (!favoriteSet.has(toFavoriteKey(item.symbol, item.market))) {
+          return false;
+        }
+      } else if (category !== "all" && item.market !== category) {
+        return false;
+      }
       if (!q) return true;
       return (
         item.symbol.toLowerCase().includes(q) ||
@@ -69,13 +100,13 @@ export function SymbolSearchModal({
         item.market.toLowerCase().includes(q)
       );
     });
-  }, [symbols, query, category]);
+  }, [symbols, query, category, favoriteSet]);
 
   if (!open) return null;
 
   const trimmedQuery = query.trim().toUpperCase();
   const customMarket: MarketCategory =
-    category !== "all"
+    category !== "all" && category !== "favorites"
       ? category
       : trimmedQuery.includes("/")
         ? "spot"
@@ -122,7 +153,7 @@ export function SymbolSearchModal({
         </div>
 
         {/* Market Category Tabs */}
-        <div className="flex gap-1.5 overflow-x-auto border-b border-subtle bg-surface-muted/40 px-4 py-2">
+        <div className="no-scrollbar flex gap-1.5 overflow-x-auto border-b border-subtle bg-surface-muted/40 px-4 py-2">
           {CATEGORY_TABS.map((tab) => (
             <button
               key={tab.id}
@@ -144,6 +175,9 @@ export function SymbolSearchModal({
           {filtered.map((item) => {
             const isSelected =
               item.symbol === activeSymbol && item.market === activeMarket;
+            const isFav = favoriteSet.has(
+              toFavoriteKey(item.symbol, item.market)
+            );
             const priceNum = item.price ? Number(item.price) : null;
             const changeNum = item.change_24h_percent
               ? Number(item.change_24h_percent)
@@ -151,59 +185,88 @@ export function SymbolSearchModal({
             const isUp = changeNum !== null && changeNum >= 0;
 
             return (
-              <button
+              <div
                 key={`${item.symbol}-${item.market}`}
-                type="button"
-                onClick={() => {
-                  onSelect(item.symbol, item.market);
-                  onClose();
-                }}
-                className={`flex w-full items-center justify-between px-4 py-2.5 text-left transition hover:bg-surface-muted/70 ${
+                className={`flex w-full items-center justify-between px-4 py-2.5 transition hover:bg-surface-muted/70 ${
                   isSelected ? "bg-brand/10" : ""
                 }`}
               >
-                <div className="min-w-0 pr-3">
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-bold text-ink">
-                      {item.symbol}
-                    </span>
-                    <span
-                      className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${MARKET_BADGE_COLORS[item.market]}`}
-                    >
-                      {item.market === "stocks" ? "shares" : item.market}
-                    </span>
-                    <span className="hidden text-[11px] text-ink-muted sm:inline">
-                      {item.exchange}
-                    </span>
-                  </div>
-                  <p className="truncate text-xs text-ink-secondary">
-                    {item.name}
-                  </p>
-                </div>
+                {onToggleFavorite && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleFavorite(item.symbol, item.market);
+                    }}
+                    title={
+                      isFav ? "Remove from Favorites" : "Add to Favorites"
+                    }
+                    aria-label={
+                      isFav
+                        ? `Remove ${item.symbol} from favorites`
+                        : `Add ${item.symbol} to favorites`
+                    }
+                    className={`mr-3 shrink-0 rounded p-1 text-base leading-none transition ${
+                      isFav
+                        ? "text-brand"
+                        : "text-ink-muted hover:text-brand"
+                    }`}
+                  >
+                    {isFav ? "★" : "☆"}
+                  </button>
+                )}
 
-                <div className="shrink-0 text-right font-mono">
-                  <p className="text-xs font-semibold text-ink">
-                    {priceNum !== null
-                      ? priceNum.toLocaleString(undefined, {
-                          minimumFractionDigits: 2,
-                          maximumFractionDigits: 4,
-                        })
-                      : "—"}
-                  </p>
-                  {changeNum !== null && (
-                    <p
-                      className={`text-[11px] font-medium ${
-                        isUp
-                          ? "text-emerald-600 dark:text-emerald-400"
-                          : "text-rose-500"
-                      }`}
-                    >
-                      {isUp ? "+" : ""}
-                      {changeNum.toFixed(2)}%
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelect(item.symbol, item.market);
+                    onClose();
+                  }}
+                  className="flex min-w-0 flex-1 items-center justify-between text-left"
+                >
+                  <div className="min-w-0 pr-3">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-bold text-ink">
+                        {item.symbol}
+                      </span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${MARKET_BADGE_COLORS[item.market]}`}
+                      >
+                        {item.market === "stocks" ? "shares" : item.market}
+                      </span>
+                      <span className="hidden text-[11px] text-ink-muted sm:inline">
+                        {item.exchange}
+                      </span>
+                    </div>
+                    <p className="truncate text-xs text-ink-secondary">
+                      {item.name}
                     </p>
-                  )}
-                </div>
-              </button>
+                  </div>
+
+                  <div className="shrink-0 text-right font-mono">
+                    <p className="text-xs font-semibold text-ink">
+                      {priceNum !== null
+                        ? priceNum.toLocaleString(undefined, {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 4,
+                          })
+                        : "—"}
+                    </p>
+                    {changeNum !== null && (
+                      <p
+                        className={`text-[11px] font-medium ${
+                          isUp
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : "text-rose-500"
+                        }`}
+                      >
+                        {isUp ? "+" : ""}
+                        {changeNum.toFixed(2)}%
+                      </p>
+                    )}
+                  </div>
+                </button>
+              </div>
             );
           })}
 

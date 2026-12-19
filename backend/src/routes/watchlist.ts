@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 
 import { type AuthVariables, requireAuth } from "../middleware/auth";
-import { AddWatchlistSchema, SymbolSchema } from "../schemas/market";
+import { AddWatchlistSchema, WatchlistSymbolSchema } from "../schemas/market";
 import { createWatchlistRepository } from "../services/market/watchlistRepo";
 import type { Env } from "../types/env";
 
@@ -55,9 +55,12 @@ watchlistRoute.post("/", async (c) => {
 });
 
 watchlistRoute.delete("/:symbol", async (c) => {
-  // Accept URL-safe dash format (BTC-USDT) or encoded slash (BTC%2FUSDT)
-  const rawSymbol = decodeURIComponent(c.req.param("symbol")).replace("-", "/");
-  const parsed = SymbolSchema.safeParse(rawSymbol);
+  // Accept URL-safe dash format (BTC-USDT or BTC-USDT:SPOT) or encoded slash (BTC%2FUSDT%3ASPOT)
+  const decoded = decodeURIComponent(c.req.param("symbol"));
+  const [symPart, marketPart] = decoded.split(":");
+  const normalizedSym = symPart.replace("-", "/");
+  const rawSymbol = marketPart ? `${normalizedSym}:${marketPart}` : normalizedSym;
+  const parsed = WatchlistSymbolSchema.safeParse(rawSymbol);
   if (!parsed.success) {
     return c.json(
       {

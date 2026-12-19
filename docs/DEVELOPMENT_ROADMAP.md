@@ -135,19 +135,23 @@ Acceptance criteria:
 
 ---
 
-## Phase 7 — AI Prediction Engine, MVP (FR-11 to FR-15, FR-17 to FR-21)
+## Phase 7 — AI Prediction Engine, MVP (FR-11 to FR-15, FR-17 to FR-21, plus FR-23 MVP) *(Completed)*
 
 **Depends on:** Phases 5 and 6.
 
 Tasks:
 
-- Integrate the Gemini API.
-- Build a single-call prediction pipeline first (not yet multi-agent): feed it the Phase 5 signals + Phase 6 news/fundamentals, get back a prediction with entry/SL/target(s)/risk-reward/confidence/explanation.
-- Enforce the minimum risk/reward threshold (FR-15) before a prediction is shown.
-- Store predictions in the `predictions` + `prediction_targets` tables.
-- Frontend: prediction card UI; auto-drawn SL/target overlay on the chart (FR-13).
+- [x] Integrate the Gemini API (`backend/src/services/ai/gemini.ts`, `gemini-3.5-flash-lite` default with automatic 404 model fallback chain, `temperature: 0`, and `x-goog-api-key` support for AI Studio + Vertex AI Express on Cloudflare Workers).
+- [x] Build a deterministic 5-pillar grounded prediction engine (`backend/src/services/ai/predictionEngine.ts`): scores Technicals (35%) + SMC Structure (22%) + Multi-Timeframe Alignment (18%) + Macro & Geopolitical Fundamentals (15%) + Asset News & Order Flow (10%) to eliminate LLM verdict flip-flopping, then uses Gemini to write clear, multi-paragraph plain-English explanations with cited `sources_used`, `chart_tools`, and risk warnings.
+- [x] Add Macro & Geopolitical fundamental analysis (`analyzeMacroFundamentals`, live WTI Crude Oil `CL=F` in `supporting/index.ts`, and Global Macro & Finance RSS in `news/index.ts`) factoring country wars/geopolitical conflict, oil prices, Fed/interest-rate policy, S&P 500 & DXY trends, and institutional/ETF flows.
+- [x] Enforce the minimum risk/reward threshold (FR-15) before a prediction is shown, downgrading low-R:R or low-conviction setups to `no_trade` (`skipped_low_rr`) with a clear explanation.
+- [x] Store predictions in the `predictions` + `prediction_targets` tables (migration `0005`) and expose `POST /api/v1/predictions/analyze`, `POST /api/v1/predictions/chat`, `GET /api/v1/predictions`, `GET /api/v1/predictions/:id`, and `DELETE /api/v1/predictions/:id` + 8 unit tests (`backend/tests/predictions.test.ts`).
+- [x] **Extra (pulled forward from Phase 8):** Build Full-Market AI Chat (`POST /api/v1/predictions/chat`) with live multi-coin screening, on-demand technical + fundamental analysis for any mentioned coin/stock/commodity, and ability to question or revise active predictions (while still enforcing FR-15) + delete controls for saved predictions and chat messages.
+- [x] **Frontend AI Mode & Animated Chart Overlay:** Build floating top-right `Manual | ✦ AI Mode` + `Chat` switcher in `ChartPage.tsx`; auto-sync chart indicators to AI-relevant tools; render timeframe-locked step-by-step animated SVG prediction overlay (`AiPredictionOverlay.tsx`) with OB/FVG/S&R zones, Risk/Reward box, glowing projected price path, anti-collision target callouts, auto-zoom, and future X-axis dates/times (`TradingChart.tsx`).
+- [x] **Panel UX, Navigation & Watchlist Polish:** Add resizable (`380px`–`680px`) and pop-out movable floating desktop AI Panel (`PredictionPanel.tsx`), mobile split-view layout (chart + explanation visible simultaneously), auto-navigation when opening a saved prediction for another symbol/market/timeframe, live Recent AI Predictions on `DashboardPage.tsx`, and per-market Watchlist starring (`SYMBOL:MARKET`, e.g. `BTC/USDT:SPOT` vs `FUTURES` vs `MARGIN`).
 
-Acceptance criteria: selecting a coin + timeframe produces a real AI-generated prediction with a plain-English explanation, drawn on the live chart, using real computed signals (not placeholder data).
+Acceptance criteria:
+- [x] Selecting a coin + timeframe produces a deterministic, grounded AI prediction with a plain-English explanation, cited sources, and animated chart overlay using real computed signals and macro/news fundamentals; users can also chat with the AI across any asset and manage saved predictions.
 
 ---
 
@@ -158,10 +162,10 @@ Acceptance criteria: selecting a coin + timeframe produces a real AI-generated p
 Tasks:
 
 - Split the single AI call from Phase 7 into the multi-agent pipeline described in `SRS Document.md` Appendix E (Technical Analyst → Fundamental Analyst → News Analyst → Risk Manager → Writer).
-- Add the "best coin to trade" market screener (FR-16) and "why not" explanations (FR-17).
-- Add multi-timeframe agreement check (FR-18) and risk/volatility warnings (FR-19).
-- Add AI model selection (user can pick which model powers analysis).
-- Add the chat panel: user can question/argue with a prediction; AI can revise it.
+- Add a dedicated "best coin to trade" market screener endpoint & UI (`GET /api/v1/predictions/best-coins`, FR-16) and structured "why not" explanations (FR-17).
+- Expand multi-timeframe agreement check (FR-18) and risk/volatility warnings (FR-19) with multi-agent consensus breakdown.
+- Add AI model selection (user can pick which model powers analysis in Settings).
+- Extend the Phase 7 AI Chat Panel (`POST /api/v1/predictions/chat`) with persistent DB chat threads (`POST /api/v1/predictions/:id/chat`) and multi-agent follow-up reasoning (FR-23).
 - Add the token/cost pre-check (FR-25) before any AI call fires.
 
 Acceptance criteria: predictions now cite multiple reasoning steps in their explanation; a user can chat with the AI about a prediction and see it revised; switching the AI model in settings changes which model answers.

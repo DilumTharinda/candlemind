@@ -598,3 +598,146 @@ export function fetchCommunityOpinion(
     `/api/v1/market/community-opinion?symbol=${encodeURIComponent(symbol)}`
   );
 }
+
+// --- Phase 7: AI Prediction Engine MVP (FR-11 to FR-15, FR-17 to FR-21) ---
+
+export interface PredictionTargetDto {
+  target_index: number;
+  label: string;
+  price: number;
+  risk_reward: number;
+}
+
+export interface PredictionDto {
+  id: string;
+  symbol: string;
+  market: MarketCategory;
+  timeframe: string;
+  direction: "long" | "short" | "no_trade";
+  entry_price: number;
+  stop_loss: number | null;
+  risk_reward: number | null;
+  confidence: number;
+  status: "active" | "skipped_low_rr" | "hit_tp" | "hit_sl" | "expired";
+  model_used: string;
+  headline: string;
+  explanation: string;
+  invalidation_basis: string | null;
+  no_trade_reason: string | null;
+  risk_warnings: string[];
+  key_factors: {
+    bullish: string[];
+    bearish: string[];
+  };
+  targets: PredictionTargetDto[];
+  mtf_alignment: {
+    overallBias: "bullish" | "bearish" | "mixed";
+    confluenceScore: number;
+  } | null;
+  technical_summary: {
+    rating: string;
+    score: number;
+    marketStructure: string;
+    wyckoffPhase: string;
+    regime: string;
+  } | null;
+  sources_used?: Array<{
+    name: string;
+    category: "market_data" | "indicators" | "news" | "fundamentals";
+    detail: string;
+    url?: string | null;
+  }>;
+  chart_tools?: {
+    orderBlocks: Array<{
+      type: "bullish" | "bearish";
+      top: number;
+      bottom: number;
+      mitigated: boolean;
+    }>;
+    fairValueGaps: Array<{
+      type: "bullish" | "bearish";
+      top: number;
+      bottom: number;
+      filled: boolean;
+    }>;
+    supportResistance: Array<{
+      type: "support" | "resistance";
+      price: number;
+      strength: string;
+    }>;
+  } | null;
+  disclaimer: string;
+  created_at: string;
+}
+
+export function analyzePrediction(
+  accessToken: string,
+  payload: {
+    symbol: string;
+    market: MarketCategory;
+    timeframe: string;
+    minRiskReward?: number;
+  }
+): Promise<{ prediction: PredictionDto }> {
+  return request<{ prediction: PredictionDto }>("/api/v1/predictions/analyze", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchUserPredictions(
+  accessToken: string,
+  limit = 10
+): Promise<{ count: number; predictions: PredictionDto[] }> {
+  return request<{ count: number; predictions: PredictionDto[] }>(
+    `/api/v1/predictions?limit=${limit}`,
+    {
+      method: "GET",
+      headers: { Authorization: `Bearer ${accessToken}` },
+    }
+  );
+}
+
+export function deleteUserPrediction(
+  accessToken: string,
+  id: string
+): Promise<{ deleted: boolean; id: string }> {
+  return request<{ deleted: boolean; id: string }>(
+    `/api/v1/predictions/${encodeURIComponent(id)}`,
+    {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${accessToken}` },
+    }
+  );
+}
+
+export interface ChatMessageDto {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  revised?: boolean;
+}
+
+export function sendPredictionChat(
+  accessToken: string,
+  payload: {
+    symbol: string;
+    market: MarketCategory;
+    timeframe: string;
+    message: string;
+    minRiskReward?: number;
+    history?: Array<{ role: "user" | "assistant"; content: string }>;
+    activePrediction?: PredictionDto | null;
+  }
+): Promise<{
+  reply: string;
+  model_used: string;
+  revised_prediction: PredictionDto | null;
+}> {
+  return request("/api/v1/predictions/chat", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify(payload),
+  });
+}

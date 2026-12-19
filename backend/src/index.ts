@@ -5,6 +5,7 @@ import { authRoute } from "./routes/auth";
 import { healthRoute } from "./routes/health";
 import { marketRoute } from "./routes/market";
 import { newsRoute } from "./routes/news";
+import { predictionsRoute } from "./routes/predictions";
 import { usersRoute } from "./routes/users";
 import { watchlistRoute } from "./routes/watchlist";
 import type { RootResponse } from "./schemas/health";
@@ -54,6 +55,7 @@ app.route("/api/v1/auth", authRoute);
 app.route("/api/v1/users", usersRoute);
 app.route("/api/v1/market", marketRoute);
 app.route("/api/v1/news", newsRoute);
+app.route("/api/v1/predictions", predictionsRoute);
 app.route("/api/v1/watchlist", watchlistRoute);
 
 export default app;

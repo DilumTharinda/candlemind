@@ -658,11 +658,17 @@ export async function fetchAggregatedNews(options: {
       12
     ).then((items) => ({ source: "decrypt", items })),
     fetchRssFeed(
-      "https://feeds.finance.yahoo.com/rss/2.0/headline?s=AAPL,NVDA,TSLA,SPY,GC=F,BTC-USD&region=US&lang=en-US",
+      "https://feeds.finance.yahoo.com/rss/2.0/headline?s=AAPL,NVDA,TSLA,SPY,GC=F,CL=F,BTC-USD&region=US&lang=en-US",
       "yahoo_finance",
       "Yahoo Finance",
       15
-    ).then((items) => ({ source: "yahoo_finance", items }))
+    ).then((items) => ({ source: "yahoo_finance", items })),
+    fetchRssFeed(
+      "https://news.google.com/rss/search?q=(oil+price+OR+federal+reserve+OR+stock+market+OR+geopolitical+war+OR+investment+ETF)+finance&hl=en-US&gl=US&ceid=US:en",
+      "macro_finance_rss",
+      "Global Macro & Finance",
+      12
+    ).then((items) => ({ source: "macro_finance_rss", items }))
   );
 
   const settled = await Promise.allSettled(tasks);

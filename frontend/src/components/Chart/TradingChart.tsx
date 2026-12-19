@@ -33,6 +33,10 @@ import type {
 } from "../../lib/api";
 import type { LiveCandleTick } from "../../lib/exchangeWs";
 import {
+  AiPredictionOverlay,
+  type PredictionOverlayData,
+} from "./AiPredictionOverlay";
+import {
   type ChartDrawing,
   type CoordinateConverter,
   DrawingOverlay,
@@ -102,6 +106,7 @@ interface TradingChartProps {
     orderBlocks: SmcOrderBlockDto[];
     fairValueGaps: SmcFvgDto[];
   } | null;
+  predictionOverlay?: PredictionOverlayData | null;
   jumpToTime?: number | null;
   onMainHeightChange: (height: number) => void;
   onSubHeightChange: (oscId: OscillatorIndicatorId, height: number) => void;
@@ -568,6 +573,7 @@ export function TradingChart({
   subHeights,
   compareData,
   smcOverlay,
+  predictionOverlay,
   jumpToTime,
   onMainHeightChange,
   onSubHeightChange,
@@ -594,10 +600,15 @@ export function TradingChart({
   const volumeSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
   const overlaySeriesRef = useRef<Array<ISeriesApi<SeriesType>>>([]);
   const priceLinesRef = useRef<IPriceLine[]>([]);
+  const predictionLinesRef = useRef<IPriceLine[]>([]);
+  const predictionBoundsSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
   const candleMapRef = useRef<Map<number, OhlcvCandle>>(new Map());
 
   const [chartWidth, setChartWidth] = useState(800);
-  const [, setRenderTick] = useState(0);
+  const [renderTick, setRenderTick] = useState(0);
+  const lastZoomedPredIdRef = useRef<string | null>(null);
+  const predictionOverlayRef = useRef(predictionOverlay);
+  predictionOverlayRef.current = predictionOverlay;
   const [hoveredCandle, setHoveredCandle] = useState<OhlcvCandle | null>(null);
   const [syncedRange, setSyncedRange] = useState<LogicalRange | null>(null);
   const [countdownText, setCountdownText] = useState("");
@@ -1155,7 +1166,19 @@ export function TradingChart({
       }
     }
 
-    chart.timeScale().fitContent();
+    const activePred = predictionOverlayRef.current;
+    if (activePred && activePred.direction !== "no_trade" && candles.length > 0) {
+      try {
+        chart.timeScale().setVisibleLogicalRange({
+          from: Math.max(0, candles.length - 44),
+          to: candles.length + 38,
+        });
+      } catch {
+        chart.timeScale().fitContent();
+      }
+    } else {
+      chart.timeScale().fitContent();
+    }
     setRenderTick((n) => n + 1);
   }, [
     candles,
@@ -1167,6 +1190,136 @@ export function TradingChart({
     appearance.priceScalePosition,
     compareData,
   ]);
+
+  // Phase 7 (FR-13): Auto-drawn AI Prediction Entry / Stop-Loss / Target price lines
+  useEffect(() => {
+    const series = mainSeriesRef.current;
+    if (!series) return;
+
+    for (const line of predictionLinesRef.current) {
+      try {
+        series.removePriceLine(line);
+      } catch {
+        // ignore if already detached
+      }
+    }
+    predictionLinesRef.current = [];
+
+    const chart = mainChartRef.current;
+    if (predictionBoundsSeriesRef.current && chart) {
+      try {
+        chart.removeSeries(predictionBoundsSeriesRef.current);
+      } catch {
+        // ignore
+      }
+      predictionBoundsSeriesRef.current = null;
+    }
+
+    if (!predictionOverlay || predictionOverlay.direction === "no_trade") {
+      return;
+    }
+
+    // Invisible 2-point bounds series so Lightweight Charts autoScale ALWAYS fits Entry, SL, TP1, TP2 with generous top & bottom margin (below top-right Manual/AI controls)
+    if (chart && candles.length >= 2) {
+      const prices = [
+        predictionOverlay.entry,
+        ...(predictionOverlay.stopLoss !== null ? [predictionOverlay.stopLoss] : []),
+        ...predictionOverlay.targets.map((t) => t.price),
+      ];
+      const minP = Math.min(...prices);
+      const maxP = Math.max(...prices);
+      const span = Math.max(maxP - minP, predictionOverlay.entry * 0.02);
+      const paddedHigh = maxP + span * 0.32; // extra top headroom below top-right controls
+      const paddedLow = Math.max(0.000001, minP - span * 0.16);
+      const t1 = candles[candles.length - 2].time;
+      const t2 = candles[candles.length - 1].time;
+      const tfSec = timeframeToSeconds(timeframe);
+
+      const futureWhitespace: Array<
+        { time: UTCTimestamp; value: number } | { time: UTCTimestamp }
+      > = [
+        { time: t1 as UTCTimestamp, value: paddedLow },
+        { time: t2 as UTCTimestamp, value: paddedHigh },
+      ];
+      for (let i = 1; i <= 42; i++) {
+        futureWhitespace.push({ time: (t2 + i * tfSec) as UTCTimestamp });
+      }
+
+      const boundsSeries = chart.addSeries(LineSeries, {
+        color: "rgba(0,0,0,0)",
+        lineWidth: 1,
+        priceLineVisible: false,
+        lastValueVisible: false,
+        crosshairMarkerVisible: false,
+        priceScaleId: appearance.priceScalePosition,
+      });
+      boundsSeries.setData(futureWhitespace);
+      predictionBoundsSeriesRef.current = boundsSeries;
+    }
+
+    predictionLinesRef.current.push(
+      series.createPriceLine({
+        price: predictionOverlay.entry,
+        color: "#f5a623",
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: "",
+      })
+    );
+
+    if (predictionOverlay.stopLoss !== null) {
+      predictionLinesRef.current.push(
+        series.createPriceLine({
+          price: predictionOverlay.stopLoss,
+          color: "#f43f5e",
+          lineWidth: 1,
+          lineStyle: LineStyle.Dotted,
+          axisLabelVisible: true,
+          title: "",
+        })
+      );
+    }
+
+    predictionOverlay.targets.forEach((t, idx) => {
+      predictionLinesRef.current.push(
+        series.createPriceLine({
+          price: t.price,
+          color: idx === 0 ? "#10b981" : "#34d399",
+          lineWidth: 1,
+          lineStyle: LineStyle.Dotted,
+          axisLabelVisible: true,
+          title: "",
+        })
+      );
+    });
+
+    // Auto-zoom into the prediction area with generous future whitespace for the animated path & callout column
+    if (
+      chart &&
+      candles.length > 0 &&
+      lastZoomedPredIdRef.current !== predictionOverlay.id
+    ) {
+      lastZoomedPredIdRef.current = predictionOverlay.id;
+      const zoomToPrediction = () => {
+        try {
+          chart.priceScale(appearance.priceScalePosition).applyOptions({
+            autoScale: true,
+          });
+          chart.timeScale().setVisibleLogicalRange({
+            from: Math.max(0, candles.length - 44),
+            to: candles.length + 38,
+          });
+        } catch {
+          // ignore if chart unmounting
+        }
+        requestAnimationFrame(() => setRenderTick((n) => n + 1));
+      };
+      zoomToPrediction();
+      const timer = window.setTimeout(zoomToPrediction, 120);
+      return () => window.clearTimeout(timer);
+    }
+  }, [predictionOverlay, candles, timeframe, chartType, appearance.priceScalePosition]);
 
   // Apply live WebSocket candle ticks directly
   useEffect(() => {
@@ -1341,11 +1494,19 @@ export function TradingChart({
       <div
         className="relative overflow-hidden rounded-xl border border-subtle bg-surface"
         onMouseMove={() => {
-          // Keep SVG overlay synced during vertical price-axis drag/zoom
-          if (drawings.length > 0) setRenderTick((n) => (n + 1) % 100000);
+          // Keep SVG overlays synced during vertical price-axis drag/zoom or horizontal pan
+          if (drawings.length > 0 || predictionOverlay || smcOverlay) {
+            requestAnimationFrame(() =>
+              setRenderTick((n) => (n + 1) % 100000)
+            );
+          }
         }}
         onWheel={() => {
-          if (drawings.length > 0) setRenderTick((n) => (n + 1) % 100000);
+          if (drawings.length > 0 || predictionOverlay || smcOverlay) {
+            requestAnimationFrame(() =>
+              setRenderTick((n) => (n + 1) % 100000)
+            );
+          }
         }}
         onContextMenu={(e) => {
           if (!onContextMenuPrice) return;
@@ -1483,8 +1644,8 @@ export function TradingChart({
           )}
         </div>
 
-        {/* Quick Main Chart Height Controls (desktop/tablet top-right; hidden on narrow mobile so legend stays clear) */}
-        <div className="absolute right-16 top-2 z-20 hidden items-center gap-1 rounded-md border border-subtle/70 bg-surface/85 px-1.5 py-0.5 text-[10px] text-ink-muted backdrop-blur-sm sm:inline-flex">
+        {/* Quick Main Chart Height Controls (desktop/tablet below top-right Manual/AI Mode pill) */}
+        <div className="absolute right-16 top-11 z-20 hidden items-center gap-1 rounded-md border border-subtle/70 bg-surface/85 px-1.5 py-0.5 text-[10px] text-ink-muted backdrop-blur-sm sm:inline-flex">
           <button
             type="button"
             onClick={() => onMainHeightChange(Math.max(240, mainHeight - 50))}
@@ -1550,7 +1711,6 @@ export function TradingChart({
               })}
             </svg>
           )}
-
           {/* Real Backend SMC Order Blocks & Fair Value Gaps Overlay (Phase 5) */}
           {smcOverlay && (
             <svg
@@ -1628,6 +1788,19 @@ export function TradingChart({
                 );
               })}
             </svg>
+          )}
+
+          {/* Phase 7 Animated AI Prediction Visual Overlay (Logical-Synced, Anti-Collision) */}
+          {predictionOverlay && (
+            <AiPredictionOverlay
+              overlay={predictionOverlay}
+              chart={mainChartRef.current}
+              series={mainSeriesRef.current}
+              candleCount={candles.length}
+              chartWidth={chartWidth}
+              chartHeight={mainHeight}
+              renderTick={renderTick}
+            />
           )}
 
           <DrawingOverlay

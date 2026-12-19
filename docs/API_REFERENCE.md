@@ -42,7 +42,7 @@ Backend REST endpoints, grouped to match `backend/src/routes/`. All REST endpoin
 | GET `/market/symbols?market=&q=` | Searchable catalog across all 9 market categories with live crypto 24h prices and supported timeframes |
 | GET `/market/signals?symbol=&timeframe=&market=` | Deterministic technical signals report (indicators, divergences, patterns, SMC/Wyckoff, Fibonacci, market regime, structural SL/TP candidates — Phase 5) |
 | GET `/market/mtf-alignment?symbol=&market=` | Multi-timeframe trend & momentum alignment across `15m`, `1h`, `4h`, and `1d` (Phase 5 / FR-18 prep) |
-| GET `/market/supporting?symbol=` | Order book imbalance, perpetual funding rate, open interest, Fear & Greed Index, BTC.D, DXY, S&P 500, and BTC on-chain metrics (FR-29 to FR-34) |
+| GET `/market/supporting?symbol=` | Order book imbalance, perpetual funding rate, open interest, Fear & Greed Index, BTC.D, DXY, S&P 500, WTI Crude Oil (`CL=F`), and BTC on-chain metrics (FR-29 to FR-34) |
 | GET `/market/heatmap?symbol=` | Leveraged liquidation heat map clusters modeled from live price, open interest, and funding rate (FR-35) |
 | GET `/market/community-opinion?symbol=` | Aggregated community/market opinion combining Fear & Greed, news sentiment, and funding positioning (FR-36) |
 
@@ -50,17 +50,20 @@ Backend REST endpoints, grouped to match `backend/src/routes/`. All REST endpoin
 | Method & Path | Purpose |
 |---|---|
 | GET `/watchlist` | List the current user's pinned symbols (authenticated) |
-| POST `/watchlist` | Add a symbol (e.g. `BTC/USDT`) to the user's watchlist (authenticated) |
-| DELETE `/watchlist/{symbol}` | Remove a symbol (`BTC-USDT` or URL-encoded `BTC%2FUSDT`) from the watchlist (authenticated) |
+| POST `/watchlist` | Add a market-scoped symbol (e.g. `BTC/USDT:SPOT`, `BTC/USDT:FUTURES`, `BTC/USDT:MARGIN`, or plain `BTC/USDT`) to the user's watchlist (authenticated) |
+| DELETE `/watchlist/{symbol}` | Remove a market-scoped symbol (`BTC-USDT:SPOT` or URL-encoded `BTC%2FUSDT%3ASPOT`) from the watchlist (authenticated) |
 
 ## Predictions (`/api/v1/predictions`)
 | Method & Path | Purpose |
 |---|---|
-| GET `/predictions/{symbol}/{timeframe}` | Get (or generate) the current AI prediction |
-| GET `/predictions/best-coins` | "Best coin(s) to trade" screening result (FR-16) |
-| GET `/predictions/{id}/why-not` | Explanation for why a coin/setup wasn't selected (FR-17) |
-| POST `/predictions/{id}/chat` | Send a message to the chat panel; may return a revised prediction (FR-23) |
-| GET `/predictions/history` | Track record / past predictions and outcomes (FR-43) |
+| POST `/predictions/analyze` | Generate a deterministic 5-pillar + Gemini AI prediction (entry, SL, TP1/TP2, FR-15 R:R gate, plain-English explanation, cited `sources_used`, `chart_tools`, macro/geopolitical fundamentals, risk warnings) and save to Supabase (authenticated, Phase 7) |
+| POST `/predictions/chat` | Interactive full-market AI analyst chat supporting any coin/stock/commodity, live market screening, macro/fundamental Q&A, and active prediction revisions (authenticated, Phase 7 / FR-23 MVP) |
+| GET `/predictions` | List the authenticated user's recent saved AI predictions with targets (Phase 7) |
+| GET `/predictions/{id}` | Fetch a single saved AI prediction and its targets (authenticated, Phase 7) |
+| DELETE `/predictions/{id}` | Delete a saved AI prediction owned by the authenticated user (Phase 7) |
+| GET `/predictions/best-coins` | "Best coin(s) to trade" screening result (FR-16, Phase 8) |
+| POST `/predictions/{id}/chat` | Persistent prediction-scoped chat thread with multi-agent follow-up reasoning (FR-23, Phase 8) |
+| GET `/predictions/history` | Track record / past predictions and outcomes (FR-43, Phase 9) |
 
 ## News (`/api/v1/news`)
 | Method & Path | Purpose |

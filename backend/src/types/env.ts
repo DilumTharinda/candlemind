@@ -24,4 +24,6 @@ export interface Env {
   ALPHAVANTAGE_API_KEY?: string;
   GLASSNODE_API_KEY?: string;
   LUNARCRUSH_API_KEY?: string;
+  GEMINI_API_KEY?: string;
+  GEMINI_MODEL?: string;
 }

@@ -47,7 +47,7 @@ export function HomePage() {
           <CandlestickGraphic compact />
         </div>
 
-        <span className="mb-4 inline-flex items-center gap-2 rounded-full border border-brand/30 bg-brand/10 px-3.5 py-1 text-xs font-semibold text-brand">
+        <span className="mb-4 inline-flex items-center gap-2 rounded-full border border-brand/30 bg-brand/10 px-3.5 py-1 text-xs font-semibold text-brand-text">
           Manual Charting + Transparent AI Decision Support
         </span>
 

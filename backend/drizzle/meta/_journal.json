@@ -36,6 +36,13 @@
       "when": 1797666275347,
       "tag": "0004_milky_valeria_richards",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797676446472,
+      "tag": "0005_careless_shocker",
+      "breakpoints": true
     }
   ]
 }

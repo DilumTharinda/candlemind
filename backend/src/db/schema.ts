@@ -1,6 +1,8 @@
 import {
   boolean,
   index,
+  integer,
+  jsonb,
   numeric,
   pgTable,
   primaryKey,
@@ -116,9 +118,65 @@ export const news_articles = pgTable(
   ]
 );
 
+export const predictions = pgTable(
+  "predictions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    user_id: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    symbol: text("symbol").notNull(),
+    market: text("market").notNull().default("spot"),
+    timeframe: text("timeframe").notNull(),
+    direction: text("direction").notNull(), // "long" | "short" | "no_trade"
+    entry_price: numeric("entry_price").notNull(),
+    stop_loss: numeric("stop_loss"),
+    risk_reward: numeric("risk_reward"),
+    confidence: integer("confidence").notNull().default(0),
+    status: text("status").notNull().default("active"), // "active" | "skipped_low_rr" | "hit_tp" | "hit_sl" | "expired"
+    model_used: text("model_used").notNull(),
+    headline: text("headline").notNull(),
+    explanation: text("explanation").notNull(),
+    invalidation_basis: text("invalidation_basis"),
+    no_trade_reason: text("no_trade_reason"),
+    risk_warnings: jsonb("risk_warnings").$type<string[]>().notNull().default([]),
+    key_factors: jsonb("key_factors")
+      .$type<{ bullish: string[]; bearish: string[] }>()
+      .notNull()
+      .default({ bullish: [], bearish: [] }),
+    signals_snapshot: jsonb("signals_snapshot").$type<Record<string, unknown>>(),
+    created_at: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("predictions_user_created_idx").on(table.user_id, table.created_at),
+    index("predictions_symbol_tf_idx").on(table.symbol, table.timeframe),
+  ]
+);
+
+export const prediction_targets = pgTable(
+  "prediction_targets",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    prediction_id: uuid("prediction_id")
+      .notNull()
+      .references(() => predictions.id, { onDelete: "cascade" }),
+    target_index: integer("target_index").notNull(),
+    label: text("label").notNull(),
+    price: numeric("price").notNull(),
+    risk_reward: numeric("risk_reward").notNull(),
+  },
+  (table) => [
+    index("prediction_targets_prediction_id_idx").on(table.prediction_id),
+  ]
+);
+
 export type UserRow = typeof users.$inferSelect;
 export type RefreshTokenRow = typeof refresh_tokens.$inferSelect;
 export type EmailOtpCodeRow = typeof email_otp_codes.$inferSelect;
 export type WatchlistRow = typeof watchlists.$inferSelect;
 export type CandleRow = typeof candles.$inferSelect;
 export type NewsArticleRow = typeof news_articles.$inferSelect;
+export type PredictionRow = typeof predictions.$inferSelect;
+export type PredictionTargetRow = typeof prediction_targets.$inferSelect;

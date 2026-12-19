@@ -174,18 +174,20 @@ Acceptance criteria:
 
 ---
 
-## Phase 9 — Track Record & Post-Outcome Review (FR-41 to FR-44, FR-24)
+## Phase 9 — Track Record & Post-Outcome Review (FR-41 to FR-44, FR-24) *(Completed)*
 
 **Depends on:** Phase 7.
 
 Tasks:
 
-- Background job: check open predictions against live price, mark targets/SL hit, close out predictions.
-- On a wrong prediction, trigger the AI's post-outcome review (FR-24) and store it in `prediction_outcomes.ai_review_text`.
-- Frontend: track record / history page.
-- Add SL/target proximity alerts (FR-44).
+- [x] Background job & on-demand evaluator (`backend/src/services/ai/outcomeEvaluator.ts`, Cloudflare Cron Trigger `*/15 * * * *` in `wrangler.jsonc` + `scheduled()` in `backend/src/index.ts`, `POST /api/v1/predictions/evaluate`): checks open predictions against live candles chronologically, marks `prediction_targets.hit`/`hit_at`, uses conservative same-bar SL tie-breaking, computes `realized_r`, and closes outcomes in `prediction_outcomes` (migration `0007`).
+- [x] On a wrong prediction (`hit_sl`), trigger the AI's plain-English post-outcome review (`FR-24`, with deterministic fallback) and store it in `prediction_outcomes.ai_review_text` + on-demand `POST /api/v1/predictions/:id/review`.
+- [x] Frontend: build the Track Record & Alerts page (`frontend/src/pages/TrackRecordPage.tsx`, `/track-record` activated in `AppShell.tsx`) with Win Rate/Avg R KPIs, filter tabs, target hit checkmarks, FR-24 review cards, and one-click **"Compare on Chart →"** linking to the pinned dashed prediction footprint (`?predictionId=...`).
+- [x] Add SL/target proximity alerts (`alerts` table migration `0007`, `backend/src/services/alerts/index.ts`, `GET/POST/DELETE /api/v1/alerts`, `POST /api/v1/alerts/check`, header bell badge in `AppShell.tsx`, and quick **"🔔 Watch"** button in `PredictionPanel.tsx` — FR-44).
+- [x] Add Phase 9 automated tests (`backend/tests/phase9.test.ts` — 48/48 tests passing across 9 suites).
 
-Acceptance criteria: a prediction that has run its course shows up in the track record page with its real outcome, and a wrong prediction includes an AI explanation of what happened.
+Acceptance criteria:
+- [x] A prediction that has run its course shows up on `/track-record` with its real outcome, hit targets, realized R-multiple, and FR-24 AI explanation on misses; users can manage and receive SL/target proximity alerts checked automatically every 15 minutes or on demand.
 
 ---
 

@@ -64,6 +64,9 @@ Backend REST endpoints, grouped to match `backend/src/routes/`. All REST endpoin
 | GET `/predictions/{id}/chat` | Fetch persisted chat thread messages for a saved prediction (FR-23, Phase 8) |
 | POST `/predictions/{id}/chat` | Send a follow-up message on a saved prediction's persisted thread; saves & links any revised prediction passing FR-15 (FR-23, Phase 8) |
 | DELETE `/predictions/{id}/chat` | Clear persisted chat messages for a saved prediction (FR-23, Phase 8) |
+| GET `/predictions/history?status=&symbol=&limit=` | Track record stats (`win_rate_percent`, `avg_realized_r`, counts) and full prediction history joined with `prediction_targets` and `prediction_outcomes` (FR-41/FR-43, Phase 9) |
+| POST `/predictions/evaluate` | Evaluate the user's open predictions against live candles, mark hit targets, close outcomes, and trigger FR-24 reviews on misses (FR-42, Phase 9) |
+| POST `/predictions/{id}/review` | Generate or refresh the plain-English FR-24 AI post-outcome review for a missed prediction (Phase 9) |
 | GET `/predictions/{id}` | Fetch a single saved AI prediction and its targets (authenticated, Phase 7) |
 | DELETE `/predictions/{id}` | Delete a saved AI prediction owned by the authenticated user (Phase 7) |
 | GET `/predictions/history` | Track record / past predictions and outcomes (FR-43, Phase 9) |
@@ -77,9 +80,10 @@ Backend REST endpoints, grouped to match `backend/src/routes/`. All REST endpoin
 ## Alerts (`/api/v1/alerts`)
 | Method & Path | Purpose |
 |---|---|
-| GET `/alerts` | List the user's alerts |
-| POST `/alerts` | Create an alert (e.g. SL/target proximity) |
-| DELETE `/alerts/{id}` | Remove an alert |
+| GET `/alerts` | List the user's active and triggered SL/target proximity alerts + `triggered_count` (FR-44, Phase 9) |
+| POST `/alerts` | Create an alert (`price_near_sl`, `price_near_target`, `price_above`, `price_below` with `proximity_percent`, FR-44, Phase 9) |
+| POST `/alerts/check` | Check the user's active alerts against live market prices and trigger matching ones (FR-44, Phase 9) |
+| DELETE `/alerts/{id}` | Remove an alert (Phase 9) |
 
 ## Learn (`/api/v1/learn`)
 | Method & Path | Purpose |

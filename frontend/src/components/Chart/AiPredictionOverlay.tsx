@@ -15,6 +15,8 @@ export interface PredictionOverlayData {
   targets: Array<{ label: string; price: number; risk_reward: number }>;
   /** ISO timestamp when the prediction was created; used to lock the origin footprint to that bar */
   createdAt?: string;
+  /** When opened via Track Record "Compare on Chart", overlay actual candle closes as a bold dotted path */
+  compareMode?: boolean;
   chartTools?: {
     orderBlocks: Array<{
       type: "bullish" | "bearish";
@@ -63,7 +65,7 @@ interface Props {
   overlay: PredictionOverlayData;
   chart: IChartApi | null;
   series: ISeriesApi<SeriesType> | null;
-  candles: Array<{ time: number }>;
+  candles: Array<{ time: number; close?: number }>;
   candleCount: number;
   chartWidth: number;
   chartHeight: number;
@@ -279,6 +281,32 @@ export function AiPredictionOverlay({
     .map(([x, y], idx) => `${idx === 0 ? "M" : "L"} ${x.toFixed(1)} ${y.toFixed(1)}`)
     .join(" ");
 
+  // Actual / current price path (from origin candle to latest bar) for Compare on Chart mode
+  const actualPathPoints: Array<[number, number]> = [];
+  if (overlay.compareMode && barsSincePrediction > 0) {
+    actualPathPoints.push([startX, Number(entryY)]);
+    for (let i = anchorIdx + 1; i <= lastIdx; i++) {
+      const closePrice = candles[i]?.close;
+      if (typeof closePrice !== "number" || !Number.isFinite(closePrice)) continue;
+      const y = series.priceToCoordinate(closePrice);
+      if (y === null) continue;
+      actualPathPoints.push([logicalToX(i), Number(y)]);
+    }
+  }
+  const actualPathD =
+    actualPathPoints.length >= 2
+      ? actualPathPoints
+          .map(
+            ([x, y], idx) =>
+              `${idx === 0 ? "M" : "L"} ${x.toFixed(1)} ${y.toFixed(1)}`
+          )
+          .join(" ")
+      : null;
+  const actualEndPoint =
+    actualPathPoints.length >= 2
+      ? actualPathPoints[actualPathPoints.length - 1]
+      : null;
+
   // Filter relevant SMC/S&R tools so NO two zones vertically overlap or clutter the chart
   const tools = overlay.chartTools;
   const placedZoneYs: number[] = [];
@@ -360,6 +388,21 @@ export function AiPredictionOverlay({
         <div className="pointer-events-none absolute bottom-10 left-3 z-30 inline-flex items-center gap-2 rounded-full border border-brand/50 bg-surface/95 px-3 py-1 text-[11px] font-semibold text-brand-text shadow-lg backdrop-blur-sm">
           <span className="h-2 w-2 animate-pulse rounded-full bg-brand" />
           <span>{stepLabel}</span>
+        </div>
+      )}
+      {!stepLabel && overlay.compareMode && actualPathD && (
+        <div className="pointer-events-none absolute bottom-10 left-3 z-30 inline-flex items-center gap-3 rounded-full border border-subtle bg-surface/95 px-3 py-1 text-[11px] font-semibold text-ink shadow-lg backdrop-blur-sm">
+          <span className="inline-flex items-center gap-1.5">
+            <span
+              className="inline-block h-0.5 w-4 border-t-2 border-dashed"
+              style={{ borderColor: pathColor }}
+            />
+            <span>Predicted</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5 text-sky-400">
+            <span className="inline-block h-0.5 w-4 border-t-[3px] border-dotted border-sky-400" />
+            <span>Actual Path</span>
+          </span>
         </div>
       )}
       <svg
@@ -649,6 +692,42 @@ export function AiPredictionOverlay({
               strokeWidth={1.5}
               filter="url(#ai-glow)"
             />
+          )}
+
+          {/* Compare Mode: Actual / Current Price Path as Bold Dotted Line */}
+          {actualPathD && (
+            <g>
+              <path
+                d={actualPathD}
+                fill="none"
+                stroke="#0b0f17"
+                strokeOpacity={0.65}
+                strokeWidth={6}
+                strokeDasharray="1 8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <path
+                d={actualPathD}
+                fill="none"
+                stroke="#38bdf8"
+                strokeWidth={4}
+                strokeDasharray="1 8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              {actualEndPoint && (
+                <circle
+                  cx={actualEndPoint[0]}
+                  cy={actualEndPoint[1]}
+                  r={5}
+                  fill="#38bdf8"
+                  stroke="#0b0f17"
+                  strokeWidth={1.8}
+                  filter="url(#ai-glow)"
+                />
+              )}
+            </g>
           )}
 
           {/* Start Entry Node */}

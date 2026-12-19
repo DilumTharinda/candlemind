@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 
+import { alertsRoute } from "./routes/alerts";
 import { authRoute } from "./routes/auth";
 import { healthRoute } from "./routes/health";
 import { marketRoute } from "./routes/market";
@@ -9,6 +10,8 @@ import { predictionsRoute } from "./routes/predictions";
 import { usersRoute } from "./routes/users";
 import { watchlistRoute } from "./routes/watchlist";
 import type { RootResponse } from "./schemas/health";
+import { evaluateOpenPredictions } from "./services/ai/outcomeEvaluator";
+import { checkAndTriggerAlerts } from "./services/alerts";
 import type { Env } from "./types/env";
 
 const app = new Hono<{ Bindings: Env }>();
@@ -57,5 +60,21 @@ app.route("/api/v1/market", marketRoute);
 app.route("/api/v1/news", newsRoute);
 app.route("/api/v1/predictions", predictionsRoute);
 app.route("/api/v1/watchlist", watchlistRoute);
+app.route("/api/v1/alerts", alertsRoute);
 
-export default app;
+const worker = Object.assign(app, {
+  async scheduled(
+    _event: ScheduledEvent,
+    env: Env,
+    ctx: ExecutionContext
+  ): Promise<void> {
+    ctx.waitUntil(
+      Promise.allSettled([
+        evaluateOpenPredictions({ env, limit: 15 }),
+        checkAndTriggerAlerts({ env }),
+      ])
+    );
+  },
+});
+
+export default worker;

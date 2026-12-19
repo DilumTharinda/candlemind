@@ -63,6 +63,7 @@ import {
   addWatchlistSymbol,
   analyzePrediction,
   clearSavedPredictionChat,
+  createAlert,
   deleteUserPrediction,
   fetchMarketCandles,
   fetchMarketSignals,
@@ -531,13 +532,24 @@ export function ChartPage() {
     return () => document.removeEventListener("fullscreenchange", onFsChange);
   }, []);
 
-  // Load user's saved AI predictions when prediction drawer opens
+  // Load user's saved AI predictions when prediction drawer opens (and auto-select ?predictionId=...)
   useEffect(() => {
     if (!predictionOpen || !accessToken) return;
-    fetchUserPredictions(accessToken, 10)
-      .then((res) => setPredictionHistory(res.predictions))
+    const requestedPredId = searchParams.get("predictionId");
+    fetchUserPredictions(accessToken, 20)
+      .then((res) => {
+        setPredictionHistory(res.predictions);
+        if (requestedPredId && (!activePrediction || activePrediction.id !== requestedPredId)) {
+          const match = res.predictions.find((p) => p.id === requestedPredId);
+          if (match) {
+            setActivePrediction(match);
+            setShowPredictionOverlay(true);
+            if (match.timeframe) setTimeframe(match.timeframe);
+          }
+        }
+      })
       .catch(() => {});
-  }, [predictionOpen, accessToken]);
+  }, [predictionOpen, accessToken, searchParams]);
 
   // Phase 8 (FR-23): Load persisted chat thread whenever a saved prediction is active
   useEffect(() => {
@@ -1804,6 +1816,7 @@ export function ChartPage() {
                           stopLoss: activePrediction.stop_loss,
                           targets: activePrediction.targets,
                           createdAt: activePrediction.created_at,
+                          compareMode: searchParams.get("compare") === "1",
                           chartTools: activePrediction.chart_tools ?? null,
                         }
                       : null
@@ -2138,6 +2151,34 @@ export function ChartPage() {
               );
               if (accessToken) {
                 deleteUserPrediction(accessToken, predictionId).catch(() => {});
+              }
+            }}
+            onQuickWatchAlerts={async (pred) => {
+              if (!accessToken) return;
+              try {
+                if (pred.stop_loss !== null) {
+                  await createAlert(accessToken, {
+                    symbol: pred.symbol,
+                    market: pred.market,
+                    condition: "price_near_sl",
+                    target_price: pred.stop_loss,
+                    proximity_percent: 1.0,
+                    prediction_id: pred.id,
+                  });
+                }
+                const tp1 = pred.targets[0];
+                if (tp1) {
+                  await createAlert(accessToken, {
+                    symbol: pred.symbol,
+                    market: pred.market,
+                    condition: "price_near_target",
+                    target_price: tp1.price,
+                    proximity_percent: 1.0,
+                    prediction_id: pred.id,
+                  });
+                }
+              } catch {
+                // non-fatal
               }
             }}
             onToggleOverlay={() => setShowPredictionOverlay((v) => !v)}

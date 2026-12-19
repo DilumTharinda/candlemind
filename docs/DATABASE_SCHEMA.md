@@ -87,18 +87,21 @@ Primary key: composite (`symbol`, `timeframe`, `timestamp`), with an index on (`
 | prediction_id | UUID, FK -> predictions.id | |
 | target_order | INTEGER | 1, 2, 3, ... — no fixed cap (FR-11) |
 | target_price | NUMERIC | |
-| hit | BOOLEAN, default false | |
-| hit_at | TIMESTAMPTZ, nullable | |
+| hit | BOOLEAN, default false | Marked true when reached chronologically (FR-42, migration `0007`) |
+| hit_at | TIMESTAMPTZ, nullable | Timestamp of candle that hit this target (migration `0007`) |
 
-## prediction_outcomes
+## prediction_outcomes *(Phase 9, migration `0007`)*
 | Column | Type | Notes |
 |---|---|---|
 | id | UUID, PK | |
 | prediction_id | UUID, FK -> predictions.id, unique | one outcome row per prediction |
+| outcome_status | TEXT | `"hit_tp"`, `"hit_sl"`, or `"expired"` |
 | hit_stop_loss | BOOLEAN, default false | |
+| highest_target_hit | INTEGER, default 0 | |
 | closed_price | NUMERIC, nullable | |
-| closed_at | TIMESTAMPTZ, nullable | |
-| ai_review_text | TEXT, nullable | AI's post-outcome explanation if the prediction missed (FR-24) |
+| realized_r | NUMERIC, nullable | Realized R-multiple (`+2.0`, `-1.0`, partial after TP1) |
+| closed_at | TIMESTAMPTZ, default now() | |
+| ai_review_text | TEXT, nullable | AI's plain-English post-outcome explanation if the prediction missed (FR-24) |
 
 ## news_articles
 | Column | Type | Notes |
@@ -112,15 +115,21 @@ Primary key: composite (`symbol`, `timeframe`, `timestamp`), with an index on (`
 | related_symbols | TEXT[] | |
 | is_listing_event | BOOLEAN, default false | flags new listing/delisting news (FR-28) |
 
-## alerts
+## alerts *(Phase 9, migration `0007`)*
 | Column | Type | Notes |
 |---|---|---|
 | id | UUID, PK | |
-| user_id | UUID, FK -> users.id | |
-| symbol | TEXT | |
-| condition | TEXT | e.g. `"price_near_sl"`, `"price_near_target"` |
+| user_id | UUID, FK -> users.id | CASCADE delete |
+| prediction_id | UUID, FK -> predictions.id, nullable | Optional link to a saved prediction |
+| symbol | TEXT | e.g. `"BTC/USDT"` |
+| market | TEXT, default `"spot"` | |
+| condition | TEXT | `"price_near_sl"`, `"price_near_target"`, `"price_above"`, `"price_below"` |
+| target_price | NUMERIC | |
+| proximity_percent | NUMERIC, default `1.0` | Distance threshold for proximity conditions (FR-44) |
 | is_triggered | BOOLEAN, default false | |
-| created_at | TIMESTAMPTZ, default now() | |
+| triggered_at | TIMESTAMPTZ, nullable | |
+| message | TEXT, nullable | Trigger notification detail |
+| created_at | TIMESTAMPTZ, default now() | Indexed on (`user_id`, `created_at`) and (`user_id`, `is_triggered`) |
 
 ## sessions / refresh_tokens
 | Column | Type | Notes |

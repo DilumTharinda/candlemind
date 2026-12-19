@@ -9,6 +9,9 @@
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*"]
   },
+  "triggers": {
+    "crons": ["*/15 * * * *"]
+  },
   "vars": {
     "APP_NAME": "CandleMind API",
     "APP_VERSION": "0.1.0",

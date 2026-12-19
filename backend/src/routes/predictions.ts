@@ -9,6 +9,11 @@ import {
   type Timeframe,
 } from "../schemas/market";
 import {
+  evaluateOpenPredictions,
+  generateReviewForPrediction,
+  getTrackRecordHistory,
+} from "../services/ai/outcomeEvaluator";
+import {
   chatOnSavedPrediction,
   chatWithChartAnalyst,
   clearPredictionChatMessages,
@@ -341,6 +346,35 @@ predictionsRoute.post("/why-not", async (c) => {
   }
 });
 
+// Phase 9: Register static track-record & evaluator routes BEFORE /:id
+predictionsRoute.get("/history", async (c) => {
+  const user = c.get("authUser");
+  const status = c.req.query("status") || "all";
+  const symbol = c.req.query("symbol") || undefined;
+  const limit = Math.min(100, Math.max(1, Number(c.req.query("limit")) || 50));
+
+  const history = await getTrackRecordHistory({
+    userId: user.id,
+    status,
+    symbol,
+    limit,
+    env: c.env,
+  });
+  return c.json(history, 200);
+});
+
+predictionsRoute.post("/evaluate", async (c) => {
+  const user = c.get("authUser");
+  const prefs = await loadUserAiPrefs(user.id, c.env);
+  const result = await evaluateOpenPredictions({
+    userId: user.id,
+    limit: 20,
+    preferredModel: prefs.preferredModel,
+    env: c.env,
+  });
+  return c.json(result, 200);
+});
+
 predictionsRoute.get("/", async (c) => {
   const user = c.get("authUser");
   const limit = Math.min(30, Math.max(1, Number(c.req.query("limit")) || 12));
@@ -439,6 +473,30 @@ predictionsRoute.delete("/:id/chat", async (c) => {
     );
   }
   return c.json({ cleared: true, prediction_id: id }, 200);
+});
+
+predictionsRoute.post("/:id/review", async (c) => {
+  const user = c.get("authUser");
+  const id = c.req.param("id");
+  const prefs = await loadUserAiPrefs(user.id, c.env);
+  const result = await generateReviewForPrediction({
+    userId: user.id,
+    predictionId: id,
+    preferredModel: prefs.preferredModel,
+    env: c.env,
+  });
+  if (!result) {
+    return c.json(
+      {
+        error: {
+          code: "NOT_FOUND",
+          message: "Prediction not found.",
+        },
+      },
+      404
+    );
+  }
+  return c.json(result, 200);
 });
 
 predictionsRoute.get("/:id", async (c) => {

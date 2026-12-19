@@ -30,6 +30,7 @@ interface Props {
   onClearChat: () => void;
   onSelectHistory: (pred: PredictionDto) => void;
   onDeletePrediction: (predictionId: string) => void;
+  onQuickWatchAlerts?: (pred: PredictionDto) => Promise<void> | void;
   onToggleOverlay: () => void;
   onClose: () => void;
 }
@@ -110,12 +111,14 @@ export function PredictionPanel({
   onClearChat,
   onSelectHistory,
   onDeletePrediction,
+  onQuickWatchAlerts,
   onToggleOverlay,
   onClose,
 }: Props) {
   const [activeTab, setActiveTab] = useState<"prediction" | "chat">(initialTab);
   const [draft, setDraft] = useState("");
   const [agentsExpanded, setAgentsExpanded] = useState(false);
+  const [watchSavedId, setWatchSavedId] = useState<string | null>(null);
   const [panelWidth, setPanelWidth] = useState<number>(readPanelWidth);
   const [isPopup, setIsPopup] = useState(false);
   const [mobileExpanded, setMobileExpanded] = useState(false);
@@ -510,6 +513,24 @@ export function PredictionPanel({
                           {showOverlay ? "● On Chart" : "○ Draw"}
                         </button>
                       )}
+                      {prediction.direction !== "no_trade" &&
+                        prediction.status === "active" &&
+                        onQuickWatchAlerts && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await onQuickWatchAlerts(prediction);
+                              setWatchSavedId(prediction.id);
+                              window.setTimeout(() => setWatchSavedId(null), 2500);
+                            }}
+                            title="Create SL & TP1 proximity alerts (FR-44)"
+                            className="rounded-md border border-subtle bg-surface px-2 py-0.5 text-[11px] font-semibold text-ink-secondary hover:border-brand/50 hover:text-ink"
+                          >
+                            {watchSavedId === prediction.id
+                              ? "✓ Watching"
+                              : "🔔 Watch"}
+                          </button>
+                        )}
                       <button
                         type="button"
                         onClick={() => setActiveTab("chat")}

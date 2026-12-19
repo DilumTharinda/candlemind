@@ -12,6 +12,7 @@ import { NewsPage } from "./pages/NewsPage";
 import { ScreenerPage } from "./pages/ScreenerPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { SignupPage } from "./pages/SignupPage";
+import { TrackRecordPage } from "./pages/TrackRecordPage";
 
 export default function App() {
   return (
@@ -60,6 +61,14 @@ export default function App() {
               element={
                 <ProtectedRoute>
                   <ScreenerPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/track-record"
+              element={
+                <ProtectedRoute>
+                  <TrackRecordPage />
                 </ProtectedRoute>
               }
             />

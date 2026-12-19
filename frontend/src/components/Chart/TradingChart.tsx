@@ -9,11 +9,13 @@ import {
   LineSeries,
   LineStyle,
   PriceScaleMode,
+  TickMarkType,
   type IChartApi,
   type IPriceLine,
   type ISeriesApi,
   type LogicalRange,
   type SeriesType,
+  type Time,
   type UTCTimestamp,
   createChart,
 } from "lightweight-charts";
@@ -26,6 +28,93 @@ import {
 } from "react";
 
 import { useTheme } from "../../context/ThemeContext";
+
+const LOCAL_TIMEZONE: string = (() => {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch {
+    return "UTC";
+  }
+})();
+
+const LOCAL_UTC_OFFSET_LABEL: string = (() => {
+  const offsetMin = -new Date().getTimezoneOffset();
+  if (offsetMin === 0) return "UTC";
+  const sign = offsetMin > 0 ? "+" : "-";
+  const abs = Math.abs(offsetMin);
+  const h = Math.floor(abs / 60);
+  const m = abs % 60;
+  return m === 0 ? `UTC${sign}${h}` : `UTC${sign}${h}:${String(m).padStart(2, "0")}`;
+})();
+
+function timeToDate(time: Time): Date | null {
+  if (typeof time === "number") return new Date(time * 1000);
+  if (typeof time === "string") {
+    const parsed = new Date(time);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
+  if (time && typeof time === "object" && "year" in time) {
+    return new Date(Date.UTC(time.year, time.month - 1, time.day));
+  }
+  return null;
+}
+
+function formatLocalCrosshairTime(time: Time): string {
+  const date = timeToDate(time);
+  if (!date) return "";
+  return new Intl.DateTimeFormat(undefined, {
+    timeZone: LOCAL_TIMEZONE,
+    day: "2-digit",
+    month: "short",
+    year: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(date);
+}
+
+function formatLocalTickMark(
+  time: Time,
+  tickMarkType: TickMarkType,
+  locale: string
+): string {
+  const date = timeToDate(time);
+  if (!date) return "";
+  const loc = locale || undefined;
+  switch (tickMarkType) {
+    case TickMarkType.Year:
+      return new Intl.DateTimeFormat(loc, {
+        timeZone: LOCAL_TIMEZONE,
+        year: "numeric",
+      }).format(date);
+    case TickMarkType.Month:
+      return new Intl.DateTimeFormat(loc, {
+        timeZone: LOCAL_TIMEZONE,
+        month: "short",
+      }).format(date);
+    case TickMarkType.DayOfMonth:
+      return new Intl.DateTimeFormat(loc, {
+        timeZone: LOCAL_TIMEZONE,
+        day: "numeric",
+      }).format(date);
+    case TickMarkType.TimeWithSeconds:
+      return new Intl.DateTimeFormat(loc, {
+        timeZone: LOCAL_TIMEZONE,
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: false,
+      }).format(date);
+    case TickMarkType.Time:
+    default:
+      return new Intl.DateTimeFormat(loc, {
+        timeZone: LOCAL_TIMEZONE,
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      }).format(date);
+  }
+}
 import type {
   MarketCategory,
   SmcFvgDto,
@@ -34,6 +123,7 @@ import type {
 import type { LiveCandleTick } from "../../lib/exchangeWs";
 import {
   AiPredictionOverlay,
+  findPredictionAnchorIndex,
   type PredictionOverlayData,
 } from "./AiPredictionOverlay";
 import {
@@ -380,10 +470,14 @@ function OscillatorSubPane({
         horzTouchDrag: true,
         vertTouchDrag: window.innerWidth >= 1024,
       },
+      localization: {
+        timeFormatter: formatLocalCrosshairTime,
+      },
       timeScale: {
         borderColor: chartColors.border,
         timeVisible: true,
         secondsVisible: false,
+        tickMarkFormatter: formatLocalTickMark,
       },
     });
     chartRef.current = subChart;
@@ -695,10 +789,14 @@ export function TradingChart({
         visible: appearance.priceScalePosition === "left",
         borderColor: chartColors.border,
       },
+      localization: {
+        timeFormatter: formatLocalCrosshairTime,
+      },
       timeScale: {
         borderColor: chartColors.border,
         timeVisible: true,
         secondsVisible: false,
+        tickMarkFormatter: formatLocalTickMark,
       },
     });
 
@@ -1301,14 +1399,18 @@ export function TradingChart({
       lastZoomedPredIdRef.current !== predictionOverlay.id
     ) {
       lastZoomedPredIdRef.current = predictionOverlay.id;
+      const anchorIdx = findPredictionAnchorIndex(
+        candles,
+        predictionOverlay.createdAt
+      );
       const zoomToPrediction = () => {
         try {
           chart.priceScale(appearance.priceScalePosition).applyOptions({
             autoScale: true,
           });
           chart.timeScale().setVisibleLogicalRange({
-            from: Math.max(0, candles.length - 44),
-            to: candles.length + 38,
+            from: Math.max(0, anchorIdx - 28),
+            to: Math.max(candles.length + 14, anchorIdx + 36),
           });
         } catch {
           // ignore if chart unmounting
@@ -1324,6 +1426,7 @@ export function TradingChart({
   // Apply live WebSocket candle ticks directly
   useEffect(() => {
     if (!latestTick || !mainSeriesRef.current) return;
+    const isNewCandleBar = !candleMapRef.current.has(latestTick.time);
     candleMapRef.current.set(latestTick.time, {
       time: latestTick.time,
       open: latestTick.open,
@@ -1365,6 +1468,11 @@ export function TradingChart({
             ? "rgba(16,185,129,0.28)"
             : "rgba(239,68,68,0.28)",
       });
+    }
+
+    // Re-sync SVG prediction footprint when a new live bar opens so origin stays pinned
+    if (isNewCandleBar && predictionOverlayRef.current) {
+      requestAnimationFrame(() => setRenderTick((n) => (n + 1) % 100000));
     }
   }, [latestTick, chartType]);
 
@@ -1538,6 +1646,12 @@ export function TradingChart({
                 ⏱ {countdownText}
               </span>
             )}
+            <span
+              title={`Chart times automatically matched to your local timezone (${LOCAL_TIMEZONE})`}
+              className="rounded bg-surface-muted px-1.5 py-0.5 font-mono text-[10px] text-ink-muted"
+            >
+              {LOCAL_UTC_OFFSET_LABEL}
+            </span>
             {legendCandle && (
               <div className="flex flex-wrap items-center gap-x-2.5 font-mono text-[11px]">
                 <span className="text-ink-muted">
@@ -1796,6 +1910,7 @@ export function TradingChart({
               overlay={predictionOverlay}
               chart={mainChartRef.current}
               series={mainSeriesRef.current}
+              candles={candles}
               candleCount={candles.length}
               chartWidth={chartWidth}
               chartHeight={mainHeight}

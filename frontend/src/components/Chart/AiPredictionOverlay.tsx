@@ -1,4 +1,10 @@
-import type { IChartApi, ISeriesApi, Logical, SeriesType } from "lightweight-charts";
+import type {
+  IChartApi,
+  ISeriesApi,
+  Logical,
+  SeriesType,
+  UTCTimestamp,
+} from "lightweight-charts";
 import { useEffect, useState } from "react";
 
 export interface PredictionOverlayData {
@@ -7,6 +13,8 @@ export interface PredictionOverlayData {
   entry: number;
   stopLoss: number | null;
   targets: Array<{ label: string; price: number; risk_reward: number }>;
+  /** ISO timestamp when the prediction was created; used to lock the origin footprint to that bar */
+  createdAt?: string;
   chartTools?: {
     orderBlocks: Array<{
       type: "bullish" | "bearish";
@@ -28,10 +36,34 @@ export interface PredictionOverlayData {
   } | null;
 }
 
+/**
+ * Finds the exact candle index where a prediction originated so the prediction
+ * footprint stays locked on that bar even as new candles form to the right.
+ */
+export function findPredictionAnchorIndex(
+  candles: Array<{ time: number }>,
+  createdAt?: string
+): number {
+  const lastIdx = candles.length - 1;
+  if (lastIdx <= 0 || !createdAt) return Math.max(0, lastIdx);
+  const parsedMs = new Date(createdAt).getTime();
+  if (!Number.isFinite(parsedMs)) return lastIdx;
+  const predSec = Math.floor(parsedMs / 1000);
+
+  // Reverse scan for the latest candle opened at or before prediction creation time
+  for (let i = lastIdx; i >= 0; i--) {
+    if (candles[i].time <= predSec) {
+      return i;
+    }
+  }
+  return 0;
+}
+
 interface Props {
   overlay: PredictionOverlayData;
   chart: IChartApi | null;
   series: ISeriesApi<SeriesType> | null;
+  candles: Array<{ time: number }>;
   candleCount: number;
   chartWidth: number;
   chartHeight: number;
@@ -86,6 +118,7 @@ export function AiPredictionOverlay({
   overlay,
   chart,
   series,
+  candles,
   candleCount,
   chartWidth,
   chartHeight,
@@ -146,7 +179,7 @@ export function AiPredictionOverlay({
   barSpacing = Math.max(2, Math.min(40, barSpacing));
 
   const logicalToX = (logicalIdx: number): number => {
-    if (logicalIdx <= lastIdx && logicalIdx >= 0) {
+    if (logicalIdx >= 0 && logicalIdx <= lastIdx) {
       const exact = ts.logicalToCoordinate(Math.round(logicalIdx) as Logical);
       if (exact !== null) return Number(exact);
     }
@@ -169,14 +202,24 @@ export function AiPredictionOverlay({
   const pathColor = isLong ? "#22c55e" : "#f43f5e";
   const glowColor = isLong ? "#4ade80" : "#fb7185";
 
-  // Anchor all X coordinates to logical bar indices so scroll & zoom move 100% smoothly!
-  const startX = logicalToX(lastIdx);
-  const midX = logicalToX(lastIdx + 5);
-  const tp1X = logicalToX(lastIdx + 12);
-  const tp2X = logicalToX(lastIdx + 18);
+  // Freeze prediction origin at the exact bar where it was created (so new candles plot right over/beside it for comparison!)
+  const anchorIdx = findPredictionAnchorIndex(candles, overlay.createdAt);
+  const barsSincePrediction = Math.max(0, lastIdx - anchorIdx);
+  const anchorTime = candles[anchorIdx]?.time;
+  const anchorTimeX =
+    anchorTime !== undefined
+      ? ts.timeToCoordinate(anchorTime as UTCTimestamp)
+      : null;
+  const startX =
+    anchorTimeX !== null ? Number(anchorTimeX) : logicalToX(anchorIdx);
+
+  // Offset future waypoints from the FROZEN anchorIdx (not lastIdx)
+  const midX = logicalToX(anchorIdx + 5);
+  const tp1X = logicalToX(anchorIdx + 12);
+  const tp2X = logicalToX(anchorIdx + 18);
   const boxEndX = tp2 ? tp2X : tp1X;
   const boxWidth = Math.max(24, boxEndX - startX);
-  const toolStartX = Math.max(8, logicalToX(Math.max(0, lastIdx - 32)));
+  const toolStartX = Math.max(8, logicalToX(Math.max(0, anchorIdx - 32)));
   const toolWidth = Math.max(20, startX - toolStartX);
   // Dedicated clean label column strictly to the RIGHT of the projected path & box (never covering candles or path!)
   const labelColX = Math.min(plotW - 146, Math.max(boxEndX + 10, startX + 36));
@@ -342,6 +385,22 @@ export function AiPredictionOverlay({
         >
           <path d="M0,0 L0,7 L8.5,3.5 z" fill={glowColor} />
         </marker>
+        <clipPath id="ai-clip-past">
+          <rect
+            x={0}
+            y={0}
+            width={Math.max(0, Math.min(plotW, Number(xLast)))}
+            height={plotH}
+          />
+        </clipPath>
+        <clipPath id="ai-clip-future">
+          <rect
+            x={Math.max(0, Math.min(plotW, Number(xLast)))}
+            y={0}
+            width={Math.max(0, plotW - Math.max(0, Math.min(plotW, Number(xLast))))}
+            height={plotH}
+          />
+        </clipPath>
       </defs>
 
       {/* ─── STEP 1: Relevant SMC & S&R Tools Used for This Prediction ─── */}
@@ -506,32 +565,78 @@ export function AiPredictionOverlay({
       {/* ─── STEP 3: Highlighted Animated Prediction Path (Start -> End) ─── */}
       {stage3Path > 0 && totalPathLen > 0 && (
         <g>
-          {/* Soft neon highlight halo underneath so path stands out from candles & grid */}
-          <path
-            d={pathD}
-            fill="none"
-            stroke={glowColor}
-            strokeOpacity={0.35}
-            strokeWidth={7}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeDasharray={totalPathLen}
-            strokeDashoffset={totalPathLen * (1 - stage3Path)}
-            filter="url(#ai-glow)"
-          />
+          {barsSincePrediction > 0 && stage3Path >= 0.99 ? (
+            <>
+              {/* Already-elapsed prediction footprint rendered as a clean dashed line */}
+              <path
+                d={pathD}
+                fill="none"
+                stroke={pathColor}
+                strokeWidth={2.5}
+                strokeOpacity={0.8}
+                strokeDasharray="6 4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                clipPath="url(#ai-clip-past)"
+              />
 
-          {/* Crisp foreground projected trajectory path */}
-          <path
-            d={pathD}
-            fill="none"
-            stroke={pathColor}
-            strokeWidth={3}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeDasharray={totalPathLen}
-            strokeDashoffset={totalPathLen * (1 - stage3Path)}
-            markerEnd={stage3Path >= 0.96 ? "url(#ai-arrow-head)" : undefined}
-          />
+              {/* Remaining future prediction path stays glowing & solid */}
+              {Number(xLast) < boxEndX && (
+                <g clipPath="url(#ai-clip-future)">
+                  <path
+                    d={pathD}
+                    fill="none"
+                    stroke={glowColor}
+                    strokeOpacity={0.35}
+                    strokeWidth={7}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    filter="url(#ai-glow)"
+                  />
+                  <path
+                    d={pathD}
+                    fill="none"
+                    stroke={pathColor}
+                    strokeWidth={3}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    markerEnd="url(#ai-arrow-head)"
+                  />
+                </g>
+              )}
+            </>
+          ) : (
+            <>
+              {/* Soft neon highlight halo underneath so path stands out from candles & grid */}
+              <path
+                d={pathD}
+                fill="none"
+                stroke={glowColor}
+                strokeOpacity={0.35}
+                strokeWidth={7}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeDasharray={totalPathLen}
+                strokeDashoffset={totalPathLen * (1 - stage3Path)}
+                filter="url(#ai-glow)"
+              />
+
+              {/* Crisp foreground projected trajectory path */}
+              <path
+                d={pathD}
+                fill="none"
+                stroke={pathColor}
+                strokeWidth={3}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeDasharray={totalPathLen}
+                strokeDashoffset={totalPathLen * (1 - stage3Path)}
+                markerEnd={
+                  stage3Path >= 0.96 ? "url(#ai-arrow-head)" : undefined
+                }
+              />
+            </>
+          )}
 
           {/* Glowing drawing pen tip while animating */}
           {stage3Path < 0.99 && (

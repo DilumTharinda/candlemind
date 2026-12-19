@@ -58,7 +58,7 @@ const NAV_ITEMS: NavItem[] = [
   },
   {
     label: "Screener",
-    phaseHint: "Phase 8",
+    to: "/screener",
     icon: (
       <svg
         width="18"

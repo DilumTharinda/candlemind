@@ -9,6 +9,7 @@ import { DashboardPage } from "./pages/DashboardPage";
 import { HomePage } from "./pages/HomePage";
 import { LoginPage } from "./pages/LoginPage";
 import { NewsPage } from "./pages/NewsPage";
+import { ScreenerPage } from "./pages/ScreenerPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { SignupPage } from "./pages/SignupPage";
 
@@ -51,6 +52,14 @@ export default function App() {
               element={
                 <ProtectedRoute>
                   <NewsPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/screener"
+              element={
+                <ProtectedRoute>
+                  <ScreenerPage />
                 </ProtectedRoute>
               }
             />

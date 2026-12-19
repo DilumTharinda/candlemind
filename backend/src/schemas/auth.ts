@@ -60,6 +60,38 @@ export const Disable2FARequestSchema = z.object({
   send_email_code: z.boolean().optional(),
 });
 
+export const AiModelOptionSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  provider: z.string(),
+  tier: z.string(),
+  speed: z.string(),
+  description: z.string(),
+});
+
+export const UpdateUserSettingsSchema = z
+  .object({
+    preferred_ai_model: z
+      .enum([
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-2.0-flash",
+      ])
+      .optional(),
+    default_min_rr: z.coerce
+      .number()
+      .min(1, "Minimum Risk/Reward must be at least 1:1.")
+      .max(5, "Minimum Risk/Reward must be 5:1 or lower.")
+      .optional(),
+  })
+  .refine(
+    (data) =>
+      data.preferred_ai_model !== undefined ||
+      data.default_min_rr !== undefined,
+    { message: "Provide at least one preference to update." }
+  );
+
 export const UserProfileSchema = z.object({
   id: z.string().uuid(),
   email: z.string().email(),
@@ -67,6 +99,9 @@ export const UserProfileSchema = z.object({
   is_verified: z.boolean(),
   two_factor_enabled: z.boolean(),
   two_factor_method: z.string().nullable(),
+  preferred_ai_model: z.string().optional(),
+  default_min_rr: z.number().optional(),
+  available_models: z.array(AiModelOptionSchema).optional(),
   created_at: z.string(),
 });
 

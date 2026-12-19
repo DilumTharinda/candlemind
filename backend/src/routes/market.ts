@@ -17,6 +17,11 @@ import {
   analyzeTechnicalSignals,
   dtoToBars,
 } from "../services/signals";
+import {
+  fetchCommunityOpinion,
+  fetchLiquidationHeatmap,
+  fetchSupportingMarketData,
+} from "../services/supporting";
 import type { Env } from "../types/env";
 
 export const marketRoute = new Hono<{ Bindings: Env }>();
@@ -204,6 +209,63 @@ marketRoute.get("/mtf-alignment", async (c) => {
         error: {
           code: "MTF_UNAVAILABLE",
           message: "Unable to compute multi-timeframe alignment right now.",
+        },
+      },
+      502
+    );
+  }
+});
+
+marketRoute.get("/supporting", async (c) => {
+  const symbol = (c.req.query("symbol") ?? "BTC/USDT").trim().toUpperCase();
+  try {
+    const data = await fetchSupportingMarketData(symbol, c.env);
+    return c.json(data, 200);
+  } catch (err) {
+    console.error("Error fetching supporting market data:", err);
+    return c.json(
+      {
+        error: {
+          code: "SUPPORTING_DATA_UNAVAILABLE",
+          message: "Unable to load supporting market metrics right now.",
+        },
+      },
+      502
+    );
+  }
+});
+
+marketRoute.get("/heatmap", async (c) => {
+  const symbol = (c.req.query("symbol") ?? "BTC/USDT").trim().toUpperCase();
+  try {
+    const data = await fetchLiquidationHeatmap(symbol);
+    return c.json(data, 200);
+  } catch (err) {
+    console.error("Error computing liquidation heatmap:", err);
+    return c.json(
+      {
+        error: {
+          code: "HEATMAP_UNAVAILABLE",
+          message: "Unable to compute liquidation heat map right now.",
+        },
+      },
+      502
+    );
+  }
+});
+
+marketRoute.get("/community-opinion", async (c) => {
+  const symbol = (c.req.query("symbol") ?? "BTC/USDT").trim().toUpperCase();
+  try {
+    const data = await fetchCommunityOpinion(symbol, c.env);
+    return c.json(data, 200);
+  } catch (err) {
+    console.error("Error computing community opinion:", err);
+    return c.json(
+      {
+        error: {
+          code: "COMMUNITY_UNAVAILABLE",
+          message: "Unable to compute community opinion right now.",
         },
       },
       502

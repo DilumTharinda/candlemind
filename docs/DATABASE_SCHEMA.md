@@ -14,6 +14,8 @@ Supabase PostgreSQL (managed via Drizzle ORM). This expands `SRS Document.md` Ap
 | two_factor_enabled | BOOLEAN, default false | |
 | two_factor_method | TEXT, nullable | `"totp"` or `"email_otp"` |
 | two_factor_secret | TEXT, nullable, encrypted | TOTP secret, if applicable |
+| preferred_ai_model | TEXT, default `"gemini-3.5-flash-lite"` | User's selected Gemini model (FR-22, migration `0006`) |
+| default_min_rr | NUMERIC, default `1.5` | User's default minimum Risk/Reward threshold (FR-15, migration `0006`) |
 | created_at | TIMESTAMPTZ, default now() | |
 
 ## exchange_api_keys
@@ -62,7 +64,21 @@ Primary key: composite (`symbol`, `timeframe`, `timestamp`), with an index on (`
 | confidence_score | TEXT or NUMERIC | label or score, per FR-11 |
 | explanation_text | TEXT | plain-English explanation |
 | ai_model_used | TEXT | which model produced this prediction |
+| agent_steps | JSONB, default `[]` | 5-agent reasoning breakdown (Technical, Fundamental, News, Risk Manager, Writer — FR-20, migration `0006`) |
+| input_fingerprint | TEXT, nullable | FR-25 pre-check cache fingerprint for 15m TTL reuse (migration `0006`) |
 | created_at | TIMESTAMPTZ, default now() | |
+
+## prediction_chat_messages *(Phase 8, migration `0006`)*
+| Column | Type | Notes |
+|---|---|---|
+| id | UUID, PK | |
+| prediction_id | UUID, FK -> predictions.id | CASCADE delete |
+| user_id | UUID, FK -> users.id | CASCADE delete |
+| role | TEXT | `"user"` or `"assistant"` |
+| content | TEXT | Message content |
+| model_used | TEXT, nullable | Model used for assistant replies |
+| revised_prediction_id | UUID, nullable | Linked prediction ID when chat revises a setup |
+| created_at | TIMESTAMPTZ, default now() | Indexed on (`prediction_id`, `created_at`) |
 
 ## prediction_targets
 | Column | Type | Notes |

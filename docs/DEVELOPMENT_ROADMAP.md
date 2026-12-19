@@ -155,20 +155,22 @@ Acceptance criteria:
 
 ---
 
-## Phase 8 — Multi-Agent Pipeline, Model Selection & Chat Panel (FR-16, FR-22, FR-23, FR-25)
+## Phase 8 — Multi-Agent Pipeline, Model Selection & Chat Panel (FR-16, FR-22, FR-23, FR-25) *(Completed)*
 
 **Depends on:** Phase 7.
 
 Tasks:
 
-- Split the single AI call from Phase 7 into the multi-agent pipeline described in `SRS Document.md` Appendix E (Technical Analyst → Fundamental Analyst → News Analyst → Risk Manager → Writer).
-- Add a dedicated "best coin to trade" market screener endpoint & UI (`GET /api/v1/predictions/best-coins`, FR-16) and structured "why not" explanations (FR-17).
-- Expand multi-timeframe agreement check (FR-18) and risk/volatility warnings (FR-19) with multi-agent consensus breakdown.
-- Add AI model selection (user can pick which model powers analysis in Settings).
-- Extend the Phase 7 AI Chat Panel (`POST /api/v1/predictions/chat`) with persistent DB chat threads (`POST /api/v1/predictions/:id/chat`) and multi-agent follow-up reasoning (FR-23).
-- Add the token/cost pre-check (FR-25) before any AI call fires.
+- [x] Split the prediction reasoning into a 5-agent pipeline matching `SRS Document.md` Appendix E (`backend/src/services/ai/multiAgentPipeline.ts`): Technical Analyst → Fundamental Analyst → News Analyst → Risk Manager → Writer, persisted in `predictions.agent_steps`.
+- [x] Add the zero-LLM-cost "best coin to trade" market screener (`backend/src/services/ai/screener.ts`, `GET /api/v1/predictions/best-coins`, FR-16) and plain-English "why not" explanations (`POST /api/v1/predictions/why-not`, FR-17), plus the dedicated `/screener` page (`ScreenerPage.tsx`) activated in `AppShell.tsx`.
+- [x] Expand multi-timeframe agreement check (`evaluateMtfAgreement`, FR-18) and elevated risk/volatility warnings (FR-19) surfaced across the Screener, `PredictionPanel.tsx` MTF Agreement matrix, and collapsible 5-Agent Reasoning Breakdown.
+- [x] Add AI model selection (`AI_MODEL_CATALOG` in `gemini.ts`, `GET/PATCH /api/v1/users/me`, `users.preferred_ai_model` & `users.default_min_rr`, SettingsPage.tsx AI Model & Risk Preferences card, active model badge in `PredictionPanel.tsx` — FR-22).
+- [x] Extend the Phase 7 AI Chat Panel with persistent DB chat threads (`prediction_chat_messages` migration `0006`, `GET/POST/DELETE /api/v1/predictions/:id/chat`) and saved revised predictions linked to messages (FR-23).
+- [x] Add the FR-25 token/cost pre-check (`backend/src/services/ai/precheck.ts`, logarithmic 0.35% price bucketing + 15m TTL `input_fingerprint` cache, `forceRefresh` override, and UI cached banner in `PredictionPanel.tsx`).
+- [x] Add Phase 8 automated tests (`backend/tests/phase8.test.ts` — 41/41 tests passing across 8 suites).
 
-Acceptance criteria: predictions now cite multiple reasoning steps in their explanation; a user can chat with the AI about a prediction and see it revised; switching the AI model in settings changes which model answers.
+Acceptance criteria:
+- [x] Predictions cite a transparent 5-agent reasoning breakdown with MTF agreement and FR-19 risk warnings; users can screen top setups and ask "Why Not?" on `/screener`, switch their active AI model & default Min R:R in Settings, reuse fresh FR-25 cached analyses (or force re-run), and hold persistent chat threads per prediction.
 
 ---
 

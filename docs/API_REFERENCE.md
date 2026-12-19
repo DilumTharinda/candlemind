@@ -42,8 +42,9 @@ Backend REST endpoints, grouped to match `backend/src/routes/`. All REST endpoin
 | GET `/market/symbols?market=&q=` | Searchable catalog across all 9 market categories with live crypto 24h prices and supported timeframes |
 | GET `/market/signals?symbol=&timeframe=&market=` | Deterministic technical signals report (indicators, divergences, patterns, SMC/Wyckoff, Fibonacci, market regime, structural SL/TP candidates — Phase 5) |
 | GET `/market/mtf-alignment?symbol=&market=` | Multi-timeframe trend & momentum alignment across `15m`, `1h`, `4h`, and `1d` (Phase 5 / FR-18 prep) |
-| GET `/market/heatmap` | Liquidation heat map data (FR-35) |
-| GET `/market/community-opinion?symbol=` | Aggregated community/market opinion (FR-36) |
+| GET `/market/supporting?symbol=` | Order book imbalance, perpetual funding rate, open interest, Fear & Greed Index, BTC.D, DXY, S&P 500, and BTC on-chain metrics (FR-29 to FR-34) |
+| GET `/market/heatmap?symbol=` | Leveraged liquidation heat map clusters modeled from live price, open interest, and funding rate (FR-35) |
+| GET `/market/community-opinion?symbol=` | Aggregated community/market opinion combining Fear & Greed, news sentiment, and funding positioning (FR-36) |
 
 ## Watchlist (`/api/v1/watchlist`)
 | Method & Path | Purpose |

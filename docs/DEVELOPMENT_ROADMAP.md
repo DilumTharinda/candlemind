@@ -82,7 +82,7 @@ Acceptance criteria:
 
 ---
 
-## Phase 4 — Market Data & Manual Charting (FR-7 to FR-10) — ✅ Completed
+## Phase 4 — Market Data & Manual Charting (FR-7 to FR-10) *(Completed)*
 
 **Depends on:** Phase 3.
 
@@ -99,7 +99,7 @@ Acceptance criteria:
 
 ---
 
-## Phase 5 — Indicator, Pattern & SMC Engine (service layer + live Signals Drawer, no AI yet) — ✅ Completed
+## Phase 5 — Indicator, Pattern & SMC Engine (service layer + live Signals Drawer, no AI yet) *(Completed)*
 
 **Depends on:** Phase 4.
 
@@ -118,19 +118,20 @@ Acceptance criteria:
 
 ---
 
-## Phase 6 — News & Supporting Data Sources (FR-26 to FR-36)
+## Phase 6 — News & Supporting Data Sources (FR-26 to FR-36) *(Completed)*
 
 **Depends on:** Phase 3.
 
 Tasks:
 
-- Integrate CryptoPanic + NewsAPI; store in `news_articles`; add sentiment scoring.
-- Add listing/delisting news detection (FR-28).
-- Integrate: order book data, funding rate/open interest, Glassnode on-chain data, Alternative.me Fear & Greed Index, LunarCrush social volume, correlated asset data (BTC dominance, DXY).
-- Build the liquidation heat map (FR-35) and the community opinion display (FR-36).
-- Frontend: news feed page, heat map view.
+- [x] Integrate CryptoPanic + NewsAPI (when configured) with free zero-key CryptoCompare fallback; store deduplicated headlines in Supabase `news_articles` (migration `0004`); add deterministic sentiment scoring.
+- [x] Add listing/delisting news detection (FR-28) exposed at `GET /api/v1/news/listings`.
+- [x] Integrate order book imbalance (KuCoin/OKX), perpetual funding rate & open interest, Alternative.me Fear & Greed Index, CoinGecko BTC.D / market cap, Yahoo DXY & S&P 500, and Mempool.space BTC on-chain metrics at `GET /api/v1/market/supporting`.
+- [x] Build the liquidation heat map (`GET /api/v1/market/heatmap`, FR-35) and aggregated community opinion (`GET /api/v1/market/community-opinion`, FR-36).
+- [x] Frontend: build `/news` (`NewsPage.tsx`) with News Feed, Listings/Delistings, Liquidation Heat Map, and Market Intel tabs; wire live Recent News into `DashboardPage.tsx` and activate News nav in `AppShell.tsx`.
 
-Acceptance criteria: the news feed shows live, sentiment-tagged items; the heat map and community opinion widgets render real data.
+Acceptance criteria:
+- [x] The news feed shows live, sentiment-tagged items with listing/delisting detection; the liquidation heat map, order book, funding/OI, Fear & Greed, macro, on-chain, and community opinion widgets render real data.
 
 ---
 

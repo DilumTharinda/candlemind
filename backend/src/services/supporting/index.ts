@@ -41,6 +41,7 @@ export interface MacroOnChainDto {
   marketCapChange24h: number | null;
   dxy: { price: number; changePercent: number } | null;
   sp500: { price: number; changePercent: number } | null;
+  oil: { price: number; changePercent: number } | null;
   onChainBtc: {
     source: string;
     mempoolTxCount: number | null;
@@ -366,13 +367,14 @@ export async function fetchMacroAndOnChain(
     cgHeaders["x-cg-demo-api-key"] = env.COINGECKO_API_KEY;
   }
 
-  const [cgRes, dxy, sp500, mempoolRes, feesRes, heightRes] =
+  const [cgRes, dxy, sp500, oil, mempoolRes, feesRes, heightRes] =
     await Promise.allSettled([
       fetch("https://api.coingecko.com/api/v3/global", {
         headers: cgHeaders,
       }),
       fetchYahooQuote("DX-Y.NYB"),
       fetchYahooQuote("^GSPC"),
+      fetchYahooQuote("CL=F"),
       fetch("https://mempool.space/api/mempool"),
       fetch("https://mempool.space/api/v1/fees/recommended"),
       fetch("https://mempool.space/api/blocks/tip/height"),
@@ -449,6 +451,7 @@ export async function fetchMacroAndOnChain(
     marketCapChange24h,
     dxy: dxy.status === "fulfilled" ? dxy.value : null,
     sp500: sp500.status === "fulfilled" ? sp500.value : null,
+    oil: oil.status === "fulfilled" ? oil.value : null,
     onChainBtc: {
       source: "Mempool.space",
       mempoolTxCount,

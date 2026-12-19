@@ -70,6 +70,21 @@ export function createInMemoryAuthRepo(): {
       users.set(userId, updated);
       return updated;
     },
+    async updateUserPreferences(userId, prefs) {
+      const user = users.get(userId);
+      if (!user) return null;
+      const updated: UserRecord = {
+        ...user,
+        ...(prefs.preferred_ai_model !== undefined
+          ? { preferred_ai_model: prefs.preferred_ai_model }
+          : {}),
+        ...(prefs.default_min_rr !== undefined
+          ? { default_min_rr: prefs.default_min_rr }
+          : {}),
+      };
+      users.set(userId, updated);
+      return updated;
+    },
     async storeRefreshToken(input) {
       const record: RefreshTokenRecord = {
         id: crypto.randomUUID(),

@@ -62,15 +62,18 @@ import {
   type TechnicalSignalsDto,
   addWatchlistSymbol,
   analyzePrediction,
+  clearSavedPredictionChat,
   deleteUserPrediction,
   fetchMarketCandles,
   fetchMarketSignals,
   fetchMarketSymbols,
   fetchMtfAlignment,
+  fetchPredictionChatHistory,
   fetchUserPredictions,
   fetchWatchlist,
   removeWatchlistSymbol,
   sendPredictionChat,
+  sendSavedPredictionChat,
 } from "../lib/api";
 import {
   buildCandleCacheKey,
@@ -137,7 +140,7 @@ export function ChartPage() {
   const { symbol: symbolParam } = useParams();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { accessToken } = useAuth();
+  const { accessToken, user } = useAuth();
 
   const activeMarket: MarketCategory = useMemo(() => {
     const raw = (searchParams.get("market") ?? "spot").toLowerCase();
@@ -160,7 +163,9 @@ export function ChartPage() {
   >(null);
   const [symbols, setSymbols] = useState<MarketSymbolInfo[]>([]);
 
-  const [timeframe, setTimeframe] = useState("1h");
+  const [timeframe, setTimeframe] = useState(
+    () => searchParams.get("tf") || "1h"
+  );
   const [chartType, setChartType] = useState<ChartType>("candles");
   const [scaleMode, setScaleMode] = useState<PriceScaleModeKey>("normal");
   const [autoScale, setAutoScale] = useState(true);
@@ -225,15 +230,19 @@ export function ChartPage() {
   const [signalsError, setSignalsError] = useState<string | null>(null);
   const [showSmcOverlay, setShowSmcOverlay] = useState(false);
 
-  // Phase 7: Chart Mode (Manual | AI Mode) + AI Prediction & AI Chat Panel
+  // Phase 7/8: Chart Mode (Manual | AI Mode) + AI Prediction & Persistent AI Chat Panel
   const [chartMode, setChartMode] = useState<"manual" | "ai">(() =>
-    searchParams.get("mode") === "ai" ? "ai" : "manual"
+    searchParams.get("mode") === "ai" || searchParams.get("ai") === "1"
+      ? "ai"
+      : "manual"
   );
   const [aiPanelTab, setAiPanelTab] = useState<"prediction" | "chat">(
     "prediction"
   );
   const predictionOpen = chartMode === "ai";
-  const [minRiskReward, setMinRiskReward] = useState(1.5);
+  const [minRiskReward, setMinRiskReward] = useState(
+    () => user?.default_min_rr ?? 1.5
+  );
   const [predictionLoading, setPredictionLoading] = useState(false);
   const [predictionError, setPredictionError] = useState<string | null>(null);
   const [activePrediction, setActivePrediction] =
@@ -529,6 +538,30 @@ export function ChartPage() {
       .then((res) => setPredictionHistory(res.predictions))
       .catch(() => {});
   }, [predictionOpen, accessToken]);
+
+  // Phase 8 (FR-23): Load persisted chat thread whenever a saved prediction is active
+  useEffect(() => {
+    if (!predictionOpen || !accessToken || !activePrediction?.id) return;
+    let cancelled = false;
+    fetchPredictionChatHistory(accessToken, activePrediction.id)
+      .then((res) => {
+        if (cancelled) return;
+        if (res.messages.length > 0) {
+          setChatMessages(
+            res.messages.map((m) => ({
+              id: m.id,
+              role: m.role,
+              content: m.content,
+              revised: Boolean(m.revised_prediction_id),
+            }))
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [predictionOpen, accessToken, activePrediction?.id]);
 
   // When switching to a different symbol (e.g. BTC/USDT -> ETH/USDT), exit AI prediction view and restore default Manual mode + indicators
   // UNLESS the navigation was triggered by clicking a saved prediction in Your Recent Predictions
@@ -1770,6 +1803,7 @@ export function ChartPage() {
                           entry: activePrediction.entry_price,
                           stopLoss: activePrediction.stop_loss,
                           targets: activePrediction.targets,
+                          createdAt: activePrediction.created_at,
                           chartTools: activePrediction.chart_tools ?? null,
                         }
                       : null
@@ -1946,6 +1980,7 @@ export function ChartPage() {
             market={activeMarket}
             timeframe={timeframe}
             minRiskReward={minRiskReward}
+            activeModel={user?.preferred_ai_model}
             loading={predictionLoading}
             error={predictionError}
             prediction={activePrediction}
@@ -1955,7 +1990,7 @@ export function ChartPage() {
             chatLoading={chatLoading}
             chatError={chatError}
             onMinRiskRewardChange={setMinRiskReward}
-            onAnalyze={() => {
+            onAnalyze={(forceRefresh?: boolean) => {
               if (!accessToken) {
                 setPredictionError("Please sign in to run AI predictions.");
                 return;
@@ -1967,6 +2002,7 @@ export function ChartPage() {
                 market: activeMarket,
                 timeframe,
                 minRiskReward,
+                forceRefresh: Boolean(forceRefresh),
               })
                 .then((res) => {
                   setActivePrediction(res.prediction);
@@ -2000,29 +2036,59 @@ export function ChartPage() {
               setChatLoading(true);
               setChatError(null);
 
-              sendPredictionChat(accessToken, {
-                symbol: activeSymbol,
-                market: activeMarket,
-                timeframe,
-                message,
-                minRiskReward,
-                history: chatMessages.map((m) => ({
-                  role: m.role,
-                  content: m.content,
-                })),
-                activePrediction,
-              })
+              const chatPromise = activePrediction?.id
+                ? sendSavedPredictionChat(accessToken, activePrediction.id, {
+                    message,
+                    minRiskReward,
+                  }).then((res) => ({
+                    reply: res.reply,
+                    revised_prediction: res.revised_prediction,
+                    persistedMessages: res.messages,
+                  }))
+                : sendPredictionChat(accessToken, {
+                    symbol: activeSymbol,
+                    market: activeMarket,
+                    timeframe,
+                    message,
+                    minRiskReward,
+                    history: chatMessages.map((m) => ({
+                      role: m.role,
+                      content: m.content,
+                    })),
+                    activePrediction,
+                  }).then((res) => ({
+                    reply: res.reply,
+                    revised_prediction: res.revised_prediction,
+                    persistedMessages: null,
+                  }));
+
+              chatPromise
                 .then((res) => {
-                  const aiMsg: ChatMessageDto = {
-                    id: `a-${Date.now()}`,
-                    role: "assistant",
-                    content: res.reply,
-                    revised: Boolean(res.revised_prediction),
-                  };
-                  setChatMessages((prev) => [...prev, aiMsg]);
+                  if (res.persistedMessages && res.persistedMessages.length > 0) {
+                    setChatMessages(
+                      res.persistedMessages.map((m) => ({
+                        id: m.id,
+                        role: m.role,
+                        content: m.content,
+                        revised: Boolean(m.revised_prediction_id),
+                      }))
+                    );
+                  } else {
+                    const aiMsg: ChatMessageDto = {
+                      id: `a-${Date.now()}`,
+                      role: "assistant",
+                      content: res.reply,
+                      revised: Boolean(res.revised_prediction),
+                    };
+                    setChatMessages((prev) => [...prev, aiMsg]);
+                  }
                   if (res.revised_prediction) {
                     setActivePrediction(res.revised_prediction);
                     setShowPredictionOverlay(true);
+                    setPredictionHistory((prev) => [
+                      res.revised_prediction!,
+                      ...prev.filter((p) => p.id !== res.revised_prediction!.id),
+                    ]);
                   }
                 })
                 .catch((err: unknown) => {
@@ -2040,6 +2106,12 @@ export function ChartPage() {
             onClearChat={() => {
               setChatMessages([]);
               setChatError(null);
+              if (accessToken && activePrediction?.id) {
+                void clearSavedPredictionChat(
+                  accessToken,
+                  activePrediction.id
+                ).catch(() => {});
+              }
             }}
             onSelectHistory={(pred) => {
               if (

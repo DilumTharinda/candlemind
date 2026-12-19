@@ -8,6 +8,15 @@ export interface HealthStatus {
   timestamp: string;
 }
 
+export interface AiModelOption {
+  id: string;
+  name: string;
+  provider: string;
+  tier: string;
+  speed: string;
+  description: string;
+}
+
 export interface UserProfile {
   id: string;
   email: string;
@@ -15,7 +24,21 @@ export interface UserProfile {
   is_verified: boolean;
   two_factor_enabled: boolean;
   two_factor_method: "totp" | "email_otp" | null;
+  preferred_ai_model?: string;
+  default_min_rr?: number;
+  available_models?: AiModelOption[];
   created_at: string;
+}
+
+export function updateUserPreferences(
+  accessToken: string,
+  payload: { preferred_ai_model?: string; default_min_rr?: number }
+): Promise<UserProfile> {
+  return request<UserProfile>("/api/v1/users/me", {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify(payload),
+  });
 }
 
 export interface AuthTokenResponse {
@@ -608,6 +631,29 @@ export interface PredictionTargetDto {
   risk_reward: number;
 }
 
+export interface AgentStepDto {
+  agent: string;
+  verdict:
+    | "bullish"
+    | "bearish"
+    | "neutral"
+    | "caution"
+    | "approved"
+    | "rejected";
+  score: number | null;
+  summary: string;
+  highlights: string[];
+}
+
+export interface MtfAgreementSummary {
+  aligned: boolean;
+  agreementLevel: "strong" | "moderate" | "conflicting";
+  alignedCount: number;
+  totalTimeframes: number;
+  timeframes: Array<{ timeframe: string; bias: string; rating: string }>;
+  warning: string | null;
+}
+
 export interface PredictionDto {
   id: string;
   symbol: string;
@@ -634,6 +680,10 @@ export interface PredictionDto {
     overallBias: "bullish" | "bearish" | "mixed";
     confluenceScore: number;
   } | null;
+  mtf_agreement?: MtfAgreementSummary | null;
+  agent_steps?: AgentStepDto[];
+  cached?: boolean;
+  precheck_reason?: string | null;
   technical_summary: {
     rating: string;
     score: number;
@@ -677,6 +727,7 @@ export function analyzePrediction(
     market: MarketCategory;
     timeframe: string;
     minRiskReward?: number;
+    forceRefresh?: boolean;
   }
 ): Promise<{ prediction: PredictionDto }> {
   return request<{ prediction: PredictionDto }>("/api/v1/predictions/analyze", {
@@ -736,6 +787,156 @@ export function sendPredictionChat(
   revised_prediction: PredictionDto | null;
 }> {
   return request("/api/v1/predictions/chat", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify(payload),
+  });
+}
+
+// --- Phase 8: Multi-Agent Screener, Why-Not & Persistent Chat Threads ---
+
+export interface PersistedChatMessageDto {
+  id: string;
+  prediction_id: string;
+  role: "user" | "assistant";
+  content: string;
+  model_used: string | null;
+  revised_prediction_id: string | null;
+  created_at: string;
+}
+
+export function fetchPredictionChatHistory(
+  accessToken: string,
+  predictionId: string
+): Promise<{
+  prediction_id: string;
+  count: number;
+  messages: PersistedChatMessageDto[];
+}> {
+  return request(`/api/v1/predictions/${encodeURIComponent(predictionId)}/chat`, {
+    method: "GET",
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+}
+
+export function sendSavedPredictionChat(
+  accessToken: string,
+  predictionId: string,
+  payload: { message: string; minRiskReward?: number }
+): Promise<{
+  reply: string;
+  model_used: string;
+  revised_prediction: PredictionDto | null;
+  messages: PersistedChatMessageDto[];
+}> {
+  return request(`/api/v1/predictions/${encodeURIComponent(predictionId)}/chat`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function clearSavedPredictionChat(
+  accessToken: string,
+  predictionId: string
+): Promise<{ cleared: boolean; prediction_id: string }> {
+  return request(`/api/v1/predictions/${encodeURIComponent(predictionId)}/chat`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+}
+
+export interface ScreenerCandidateDto {
+  symbol: string;
+  market: MarketCategory;
+  timeframe: string;
+  selected: boolean;
+  direction: "long" | "short" | "no_trade";
+  price: number;
+  composite_score: number;
+  confidence: number;
+  technical_score: number;
+  technical_rating: string;
+  market_structure: string;
+  wyckoff_phase: string;
+  regime: string;
+  entry_price: number;
+  stop_loss: number | null;
+  target1: number | null;
+  target2: number | null;
+  risk_reward_1: number | null;
+  risk_reward_2: number | null;
+  mtf_agreement: MtfAgreementSummary | null;
+  risk_warnings: string[];
+  why_not_reasons: string[];
+}
+
+export interface ScreenerResponseDto {
+  market: MarketCategory;
+  timeframe: string;
+  min_risk_reward: number;
+  scanned_at: string;
+  scanned_count: number;
+  macro_summary: {
+    score: number;
+    war_geopolitical_risk: "high" | "moderate" | "low";
+    oil_impact: "bullish" | "bearish" | "neutral";
+    finance_policy_bias: "bullish" | "bearish" | "neutral";
+    stock_market_bias: "bullish" | "bearish" | "neutral";
+  };
+  top_picks: ScreenerCandidateDto[];
+  not_selected: ScreenerCandidateDto[];
+  disclaimer: string;
+}
+
+export interface WhyNotResponseDto {
+  symbol: string;
+  market: MarketCategory;
+  timeframe: string;
+  min_risk_reward: number;
+  selected: boolean;
+  direction: "long" | "short" | "no_trade";
+  price: number;
+  composite_score: number;
+  confidence: number;
+  why_not_reasons: string[];
+  plain_english_summary: string;
+  mtf_agreement: MtfAgreementSummary | null;
+  agent_steps: AgentStepDto[];
+  model_used: string;
+  disclaimer: string;
+}
+
+export function fetchBestCoinsScreener(
+  accessToken: string,
+  options: { market: MarketCategory; timeframe: string; minRiskReward?: number }
+): Promise<ScreenerResponseDto> {
+  const params = new URLSearchParams({
+    market: options.market,
+    timeframe: options.timeframe,
+  });
+  if (options.minRiskReward) {
+    params.set("minRiskReward", String(options.minRiskReward));
+  }
+  return request<ScreenerResponseDto>(
+    `/api/v1/predictions/best-coins?${params.toString()}`,
+    {
+      method: "GET",
+      headers: { Authorization: `Bearer ${accessToken}` },
+    }
+  );
+}
+
+export function fetchWhyNotExplanation(
+  accessToken: string,
+  payload: {
+    symbol: string;
+    market: MarketCategory;
+    timeframe: string;
+    minRiskReward?: number;
+  }
+): Promise<WhyNotResponseDto> {
+  return request<WhyNotResponseDto>("/api/v1/predictions/why-not", {
     method: "POST",
     headers: { Authorization: `Bearer ${accessToken}` },
     body: JSON.stringify(payload),

@@ -23,6 +23,17 @@ import {
   DEFAULT_GEMINI_MODEL,
   type GeminiPredictionVerdict,
 } from "./gemini";
+import {
+  appendWriterAgentStep,
+  buildMultiAgentBriefs,
+  type AgentStepDto,
+  type MtfAgreementSummary,
+} from "./multiAgentPipeline";
+import {
+  buildInputFingerprint,
+  findFreshCachedPrediction,
+  type CachedPredictionRow,
+} from "./precheck";
 
 export interface PredictionTargetDto {
   target_index: number;
@@ -89,6 +100,10 @@ export interface PredictionDto {
       strength: string;
     }>;
   } | null;
+  agent_steps?: AgentStepDto[];
+  mtf_agreement?: MtfAgreementSummary | null;
+  cached?: boolean;
+  precheck_reason?: string | null;
   disclaimer: string;
   created_at: string;
 }
@@ -896,46 +911,71 @@ function buildCompactPromptPayload(
 async function persistPrediction(
   userId: string,
   prediction: PredictionDto,
-  env?: Env
+  env?: Env,
+  inputFingerprint?: string | null
 ): Promise<string> {
   if (!env?.SUPABASE_URL || !env?.SUPABASE_SECRET_KEY) {
     return prediction.id;
   }
   try {
     const supabase = createSupabaseAdminClient(env);
-    const { data, error } = await supabase
+    const basePayload = {
+      user_id: userId,
+      symbol: prediction.symbol,
+      market: prediction.market,
+      timeframe: prediction.timeframe,
+      direction: prediction.direction,
+      entry_price: String(prediction.entry_price),
+      stop_loss:
+        prediction.stop_loss !== null ? String(prediction.stop_loss) : null,
+      risk_reward:
+        prediction.risk_reward !== null
+          ? String(prediction.risk_reward)
+          : null,
+      confidence: prediction.confidence,
+      status: prediction.status,
+      model_used: prediction.model_used,
+      headline: prediction.headline,
+      explanation: prediction.explanation,
+      invalidation_basis: prediction.invalidation_basis,
+      no_trade_reason: prediction.no_trade_reason,
+      risk_warnings: prediction.risk_warnings,
+      key_factors: prediction.key_factors,
+      signals_snapshot: {
+        mtf_alignment: prediction.mtf_alignment,
+        mtf_agreement: prediction.mtf_agreement ?? null,
+        technical_summary: prediction.technical_summary,
+        chart_tools: prediction.chart_tools ?? null,
+        sources_used: prediction.sources_used ?? [],
+        agent_steps: prediction.agent_steps ?? [],
+      },
+    };
+
+    let { data, error } = await supabase
       .from("predictions")
       .insert({
-        user_id: userId,
-        symbol: prediction.symbol,
-        market: prediction.market,
-        timeframe: prediction.timeframe,
-        direction: prediction.direction,
-        entry_price: String(prediction.entry_price),
-        stop_loss:
-          prediction.stop_loss !== null ? String(prediction.stop_loss) : null,
-        risk_reward:
-          prediction.risk_reward !== null
-            ? String(prediction.risk_reward)
-            : null,
-        confidence: prediction.confidence,
-        status: prediction.status,
-        model_used: prediction.model_used,
-        headline: prediction.headline,
-        explanation: prediction.explanation,
-        invalidation_basis: prediction.invalidation_basis,
-        no_trade_reason: prediction.no_trade_reason,
-        risk_warnings: prediction.risk_warnings,
-        key_factors: prediction.key_factors,
-        signals_snapshot: {
-          mtf_alignment: prediction.mtf_alignment,
-          technical_summary: prediction.technical_summary,
-          chart_tools: prediction.chart_tools ?? null,
-          sources_used: prediction.sources_used ?? [],
-        },
+        ...basePayload,
+        agent_steps: prediction.agent_steps ?? [],
+        input_fingerprint: inputFingerprint ?? null,
       })
       .select("id")
       .single();
+
+    // Graceful fallback if migration 0006 columns haven't been pushed to remote DB yet
+    if (
+      error &&
+      (error.message?.includes("agent_steps") ||
+        error.message?.includes("input_fingerprint") ||
+        error.message?.includes("schema cache"))
+    ) {
+      const retry = await supabase
+        .from("predictions")
+        .insert(basePayload)
+        .select("id")
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error || !data?.id) {
       console.warn("Failed to persist prediction:", error?.message);
@@ -973,6 +1013,8 @@ export async function generateGroundedPrediction(options: {
   market: MarketCategory;
   timeframe: Timeframe;
   minRiskReward?: number;
+  preferredModel?: string;
+  forceRefresh?: boolean;
   env?: Env;
 }): Promise<PredictionDto> {
   const {
@@ -981,6 +1023,8 @@ export async function generateGroundedPrediction(options: {
     market,
     timeframe,
     minRiskReward = 1.5,
+    preferredModel,
+    forceRefresh = false,
     env,
   } = options;
 
@@ -991,6 +1035,9 @@ export async function generateGroundedPrediction(options: {
     (err as Error & { code?: string }).code = "AI_NOT_CONFIGURED";
     throw err;
   }
+
+  const activeModel =
+    preferredModel?.trim() || env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
 
   // 1. Gather real Phase 5 + Phase 6 inputs (including broad geopolitical, oil, finance, stock & investment news) in parallel
   const [candlesR, mtfR, assetNewsR, macroNewsR, supportingR] =
@@ -1011,6 +1058,8 @@ export async function generateGroundedPrediction(options: {
   }
 
   const bars = dtoToBars(candlesR.value);
+  const latestCandleTime =
+    candlesR.value[candlesR.value.length - 1]?.time ?? Math.floor(Date.now() / 1000);
   const signals = analyzeTechnicalSignals(symbol, market, timeframe, bars);
   const mtf = mtfR.status === "fulfilled" ? mtfR.value : null;
   const news = assetNewsR.status === "fulfilled" ? assetNewsR.value.articles : [];
@@ -1037,8 +1086,50 @@ export async function generateGroundedPrediction(options: {
     minRiskReward,
   });
 
-  // 4. Single-call grounded Gemini plain-English synthesis at temperature: 0
-  const userPrompt = buildCompactPromptPayload(
+  // 4. FR-25 Token/Cost Pre-Check: reuse fresh cached prediction when conditions haven't meaningfully changed
+  const inputFingerprint = buildInputFingerprint({
+    symbol,
+    market,
+    timeframe,
+    model: activeModel,
+    minRiskReward,
+    latestCandleTime,
+    lastPrice: signals.indicators.lastPrice,
+    deterministicDirection: deterministicVerdict.direction,
+    deterministicScore: deterministicVerdict.compositeScore,
+    topNewsIds: [...news.slice(0, 3), ...macroNews.slice(0, 2)].map(
+      (n) => n.id || n.url
+    ),
+  });
+
+  if (!forceRefresh) {
+    const cached = await findFreshCachedPrediction(
+      userId,
+      inputFingerprint,
+      env,
+      (row: CachedPredictionRow) =>
+        mapStoredPrediction(row as StoredPredictionRow)
+    );
+    if (cached) {
+      return cached;
+    }
+  }
+
+  // 5. Phase 8 Multi-Agent Pipeline (Technical, Fundamental, News, Risk Manager → Writer)
+  const briefs = buildMultiAgentBriefs({
+    symbol,
+    market,
+    timeframe,
+    signals,
+    mtf,
+    news,
+    supporting,
+    macro: macroFundamentals,
+    deterministic: deterministicVerdict,
+    minRiskReward,
+  });
+
+  const userPrompt = `${buildCompactPromptPayload(
     signals,
     mtf,
     news,
@@ -1046,15 +1137,21 @@ export async function generateGroundedPrediction(options: {
     minRiskReward,
     deterministicVerdict,
     macroFundamentals
-  );
+  )}\n\nSPECIALIST AGENT BRIEFS (synthesize all 4 perspectives clearly in plain English):\n${briefs.writerBriefPrompt}`;
+
   const { verdict, modelUsed } = await callGeminiStructuredPrediction({
     apiKey: env.GEMINI_API_KEY,
-    model: env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
+    model: activeModel,
     systemPrompt: SYSTEM_PROMPT,
     userPrompt,
   });
 
-  // 5. Enforce FR-15 minimum R:R gate & anchor levels to verified structural framing
+  // Merge FR-19 elevated risk warnings from specialist Risk Manager
+  const mergedWarnings = Array.from(
+    new Set([...verdict.risk_warnings, ...briefs.elevatedRiskWarnings])
+  ).slice(0, 6);
+
+  // 6. Enforce FR-15 minimum R:R gate & anchor levels to verified structural framing
   const tempId = crypto.randomUUID();
   const assembled = applyRiskRewardGateAndAssemble({
     id: tempId,
@@ -1063,7 +1160,10 @@ export async function generateGroundedPrediction(options: {
     timeframe,
     minRiskReward,
     modelUsed,
-    verdict,
+    verdict: {
+      ...verdict,
+      risk_warnings: mergedWarnings,
+    },
     signals,
     mtf,
     supporting,
@@ -1072,9 +1172,25 @@ export async function generateGroundedPrediction(options: {
     deterministicVerdict,
   });
 
-  // 4. Persist to Supabase predictions + prediction_targets
-  const savedId = await persistPrediction(userId, assembled, env);
-  return { ...assembled, id: savedId };
+  const agentSteps = appendWriterAgentStep(
+    briefs.specialistSteps,
+    modelUsed,
+    assembled.direction,
+    assembled.confidence,
+    assembled.headline
+  );
+
+  const enriched: PredictionDto = {
+    ...assembled,
+    agent_steps: agentSteps,
+    mtf_agreement: briefs.mtfAgreement,
+    cached: false,
+    precheck_reason: null,
+  };
+
+  // 7. Persist to Supabase predictions + prediction_targets
+  const savedId = await persistPrediction(userId, enriched, env, inputFingerprint);
+  return { ...enriched, id: savedId };
 }
 
 interface StoredPredictionRow {
@@ -1097,10 +1213,13 @@ interface StoredPredictionRow {
   key_factors: { bullish?: string[]; bearish?: string[] } | null;
   signals_snapshot: {
     mtf_alignment?: PredictionDto["mtf_alignment"];
+    mtf_agreement?: PredictionDto["mtf_agreement"];
     technical_summary?: PredictionDto["technical_summary"];
     chart_tools?: PredictionDto["chart_tools"];
     sources_used?: PredictionDto["sources_used"];
+    agent_steps?: AgentStepDto[];
   } | null;
+  agent_steps?: AgentStepDto[] | null;
   created_at: string;
   prediction_targets?: Array<{
     target_index: number;
@@ -1148,9 +1267,16 @@ function mapStoredPrediction(row: StoredPredictionRow): PredictionDto {
     },
     targets,
     mtf_alignment: row.signals_snapshot?.mtf_alignment ?? null,
+    mtf_agreement: row.signals_snapshot?.mtf_agreement ?? null,
     technical_summary: row.signals_snapshot?.technical_summary ?? null,
     sources_used: row.signals_snapshot?.sources_used ?? [],
     chart_tools: row.signals_snapshot?.chart_tools ?? null,
+    agent_steps:
+      Array.isArray(row.agent_steps) && row.agent_steps.length > 0
+        ? row.agent_steps
+        : Array.isArray(row.signals_snapshot?.agent_steps)
+          ? row.signals_snapshot.agent_steps
+          : [],
     disclaimer: DISCLAIMER,
     created_at: row.created_at,
   };
@@ -1267,6 +1393,7 @@ export async function chatWithChartAnalyst(options: {
   history: Array<{ role: "user" | "assistant"; content: string }>;
   activePrediction?: PredictionDto | null;
   minRiskReward?: number;
+  preferredModel?: string;
   env?: Env;
 }): Promise<{
   reply: string;
@@ -1281,6 +1408,7 @@ export async function chatWithChartAnalyst(options: {
     history,
     activePrediction,
     minRiskReward = 1.5,
+    preferredModel,
     env,
   } = options;
 
@@ -1410,6 +1538,7 @@ export async function chatWithChartAnalyst(options: {
             headline: activePrediction.headline,
             explanation: activePrediction.explanation,
             risk_warnings: activePrediction.risk_warnings,
+            agent_steps: activePrediction.agent_steps ?? [],
           }
         : null,
       liveSignals: signals
@@ -1446,7 +1575,7 @@ export async function chatWithChartAnalyst(options: {
 
   const { chat, modelUsed } = await callGeminiAnalystChat({
     apiKey: env.GEMINI_API_KEY,
-    model: env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
+    model: preferredModel?.trim() || env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
     systemPrompt: `${CHAT_SYSTEM_PROMPT}\n\nLIVE CONTEXT:\n${contextBlock}`,
     history,
     userMessage: message,
@@ -1493,5 +1622,201 @@ export async function chatWithChartAnalyst(options: {
     reply: chat.reply,
     model_used: modelUsed,
     revised_prediction: revisedPrediction,
+  };
+}
+
+export interface PersistedChatMessageDto {
+  id: string;
+  prediction_id: string;
+  role: "user" | "assistant";
+  content: string;
+  model_used: string | null;
+  revised_prediction_id: string | null;
+  created_at: string;
+}
+
+export async function listPredictionChatMessages(
+  userId: string,
+  predictionId: string,
+  env?: Env
+): Promise<PersistedChatMessageDto[]> {
+  if (!env?.SUPABASE_URL || !env?.SUPABASE_SECRET_KEY) return [];
+  try {
+    const supabase = createSupabaseAdminClient(env);
+    const { data, error } = await supabase
+      .from("prediction_chat_messages")
+      .select(
+        "id, prediction_id, role, content, model_used, revised_prediction_id, created_at"
+      )
+      .eq("user_id", userId)
+      .eq("prediction_id", predictionId)
+      .order("created_at", { ascending: true })
+      .limit(100);
+
+    if (error || !data) return [];
+    return (data as PersistedChatMessageDto[]).map((m) => ({
+      id: m.id,
+      prediction_id: m.prediction_id,
+      role: m.role === "assistant" ? "assistant" : "user",
+      content: m.content,
+      model_used: m.model_used ?? null,
+      revised_prediction_id: m.revised_prediction_id ?? null,
+      created_at: m.created_at,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export async function clearPredictionChatMessages(
+  userId: string,
+  predictionId: string,
+  env?: Env
+): Promise<boolean> {
+  if (!env?.SUPABASE_URL || !env?.SUPABASE_SECRET_KEY) return true;
+  try {
+    const supabase = createSupabaseAdminClient(env);
+    const { error } = await supabase
+      .from("prediction_chat_messages")
+      .delete()
+      .eq("user_id", userId)
+      .eq("prediction_id", predictionId);
+    if (error) {
+      if (error.message?.includes("prediction_chat_messages")) return true;
+      console.warn("Failed to clear prediction chat messages:", error.message);
+      return false;
+    }
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+export async function chatOnSavedPrediction(options: {
+  userId: string;
+  predictionId: string;
+  message: string;
+  minRiskReward?: number;
+  preferredModel?: string;
+  env?: Env;
+}): Promise<{
+  reply: string;
+  model_used: string;
+  revised_prediction: PredictionDto | null;
+  messages: PersistedChatMessageDto[];
+}> {
+  const { userId, predictionId, message, minRiskReward, preferredModel, env } =
+    options;
+
+  const prediction = await getUserPredictionById(userId, predictionId, env);
+  if (!prediction) {
+    const err = new Error("Prediction not found.");
+    (err as Error & { code?: string }).code = "NOT_FOUND";
+    throw err;
+  }
+
+  const existingMessages = await listPredictionChatMessages(
+    userId,
+    predictionId,
+    env
+  );
+
+  const history = existingMessages.slice(-16).map((m) => ({
+    role: m.role,
+    content: m.content,
+  }));
+
+  const chatRes = await chatWithChartAnalyst({
+    symbol: prediction.symbol,
+    market: prediction.market,
+    timeframe: prediction.timeframe,
+    message,
+    history,
+    activePrediction: prediction,
+    minRiskReward: minRiskReward ?? 1.5,
+    preferredModel,
+    env,
+  });
+
+  // If AI proposed a revised prediction that cleared FR-15, persist it as a new row linked to this message
+  let revisedSaved: PredictionDto | null = null;
+  if (chatRes.revised_prediction) {
+    const revisedWithAgents: PredictionDto = {
+      ...chatRes.revised_prediction,
+      id: crypto.randomUUID(),
+      agent_steps: prediction.agent_steps ?? [],
+      mtf_agreement: prediction.mtf_agreement ?? null,
+    };
+    const savedRevisedId = await persistPrediction(
+      userId,
+      revisedWithAgents,
+      env,
+      null
+    );
+    revisedSaved = { ...revisedWithAgents, id: savedRevisedId };
+  }
+
+  // Persist user & assistant messages (graceful fallback if migration 0006 isn't applied yet)
+  const nowIso = new Date().toISOString();
+  const userMsg: PersistedChatMessageDto = {
+    id: crypto.randomUUID(),
+    prediction_id: predictionId,
+    role: "user",
+    content: message,
+    model_used: null,
+    revised_prediction_id: null,
+    created_at: nowIso,
+  };
+  const assistantMsg: PersistedChatMessageDto = {
+    id: crypto.randomUUID(),
+    prediction_id: predictionId,
+    role: "assistant",
+    content: chatRes.reply,
+    model_used: chatRes.model_used,
+    revised_prediction_id: revisedSaved?.id ?? null,
+    created_at: new Date(Date.now() + 1).toISOString(),
+  };
+
+  let persisted = false;
+  if (env?.SUPABASE_URL && env?.SUPABASE_SECRET_KEY) {
+    try {
+      const supabase = createSupabaseAdminClient(env);
+      const { error } = await supabase
+        .from("prediction_chat_messages")
+        .insert([
+          {
+            id: userMsg.id,
+            prediction_id: predictionId,
+            user_id: userId,
+            role: "user",
+            content: message,
+            model_used: null,
+            revised_prediction_id: null,
+          },
+          {
+            id: assistantMsg.id,
+            prediction_id: predictionId,
+            user_id: userId,
+            role: "assistant",
+            content: chatRes.reply,
+            model_used: chatRes.model_used,
+            revised_prediction_id: revisedSaved?.id ?? null,
+          },
+        ]);
+      if (!error) persisted = true;
+    } catch {
+      // ignore if table not yet migrated
+    }
+  }
+
+  const messages = persisted
+    ? await listPredictionChatMessages(userId, predictionId, env)
+    : [...existingMessages, userMsg, assistantMsg];
+
+  return {
+    reply: chatRes.reply,
+    model_used: chatRes.model_used,
+    revised_prediction: revisedSaved,
+    messages,
   };
 }

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 
 import type {
   ChatMessageDto,
@@ -13,6 +14,7 @@ interface Props {
   market: MarketCategory;
   timeframe: string;
   minRiskReward: number;
+  activeModel?: string;
   loading: boolean;
   error: string | null;
   prediction: PredictionDto | null;
@@ -22,7 +24,7 @@ interface Props {
   chatLoading: boolean;
   chatError: string | null;
   onMinRiskRewardChange: (val: number) => void;
-  onAnalyze: () => void;
+  onAnalyze: (forceRefresh?: boolean) => void;
   onSendChat: (message: string) => void;
   onDeleteChatMessage: (messageId: string) => void;
   onClearChat: () => void;
@@ -92,6 +94,7 @@ export function PredictionPanel({
   market,
   timeframe,
   minRiskReward,
+  activeModel,
   loading,
   error,
   prediction,
@@ -112,6 +115,7 @@ export function PredictionPanel({
 }: Props) {
   const [activeTab, setActiveTab] = useState<"prediction" | "chat">(initialTab);
   const [draft, setDraft] = useState("");
+  const [agentsExpanded, setAgentsExpanded] = useState(false);
   const [panelWidth, setPanelWidth] = useState<number>(readPanelWidth);
   const [isPopup, setIsPopup] = useState(false);
   const [mobileExpanded, setMobileExpanded] = useState(false);
@@ -265,9 +269,13 @@ export function PredictionPanel({
             <h2 className="whitespace-nowrap text-sm font-bold text-ink">
               AI Mode Assistant
             </h2>
-            <span className="shrink-0 rounded bg-brand/15 px-1.5 py-0.5 text-[10px] font-semibold text-brand-text">
-              Gemini
-            </span>
+            <Link
+              to="/settings"
+              title="Switch active AI model in Settings (FR-22)"
+              className="shrink-0 rounded bg-brand/15 px-1.5 py-0.5 text-[10px] font-semibold text-brand-text hover:bg-brand/25"
+            >
+              {activeModel ? activeModel.replace(/^gemini-/, "G-") : "Gemini"}
+            </Link>
           </div>
           <p className="mt-0.5 truncate text-[11px] text-ink-muted">
             {symbol} · {timeframe} · {market.toUpperCase()}
@@ -395,7 +403,7 @@ export function PredictionPanel({
             <button
               type="button"
               disabled={loading}
-              onClick={onAnalyze}
+              onClick={() => onAnalyze(false)}
               className="flex w-full items-center justify-center gap-2 rounded-lg bg-brand px-4 py-2 text-xs font-bold text-brand-fg transition hover:bg-brand-hover disabled:opacity-60"
             >
               {loading ? (
@@ -435,6 +443,28 @@ export function PredictionPanel({
 
             {prediction && badge && (
               <div className="space-y-3.5">
+                {prediction.cached && (
+                  <div className="flex items-start justify-between gap-2 rounded-xl border border-sky-500/35 bg-sky-500/10 px-3 py-2 text-[11px] text-sky-700 dark:text-sky-300">
+                    <div className="min-w-0">
+                      <p className="font-bold uppercase tracking-wide text-[10px]">
+                        FR-25 Cached · 0 Tokens Used
+                      </p>
+                      <p className="mt-0.5 leading-snug">
+                        {prediction.precheck_reason ??
+                          "Reused fresh analysis — conditions have not changed materially."}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => onAnalyze(true)}
+                      className="shrink-0 rounded-md border border-sky-500/40 bg-surface px-2 py-1 text-[10px] font-semibold text-sky-600 transition hover:bg-sky-500/15 dark:text-sky-300 disabled:opacity-60"
+                    >
+                      Force Re-run
+                    </button>
+                  </div>
+                )}
+
                 <div className="rounded-xl border border-subtle bg-surface-muted/40 p-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span
@@ -567,6 +597,108 @@ export function PredictionPanel({
                       ))}
                   </div>
                 </div>
+
+                {/* Phase 8: Multi-Timeframe Agreement Check (FR-18) */}
+                {prediction.mtf_agreement && (
+                  <div className="rounded-xl border border-subtle bg-surface p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                        Multi-Timeframe Agreement (FR-18)
+                      </p>
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase ${
+                          prediction.mtf_agreement.agreementLevel === "strong"
+                            ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                            : prediction.mtf_agreement.agreementLevel ===
+                                "moderate"
+                              ? "border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                              : "border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-400"
+                        }`}
+                      >
+                        {prediction.mtf_agreement.agreementLevel} (
+                        {prediction.mtf_agreement.alignedCount}/
+                        {prediction.mtf_agreement.totalTimeframes})
+                      </span>
+                    </div>
+                    <div className="mt-2 grid grid-cols-4 gap-1.5">
+                      {prediction.mtf_agreement.timeframes.map((tf) => (
+                        <div
+                          key={tf.timeframe}
+                          className={`rounded-lg border px-2 py-1.5 text-center text-[10px] ${
+                            tf.bias === "bullish"
+                              ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                              : tf.bias === "bearish"
+                                ? "border-rose-500/35 bg-rose-500/10 text-rose-600 dark:text-rose-400"
+                                : "border-subtle bg-surface-muted/50 text-ink-muted"
+                          }`}
+                        >
+                          <p className="font-mono font-bold">{tf.timeframe}</p>
+                          <p className="capitalize">{tf.bias}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Phase 8: Collapsible 5-Agent Reasoning Breakdown (FR-20) */}
+                {prediction.agent_steps && prediction.agent_steps.length > 0 && (
+                  <div className="rounded-xl border border-subtle bg-surface">
+                    <button
+                      type="button"
+                      onClick={() => setAgentsExpanded((v) => !v)}
+                      className="flex w-full items-center justify-between px-3.5 py-2.5 text-left"
+                    >
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                        5-Agent Reasoning Breakdown ({prediction.agent_steps.length})
+                      </span>
+                      <span className="text-[11px] font-semibold text-brand-text">
+                        {agentsExpanded ? "Hide ▲" : "Inspect ▼"}
+                      </span>
+                    </button>
+                    {agentsExpanded && (
+                      <div className="space-y-2 border-t border-subtle p-3">
+                        {prediction.agent_steps.map((step, i) => (
+                          <div
+                            key={`${step.agent}-${i}`}
+                            className="rounded-lg bg-surface-muted/50 p-2.5 text-[11px]"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                              <span className="font-bold text-ink">
+                                {i + 1}. {step.agent}
+                              </span>
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${
+                                  step.verdict === "bullish" ||
+                                  step.verdict === "approved"
+                                    ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                                    : step.verdict === "bearish" ||
+                                        step.verdict === "rejected"
+                                      ? "bg-rose-500/15 text-rose-600 dark:text-rose-400"
+                                      : step.verdict === "caution"
+                                        ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                                        : "bg-surface text-ink-muted"
+                                }`}
+                              >
+                                {step.verdict}
+                                {step.score !== null ? ` · ${step.score}` : ""}
+                              </span>
+                            </div>
+                            <p className="mt-1 leading-snug text-ink-secondary">
+                              {step.summary}
+                            </p>
+                            {step.highlights.length > 0 && (
+                              <ul className="mt-1.5 space-y-0.5 text-[10px] text-ink-muted">
+                                {step.highlights.map((h, hi) => (
+                                  <li key={hi}>• {h}</li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Cited Data & News Sources Used */}
                 {prediction.sources_used &&

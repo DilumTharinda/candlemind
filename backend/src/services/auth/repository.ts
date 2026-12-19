@@ -11,6 +11,8 @@ export interface UserRecord {
   two_factor_enabled: boolean;
   two_factor_method: string | null;
   two_factor_secret: string | null;
+  preferred_ai_model?: string;
+  default_min_rr?: number | string;
   created_at: string;
 }
 
@@ -51,6 +53,13 @@ export interface AuthRepository {
       two_factor_secret: string | null;
     }
   ): Promise<UserRecord>;
+  updateUserPreferences(
+    userId: string,
+    prefs: {
+      preferred_ai_model?: string;
+      default_min_rr?: number;
+    }
+  ): Promise<UserRecord | null>;
   storeRefreshToken(input: {
     user_id: string;
     token_hash: string;
@@ -154,6 +163,53 @@ export function createAuthRepository(env?: Env): AuthRepository {
 
       if (error) throw new Error(`Database error: ${error.message}`);
       return data as UserRecord;
+    },
+
+    async updateUserPreferences(
+      userId: string,
+      prefs: { preferred_ai_model?: string; default_min_rr?: number }
+    ): Promise<UserRecord | null> {
+      const updatePayload: Record<string, unknown> = {};
+      if (prefs.preferred_ai_model !== undefined) {
+        updatePayload.preferred_ai_model = prefs.preferred_ai_model;
+      }
+      if (prefs.default_min_rr !== undefined) {
+        updatePayload.default_min_rr = String(prefs.default_min_rr);
+      }
+      if (Object.keys(updatePayload).length === 0) {
+        return this.findUserById(userId);
+      }
+
+      const { data, error } = await supabase
+        .from("users")
+        .update(updatePayload)
+        .eq("id", userId)
+        .select("*")
+        .maybeSingle();
+
+      if (error) {
+        const msg = error.message || "";
+        // Graceful fallback if migration 0006 hasn't been applied to the DB yet
+        if (
+          msg.includes("preferred_ai_model") ||
+          msg.includes("default_min_rr") ||
+          msg.includes("schema cache")
+        ) {
+          const existing = await this.findUserById(userId);
+          if (!existing) return null;
+          return {
+            ...existing,
+            ...(prefs.preferred_ai_model !== undefined
+              ? { preferred_ai_model: prefs.preferred_ai_model }
+              : {}),
+            ...(prefs.default_min_rr !== undefined
+              ? { default_min_rr: prefs.default_min_rr }
+              : {}),
+          };
+        }
+        throw new Error(`Database error: ${error.message}`);
+      }
+      return (data as UserRecord | null) ?? null;
     },
 
     async storeRefreshToken(input): Promise<RefreshTokenRecord> {

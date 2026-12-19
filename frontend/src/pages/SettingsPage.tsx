@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { QRCodeSVG } from "qrcode.react";
 
 import { AppShell } from "../components/AppShell";
@@ -6,11 +6,52 @@ import { useAuth } from "../context/AuthContext";
 import { useTheme } from "../context/ThemeContext";
 import {
   ApiError,
+  type AiModelOption,
   type Enable2FAResponse,
   confirmTwoFactor,
   disableTwoFactor,
   enableTwoFactor,
+  updateUserPreferences,
 } from "../lib/api";
+
+const FALLBACK_AI_MODELS: AiModelOption[] = [
+  {
+    id: "gemini-3.5-flash-lite",
+    name: "Gemini 3.5 Flash-Lite",
+    provider: "Google Gemini",
+    tier: "Free-Tier Recommended",
+    speed: "Fastest",
+    description:
+      "Default model. Low latency and ideal for free-tier quotas with crisp plain-English synthesis.",
+  },
+  {
+    id: "gemini-3.5-flash",
+    name: "Gemini 3.5 Flash",
+    provider: "Google Gemini",
+    tier: "Balanced",
+    speed: "Balanced",
+    description:
+      "Deeper multi-factor reasoning for complex setups and nuanced chat challenges.",
+  },
+  {
+    id: "gemini-2.5-flash-lite",
+    name: "Gemini 2.5 Flash-Lite",
+    provider: "Google Gemini",
+    tier: "Lightweight",
+    speed: "Fastest",
+    description:
+      "Ultra-lightweight fallback model when you prefer minimal token overhead.",
+  },
+  {
+    id: "gemini-2.0-flash",
+    name: "Gemini 2.0 Flash",
+    provider: "Google Gemini",
+    tier: "Legacy",
+    speed: "Fast",
+    description:
+      "Legacy fast model kept available for compatibility and automatic fallback.",
+  },
+];
 
 export function SettingsPage() {
   const { user, accessToken, setUserProfile } = useAuth();
@@ -23,6 +64,50 @@ export function SettingsPage() {
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const availableModels =
+    user?.available_models && user.available_models.length > 0
+      ? user.available_models
+      : FALLBACK_AI_MODELS;
+  const [selectedModel, setSelectedModel] = useState<string>(
+    user?.preferred_ai_model || "gemini-3.5-flash-lite"
+  );
+  const [defaultMinRr, setDefaultMinRr] = useState<number>(
+    user?.default_min_rr ?? 1.5
+  );
+  const [aiSaving, setAiSaving] = useState(false);
+
+  useEffect(() => {
+    if (user?.preferred_ai_model) setSelectedModel(user.preferred_ai_model);
+    if (typeof user?.default_min_rr === "number") {
+      setDefaultMinRr(user.default_min_rr);
+    }
+  }, [user?.preferred_ai_model, user?.default_min_rr]);
+
+  async function handleSaveAiPreferences() {
+    if (!accessToken) return;
+    setError(null);
+    setStatusMessage(null);
+    setAiSaving(true);
+    try {
+      const updated = await updateUserPreferences(accessToken, {
+        preferred_ai_model: selectedModel,
+        default_min_rr: defaultMinRr,
+      });
+      setUserProfile(updated);
+      setStatusMessage(
+        `AI preferences saved (${updated.preferred_ai_model ?? selectedModel} · Min R:R ${updated.default_min_rr ?? defaultMinRr}:1).`
+      );
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : "Could not save AI preferences. Please try again."
+      );
+    } finally {
+      setAiSaving(false);
+    }
+  }
 
   async function handleStartSetup(method: "totp" | "email_otp") {
     if (!accessToken) return;
@@ -174,6 +259,96 @@ export function SettingsPage() {
               }`}
             >
               Light Mode
+            </button>
+          </div>
+        </section>
+
+        {/* AI Model & Risk Preferences Card (FR-22, FR-15) */}
+        <section className="rounded-xl border border-subtle bg-surface p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-6 dark:shadow-none">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h2 className="text-base font-semibold text-ink">
+                AI Model &amp; Risk Preferences
+              </h2>
+              <p className="mt-1 text-xs text-ink-secondary">
+                Choose the active Gemini model used for predictions, chat
+                follow-ups, and Screener &ldquo;Why Not?&rdquo; explanations
+                (FR-22). Only one model runs per analysis.
+              </p>
+            </div>
+            <span className="rounded-full border border-brand/40 bg-brand/10 px-2.5 py-0.5 text-[10px] font-semibold text-brand-text">
+              Active: {selectedModel}
+            </span>
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {availableModels.map((model) => {
+              const isSelected = selectedModel === model.id;
+              return (
+                <button
+                  key={model.id}
+                  type="button"
+                  onClick={() => setSelectedModel(model.id)}
+                  className={`rounded-xl border p-3.5 text-left transition ${
+                    isSelected
+                      ? "border-brand bg-brand/10 ring-1 ring-brand/40"
+                      : "border-subtle bg-surface-muted/40 hover:border-brand/40"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span className="text-xs font-bold text-ink">
+                      {model.name}
+                    </span>
+                    <span className="rounded bg-surface px-1.5 py-0.5 text-[10px] font-semibold text-ink-muted">
+                      {model.speed}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[10px] font-semibold uppercase tracking-wide text-brand-text">
+                    {model.tier}
+                  </p>
+                  <p className="mt-1.5 text-[11px] leading-relaxed text-ink-secondary">
+                    {model.description}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-subtle pt-4">
+            <div>
+              <p className="text-xs font-semibold text-ink">
+                Default Minimum Risk/Reward (FR-15)
+              </p>
+              <p className="text-[11px] text-ink-secondary">
+                Setups below this ratio are automatically marked as No Trade.
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {[1.5, 2.0, 2.5, 3.0].map((rr) => (
+                <button
+                  key={rr}
+                  type="button"
+                  onClick={() => setDefaultMinRr(rr)}
+                  className={`rounded-lg border px-2.5 py-1 font-mono text-xs font-semibold transition ${
+                    defaultMinRr === rr
+                      ? "border-brand bg-brand/15 text-brand-text"
+                      : "border-subtle bg-surface-muted/50 text-ink-secondary hover:text-ink"
+                  }`}
+                >
+                  {rr}:1
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-4 flex justify-end">
+            <button
+              type="button"
+              disabled={aiSaving}
+              onClick={handleSaveAiPreferences}
+              className="rounded-lg bg-brand px-4 py-2 text-xs font-semibold text-brand-fg transition hover:bg-brand-hover disabled:opacity-60"
+            >
+              {aiSaving ? "Saving..." : "Save AI Preferences"}
             </button>
           </div>
         </section>

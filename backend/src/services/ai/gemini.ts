@@ -17,12 +17,64 @@ export type GeminiPredictionVerdict = z.infer<typeof GeminiVerdictSchema>;
 
 export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 
-const FALLBACK_MODELS = [
+export const SUPPORTED_AI_MODEL_IDS = [
   "gemini-3.5-flash-lite",
   "gemini-3.5-flash",
   "gemini-2.5-flash-lite",
   "gemini-2.0-flash",
+] as const;
+
+export type SupportedAiModelId = (typeof SUPPORTED_AI_MODEL_IDS)[number];
+
+export interface AiModelOption {
+  id: SupportedAiModelId;
+  name: string;
+  provider: "Google Gemini";
+  tier: "Free-Tier Recommended" | "Balanced" | "Lightweight" | "Legacy";
+  speed: "Fastest" | "Balanced" | "Fast";
+  description: string;
+}
+
+export const AI_MODEL_CATALOG: AiModelOption[] = [
+  {
+    id: "gemini-3.5-flash-lite",
+    name: "Gemini 3.5 Flash-Lite",
+    provider: "Google Gemini",
+    tier: "Free-Tier Recommended",
+    speed: "Fastest",
+    description:
+      "Default model. Low latency and ideal for free-tier quotas with crisp plain-English synthesis.",
+  },
+  {
+    id: "gemini-3.5-flash",
+    name: "Gemini 3.5 Flash",
+    provider: "Google Gemini",
+    tier: "Balanced",
+    speed: "Balanced",
+    description:
+      "Deeper multi-factor reasoning for complex setups and nuanced chat challenges.",
+  },
+  {
+    id: "gemini-2.5-flash-lite",
+    name: "Gemini 2.5 Flash-Lite",
+    provider: "Google Gemini",
+    tier: "Lightweight",
+    speed: "Fastest",
+    description:
+      "Ultra-lightweight fallback model when you prefer minimal token overhead.",
+  },
+  {
+    id: "gemini-2.0-flash",
+    name: "Gemini 2.0 Flash",
+    provider: "Google Gemini",
+    tier: "Legacy",
+    speed: "Fast",
+    description:
+      "Legacy fast model kept available for compatibility and automatic fallback.",
+  },
 ];
+
+const FALLBACK_MODELS = [...SUPPORTED_AI_MODEL_IDS];
 
 function buildAiStudioEndpoint(model: string): string {
   const cleanModel = encodeURIComponent(model.replace(/^models\//, ""));

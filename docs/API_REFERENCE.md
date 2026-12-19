@@ -24,8 +24,8 @@ Backend REST endpoints, grouped to match `backend/src/routes/`. All REST endpoin
 ## Users (`/api/v1/users`)
 | Method & Path | Purpose |
 |---|---|
-| GET `/users/me` | Get the current user's profile |
-| PATCH `/users/me` | Update profile/settings (incl. AI model selection, automation permissions) |
+| GET `/users/me` | Get the current user's profile, `preferred_ai_model`, `default_min_rr`, and `available_models` catalog (FR-22) |
+| PATCH `/users/me` | Update AI preferences (`preferred_ai_model`, `default_min_rr`) (Phase 8, FR-22/FR-15) |
 
 ## Exchange Keys (`/api/v1/exchange_keys`)
 | Method & Path | Purpose |
@@ -56,13 +56,16 @@ Backend REST endpoints, grouped to match `backend/src/routes/`. All REST endpoin
 ## Predictions (`/api/v1/predictions`)
 | Method & Path | Purpose |
 |---|---|
-| POST `/predictions/analyze` | Generate a deterministic 5-pillar + Gemini AI prediction (entry, SL, TP1/TP2, FR-15 R:R gate, plain-English explanation, cited `sources_used`, `chart_tools`, macro/geopolitical fundamentals, risk warnings) and save to Supabase (authenticated, Phase 7) |
+| POST `/predictions/analyze` | Generate a 5-agent grounded AI prediction (Technical, Fundamental, News, Risk Manager → Writer) with FR-25 `input_fingerprint` pre-check caching (`forceRefresh?: boolean` to bypass), FR-15 R:R gate, `mtf_agreement`, `agent_steps`, plain-English explanation, cited `sources_used`, `chart_tools`, and risk warnings (authenticated, Phases 7–8) |
 | POST `/predictions/chat` | Interactive full-market AI analyst chat supporting any coin/stock/commodity, live market screening, macro/fundamental Q&A, and active prediction revisions (authenticated, Phase 7 / FR-23 MVP) |
 | GET `/predictions` | List the authenticated user's recent saved AI predictions with targets (Phase 7) |
+| GET `/predictions/best-coins?market=&timeframe=&minRiskReward=` | Zero-LLM-cost deterministic 5-pillar market screener returning `top_picks`, `not_selected` with `why_not_reasons[]`, and `macro_summary` (FR-16/FR-17, Phase 8) |
+| POST `/predictions/why-not` | Generate a structured + plain-English "Why Not?" explanation for any symbol not selected by the screener (FR-17, Phase 8) |
+| GET `/predictions/{id}/chat` | Fetch persisted chat thread messages for a saved prediction (FR-23, Phase 8) |
+| POST `/predictions/{id}/chat` | Send a follow-up message on a saved prediction's persisted thread; saves & links any revised prediction passing FR-15 (FR-23, Phase 8) |
+| DELETE `/predictions/{id}/chat` | Clear persisted chat messages for a saved prediction (FR-23, Phase 8) |
 | GET `/predictions/{id}` | Fetch a single saved AI prediction and its targets (authenticated, Phase 7) |
 | DELETE `/predictions/{id}` | Delete a saved AI prediction owned by the authenticated user (Phase 7) |
-| GET `/predictions/best-coins` | "Best coin(s) to trade" screening result (FR-16, Phase 8) |
-| POST `/predictions/{id}/chat` | Persistent prediction-scoped chat thread with multi-agent follow-up reasoning (FR-23, Phase 8) |
 | GET `/predictions/history` | Track record / past predictions and outcomes (FR-43, Phase 9) |
 
 ## News (`/api/v1/news`)

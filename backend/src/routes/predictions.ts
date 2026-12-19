@@ -9,20 +9,26 @@ import {
   type Timeframe,
 } from "../schemas/market";
 import {
+  chatOnSavedPrediction,
   chatWithChartAnalyst,
+  clearPredictionChatMessages,
   deleteUserPrediction,
   generateGroundedPrediction,
   getUserPredictionById,
+  listPredictionChatMessages,
   listUserPredictions,
   type PredictionDto,
 } from "../services/ai/predictionEngine";
+import { explainWhyNotCoin, screenBestCoins } from "../services/ai/screener";
+import { createAuthRepository } from "../services/auth/repository";
 import type { Env } from "../types/env";
 
 const AnalyzePredictionSchema = z.object({
   symbol: z.string().trim().min(1).max(30),
   market: z.enum(MARKET_CATEGORIES).default("spot"),
   timeframe: z.enum(SUPPORTED_TIMEFRAMES).default("1h"),
-  minRiskReward: z.coerce.number().min(1).max(5).default(1.5),
+  minRiskReward: z.coerce.number().min(1).max(5).optional(),
+  forceRefresh: z.boolean().optional(),
 });
 
 const ChatPredictionSchema = z.object({
@@ -30,7 +36,7 @@ const ChatPredictionSchema = z.object({
   market: z.enum(MARKET_CATEGORIES).default("spot"),
   timeframe: z.enum(SUPPORTED_TIMEFRAMES).default("1h"),
   message: z.string().trim().min(1).max(1200),
-  minRiskReward: z.coerce.number().min(1).max(5).default(1.5),
+  minRiskReward: z.coerce.number().min(1).max(5).optional(),
   history: z
     .array(
       z.object({
@@ -42,6 +48,35 @@ const ChatPredictionSchema = z.object({
     .default([]),
   activePrediction: z.unknown().optional(),
 });
+
+const SavedChatMessageSchema = z.object({
+  message: z.string().trim().min(1).max(1200),
+  minRiskReward: z.coerce.number().min(1).max(5).optional(),
+});
+
+const WhyNotSchema = z.object({
+  symbol: z.string().trim().min(1).max(30),
+  market: z.enum(MARKET_CATEGORIES).default("spot"),
+  timeframe: z.enum(SUPPORTED_TIMEFRAMES).default("1h"),
+  minRiskReward: z.coerce.number().min(1).max(5).optional(),
+});
+
+async function loadUserAiPrefs(
+  userId: string,
+  env: Env
+): Promise<{ preferredModel?: string; defaultMinRr: number }> {
+  try {
+    const repo = createAuthRepository(env);
+    const user = await repo.findUserById(userId);
+    const minRr = Number(user?.default_min_rr);
+    return {
+      preferredModel: user?.preferred_ai_model || undefined,
+      defaultMinRr: Number.isFinite(minRr) && minRr >= 1 ? minRr : 1.5,
+    };
+  } catch {
+    return { defaultMinRr: 1.5 };
+  }
+}
 
 export const predictionsRoute = new Hono<{
   Bindings: Env;
@@ -81,6 +116,7 @@ predictionsRoute.post("/analyze", async (c) => {
   }
 
   const user = c.get("authUser");
+  const prefs = await loadUserAiPrefs(user.id, c.env);
 
   try {
     const prediction = await generateGroundedPrediction({
@@ -88,7 +124,9 @@ predictionsRoute.post("/analyze", async (c) => {
       symbol: parsed.data.symbol.toUpperCase(),
       market: parsed.data.market as MarketCategory,
       timeframe: parsed.data.timeframe as Timeframe,
-      minRiskReward: parsed.data.minRiskReward,
+      minRiskReward: parsed.data.minRiskReward ?? prefs.defaultMinRr,
+      preferredModel: prefs.preferredModel,
+      forceRefresh: parsed.data.forceRefresh ?? false,
       env: c.env,
     });
 
@@ -112,10 +150,9 @@ predictionsRoute.post("/analyze", async (c) => {
       {
         error: {
           code: "PREDICTION_FAILED",
-          message:
-            message.includes("Gemini API")
-              ? message
-              : "Unable to complete AI analysis right now. Please try again.",
+          message: message.includes("Gemini API")
+            ? message
+            : "Unable to complete AI analysis right now. Please try again.",
         },
       },
       502
@@ -152,6 +189,9 @@ predictionsRoute.post("/chat", async (c) => {
     );
   }
 
+  const user = c.get("authUser");
+  const prefs = await loadUserAiPrefs(user.id, c.env);
+
   try {
     const result = await chatWithChartAnalyst({
       symbol: parsed.data.symbol.toUpperCase(),
@@ -159,7 +199,8 @@ predictionsRoute.post("/chat", async (c) => {
       timeframe: parsed.data.timeframe as Timeframe,
       message: parsed.data.message,
       history: parsed.data.history,
-      minRiskReward: parsed.data.minRiskReward,
+      minRiskReward: parsed.data.minRiskReward ?? prefs.defaultMinRr,
+      preferredModel: prefs.preferredModel,
       activePrediction:
         (parsed.data.activePrediction as PredictionDto | null | undefined) ??
         null,
@@ -178,10 +219,121 @@ predictionsRoute.post("/chat", async (c) => {
       {
         error: {
           code: "CHAT_FAILED",
-          message:
-            message.includes("Gemini API")
-              ? message
-              : "Unable to answer right now. Please try again.",
+          message: message.includes("Gemini API")
+            ? message
+            : "Unable to answer right now. Please try again.",
+        },
+      },
+      502
+    );
+  }
+});
+
+// Phase 8: Register static screener routes BEFORE /:id
+predictionsRoute.get("/best-coins", async (c) => {
+  const rawMarket = c.req.query("market") || "spot";
+  const rawTf = c.req.query("timeframe") || "1h";
+  const rawMinRr = c.req.query("minRiskReward") ?? c.req.query("min_rr");
+
+  const marketParsed = z.enum(MARKET_CATEGORIES).safeParse(rawMarket);
+  const tfParsed = z.enum(SUPPORTED_TIMEFRAMES).safeParse(rawTf);
+
+  if (!marketParsed.success || !tfParsed.success) {
+    return c.json(
+      {
+        error: {
+          code: "VALIDATION_ERROR",
+          message: "Invalid market or timeframe parameter.",
+        },
+      },
+      400
+    );
+  }
+
+  const user = c.get("authUser");
+  const prefs = await loadUserAiPrefs(user.id, c.env);
+  const parsedRr = rawMinRr ? Number(rawMinRr) : prefs.defaultMinRr;
+  const minRiskReward =
+    Number.isFinite(parsedRr) && parsedRr >= 1 && parsedRr <= 5
+      ? parsedRr
+      : prefs.defaultMinRr;
+
+  try {
+    const result = await screenBestCoins({
+      market: marketParsed.data as MarketCategory,
+      timeframe: tfParsed.data as Timeframe,
+      minRiskReward,
+      env: c.env,
+    });
+    return c.json(result, 200);
+  } catch (err) {
+    console.error("Screener failed:", err);
+    return c.json(
+      {
+        error: {
+          code: "SCREENER_FAILED",
+          message: "Unable to screen markets right now. Please try again.",
+        },
+      },
+      502
+    );
+  }
+});
+
+predictionsRoute.post("/why-not", async (c) => {
+  let rawBody: unknown;
+  try {
+    rawBody = await c.req.json();
+  } catch {
+    return c.json(
+      {
+        error: {
+          code: "INVALID_JSON",
+          message: "Request body must be valid JSON.",
+        },
+      },
+      400
+    );
+  }
+
+  const parsed = WhyNotSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return c.json(
+      {
+        error: {
+          code: "VALIDATION_ERROR",
+          message: parsed.error.issues[0]?.message ?? "Invalid why-not request.",
+        },
+      },
+      400
+    );
+  }
+
+  const user = c.get("authUser");
+  const prefs = await loadUserAiPrefs(user.id, c.env);
+
+  try {
+    const result = await explainWhyNotCoin({
+      symbol: parsed.data.symbol.toUpperCase(),
+      market: parsed.data.market as MarketCategory,
+      timeframe: parsed.data.timeframe as Timeframe,
+      minRiskReward: parsed.data.minRiskReward ?? prefs.defaultMinRr,
+      preferredModel: prefs.preferredModel,
+      env: c.env,
+    });
+    return c.json(result, 200);
+  } catch (err) {
+    const code = (err as Error & { code?: string }).code;
+    const message =
+      err instanceof Error ? err.message : "Unable to evaluate symbol right now.";
+    if (code === "INSUFFICIENT_DATA") {
+      return c.json({ error: { code, message } }, 422);
+    }
+    return c.json(
+      {
+        error: {
+          code: "WHY_NOT_FAILED",
+          message,
         },
       },
       502
@@ -194,6 +346,99 @@ predictionsRoute.get("/", async (c) => {
   const limit = Math.min(30, Math.max(1, Number(c.req.query("limit")) || 12));
   const predictions = await listUserPredictions(user.id, c.env, limit);
   return c.json({ count: predictions.length, predictions }, 200);
+});
+
+predictionsRoute.get("/:id/chat", async (c) => {
+  const user = c.get("authUser");
+  const id = c.req.param("id");
+  const messages = await listPredictionChatMessages(user.id, id, c.env);
+  return c.json({ prediction_id: id, count: messages.length, messages }, 200);
+});
+
+predictionsRoute.post("/:id/chat", async (c) => {
+  let rawBody: unknown;
+  try {
+    rawBody = await c.req.json();
+  } catch {
+    return c.json(
+      {
+        error: {
+          code: "INVALID_JSON",
+          message: "Request body must be valid JSON.",
+        },
+      },
+      400
+    );
+  }
+
+  const parsed = SavedChatMessageSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return c.json(
+      {
+        error: {
+          code: "VALIDATION_ERROR",
+          message: parsed.error.issues[0]?.message ?? "Invalid chat message.",
+        },
+      },
+      400
+    );
+  }
+
+  const user = c.get("authUser");
+  const id = c.req.param("id");
+  const prefs = await loadUserAiPrefs(user.id, c.env);
+
+  try {
+    const result = await chatOnSavedPrediction({
+      userId: user.id,
+      predictionId: id,
+      message: parsed.data.message,
+      minRiskReward: parsed.data.minRiskReward ?? prefs.defaultMinRr,
+      preferredModel: prefs.preferredModel,
+      env: c.env,
+    });
+    return c.json(result, 200);
+  } catch (err) {
+    const code = (err as Error & { code?: string }).code;
+    const message =
+      err instanceof Error ? err.message : "AI chat failed right now.";
+    if (code === "NOT_FOUND") {
+      return c.json({ error: { code, message } }, 404);
+    }
+    if (code === "AI_NOT_CONFIGURED") {
+      return c.json({ error: { code, message } }, 503);
+    }
+    console.error("Saved prediction chat failed:", err);
+    return c.json(
+      {
+        error: {
+          code: "CHAT_FAILED",
+          message: message.includes("Gemini API")
+            ? message
+            : "Unable to answer right now. Please try again.",
+        },
+      },
+      502
+    );
+  }
+});
+
+predictionsRoute.delete("/:id/chat", async (c) => {
+  const user = c.get("authUser");
+  const id = c.req.param("id");
+  const ok = await clearPredictionChatMessages(user.id, id, c.env);
+  if (!ok) {
+    return c.json(
+      {
+        error: {
+          code: "DELETE_FAILED",
+          message: "Unable to clear chat thread.",
+        },
+      },
+      500
+    );
+  }
+  return c.json({ cleared: true, prediction_id: id }, 200);
 });
 
 predictionsRoute.get("/:id", async (c) => {

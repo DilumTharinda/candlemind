@@ -22,6 +22,10 @@ export const users = pgTable("users", {
   two_factor_enabled: boolean("two_factor_enabled").notNull().default(false),
   two_factor_method: text("two_factor_method"),
   two_factor_secret: text("two_factor_secret"),
+  preferred_ai_model: text("preferred_ai_model")
+    .notNull()
+    .default("gemini-3.5-flash-lite"),
+  default_min_rr: numeric("default_min_rr").notNull().default("1.5"),
   created_at: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
@@ -145,6 +149,19 @@ export const predictions = pgTable(
       .notNull()
       .default({ bullish: [], bearish: [] }),
     signals_snapshot: jsonb("signals_snapshot").$type<Record<string, unknown>>(),
+    agent_steps: jsonb("agent_steps")
+      .$type<
+        Array<{
+          agent: string;
+          verdict: string;
+          score: number | null;
+          summary: string;
+          highlights: string[];
+        }>
+      >()
+      .notNull()
+      .default([]),
+    input_fingerprint: text("input_fingerprint"),
     created_at: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -172,6 +189,32 @@ export const prediction_targets = pgTable(
   ]
 );
 
+export const prediction_chat_messages = pgTable(
+  "prediction_chat_messages",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    prediction_id: uuid("prediction_id")
+      .notNull()
+      .references(() => predictions.id, { onDelete: "cascade" }),
+    user_id: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    role: text("role").notNull(), // "user" | "assistant"
+    content: text("content").notNull(),
+    model_used: text("model_used"),
+    revised_prediction_id: uuid("revised_prediction_id"),
+    created_at: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("prediction_chat_messages_pred_created_idx").on(
+      table.prediction_id,
+      table.created_at
+    ),
+  ]
+);
+
 export type UserRow = typeof users.$inferSelect;
 export type RefreshTokenRow = typeof refresh_tokens.$inferSelect;
 export type EmailOtpCodeRow = typeof email_otp_codes.$inferSelect;
@@ -180,3 +223,5 @@ export type CandleRow = typeof candles.$inferSelect;
 export type NewsArticleRow = typeof news_articles.$inferSelect;
 export type PredictionRow = typeof predictions.$inferSelect;
 export type PredictionTargetRow = typeof prediction_targets.$inferSelect;
+export type PredictionChatMessageRow =
+  typeof prediction_chat_messages.$inferSelect;

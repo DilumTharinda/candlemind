@@ -24,6 +24,7 @@ import {
 import type { ChartDrawing } from "../components/Chart/DrawingOverlay";
 import { DrawingSettingsModal } from "../components/Chart/DrawingSettingsModal";
 import { DrawingStyleBar } from "../components/Chart/DrawingStyleBar";
+import { PredictionPanel } from "../components/Chart/PredictionPanel";
 import { SignalsDrawer } from "../components/Chart/SignalsDrawer";
 import { SymbolSearchModal } from "../components/Chart/SymbolSearchModal";
 import {
@@ -53,17 +54,23 @@ import {
 } from "../components/Chart/indicators";
 import { useAuth } from "../context/AuthContext";
 import {
+  type ChatMessageDto,
   type MarketCategory,
   type MarketSymbolInfo,
   type MtfAlignmentDto,
+  type PredictionDto,
   type TechnicalSignalsDto,
   addWatchlistSymbol,
+  analyzePrediction,
+  deleteUserPrediction,
   fetchMarketCandles,
   fetchMarketSignals,
   fetchMarketSymbols,
   fetchMtfAlignment,
+  fetchUserPredictions,
   fetchWatchlist,
   removeWatchlistSymbol,
+  sendPredictionChat,
 } from "../lib/api";
 import {
   buildCandleCacheKey,
@@ -217,6 +224,33 @@ export function ChartPage() {
   const [signalsLoading, setSignalsLoading] = useState(false);
   const [signalsError, setSignalsError] = useState<string | null>(null);
   const [showSmcOverlay, setShowSmcOverlay] = useState(false);
+
+  // Phase 7: Chart Mode (Manual | AI Mode) + AI Prediction & AI Chat Panel
+  const [chartMode, setChartMode] = useState<"manual" | "ai">(() =>
+    searchParams.get("mode") === "ai" ? "ai" : "manual"
+  );
+  const [aiPanelTab, setAiPanelTab] = useState<"prediction" | "chat">(
+    "prediction"
+  );
+  const predictionOpen = chartMode === "ai";
+  const [minRiskReward, setMinRiskReward] = useState(1.5);
+  const [predictionLoading, setPredictionLoading] = useState(false);
+  const [predictionError, setPredictionError] = useState<string | null>(null);
+  const [activePrediction, setActivePrediction] =
+    useState<PredictionDto | null>(null);
+  const [predictionHistory, setPredictionHistory] = useState<PredictionDto[]>(
+    []
+  );
+  const [showPredictionOverlay, setShowPredictionOverlay] = useState(true);
+  const [chatMessages, setChatMessages] = useState<ChatMessageDto[]>([]);
+  const [chatLoading, setChatLoading] = useState(false);
+  const [chatError, setChatError] = useState<string | null>(null);
+  const manualIndicatorsRef = useRef<{
+    overlays: OverlayIndicatorId[];
+    oscillators: OscillatorIndicatorId[];
+  } | null>(null);
+  const prevSymbolRef = useRef(activeSymbol);
+  const pendingHistoryPredictionRef = useRef<PredictionDto | null>(null);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [goToDateOpen, setGoToDateOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -487,6 +521,104 @@ export function ChartPage() {
     document.addEventListener("fullscreenchange", onFsChange);
     return () => document.removeEventListener("fullscreenchange", onFsChange);
   }, []);
+
+  // Load user's saved AI predictions when prediction drawer opens
+  useEffect(() => {
+    if (!predictionOpen || !accessToken) return;
+    fetchUserPredictions(accessToken, 10)
+      .then((res) => setPredictionHistory(res.predictions))
+      .catch(() => {});
+  }, [predictionOpen, accessToken]);
+
+  // When switching to a different symbol (e.g. BTC/USDT -> ETH/USDT), exit AI prediction view and restore default Manual mode + indicators
+  // UNLESS the navigation was triggered by clicking a saved prediction in Your Recent Predictions
+  useEffect(() => {
+    if (prevSymbolRef.current !== activeSymbol) {
+      prevSymbolRef.current = activeSymbol;
+      const pending = pendingHistoryPredictionRef.current;
+      if (pending && pending.symbol === activeSymbol) {
+        pendingHistoryPredictionRef.current = null;
+        setActivePrediction(pending);
+        setTimeframe(pending.timeframe || "1h");
+        setChartMode("ai");
+        setShowPredictionOverlay(true);
+        setPredictionError(null);
+        setChatMessages([]);
+        setChatError(null);
+        return;
+      }
+
+      setActivePrediction(null);
+      setPredictionError(null);
+      setChatMessages([]);
+      setChatError(null);
+      setChartMode("manual");
+      setSignalsOpen(false);
+      setShowSmcOverlay(false);
+      setActiveTool("cursor");
+      if (manualIndicatorsRef.current) {
+        setActiveOverlays(manualIndicatorsRef.current.overlays);
+        setActiveOscillators(manualIndicatorsRef.current.oscillators);
+        manualIndicatorsRef.current = null;
+      } else {
+        setActiveOverlays(["ema", "volume"]);
+        setActiveOscillators(["rsi"]);
+      }
+    }
+  }, [activeSymbol]);
+
+  // Clear stale errors when switching timeframe on the same symbol
+  useEffect(() => {
+    setPredictionError(null);
+    setChatError(null);
+  }, [timeframe]);
+
+  // Auto-sync chart indicators to ONLY what's relevant in AI Mode, and restore user's manual setup on exit
+  useEffect(() => {
+    if (chartMode === "ai" && activePrediction) {
+      if (!manualIndicatorsRef.current) {
+        manualIndicatorsRef.current = {
+          overlays: activeOverlays,
+          oscillators: activeOscillators,
+        };
+      }
+      const corpus = `${activePrediction.headline} ${activePrediction.explanation} ${activePrediction.risk_warnings.join(" ")}`.toLowerCase();
+      const nextOverlays: OverlayIndicatorId[] = ["ema", "volume"];
+      if (
+        corpus.includes("bollinger") ||
+        corpus.includes("squeeze") ||
+        corpus.includes("volatility")
+      ) {
+        nextOverlays.push("bb");
+      }
+      if (corpus.includes("vwap")) {
+        nextOverlays.push("vwap");
+      }
+      const nextOscillators: OscillatorIndicatorId[] = [];
+      if (
+        corpus.includes("rsi") ||
+        corpus.includes("overbought") ||
+        corpus.includes("oversold")
+      ) {
+        nextOscillators.push("rsi");
+      }
+      if (corpus.includes("macd")) {
+        nextOscillators.push("macd");
+      }
+      if (nextOscillators.length === 0) {
+        nextOscillators.push("rsi");
+      }
+      setActiveOverlays(nextOverlays);
+      setActiveOscillators(nextOscillators);
+      setActiveTool("cursor");
+      setShowSmcOverlay(false);
+    } else if (chartMode === "manual" && manualIndicatorsRef.current) {
+      setActiveOverlays(manualIndicatorsRef.current.overlays);
+      setActiveOscillators(manualIndicatorsRef.current.oscillators);
+      manualIndicatorsRef.current = null;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chartMode, activePrediction?.id]);
 
   // Load 1,000-candle Deep History with IndexedDB Cache (Zero DB Bloat, Zero Rate-Limit Pressure)
   useEffect(() => {
@@ -804,16 +936,36 @@ export function ChartPage() {
     }
   }
 
-  const isPinned = pinnedSymbols.includes(activeSymbol);
-  async function handleToggleWatchlist() {
+  async function handleToggleWatchlist(
+    targetSymbol: string,
+    targetMarket: MarketCategory
+  ) {
     if (!accessToken) return;
+    const symUpper = targetSymbol.toUpperCase();
+    const mktUpper = targetMarket.toUpperCase();
+    const scopedKey = `${symUpper}:${mktUpper}`;
+    const isDefaultLegacyMarket =
+      (symUpper.includes("/") && mktUpper === "SPOT") ||
+      (!symUpper.includes("/") && mktUpper === "STOCKS");
+
+    const matchingStored = pinnedSymbols.find((s) => {
+      const up = s.toUpperCase();
+      if (up === scopedKey) return true;
+      if (isDefaultLegacyMarket && up === symUpper) return true;
+      return false;
+    });
+
     try {
-      if (isPinned) {
-        await removeWatchlistSymbol(accessToken, activeSymbol);
-        setPinnedSymbols((prev) => prev.filter((s) => s !== activeSymbol));
+      if (matchingStored) {
+        await removeWatchlistSymbol(accessToken, matchingStored);
+        setPinnedSymbols((prev) =>
+          prev.filter(
+            (s) => s.toUpperCase() !== matchingStored.toUpperCase()
+          )
+        );
       } else {
-        await addWatchlistSymbol(accessToken, activeSymbol);
-        setPinnedSymbols((prev) => [...prev, activeSymbol]);
+        await addWatchlistSymbol(accessToken, scopedKey);
+        setPinnedSymbols((prev) => [...prev, scopedKey]);
       }
     } catch {
       // ignore toggle error
@@ -891,18 +1043,6 @@ export function ChartPage() {
                   })}
                 </span>
               )}
-              <button
-                type="button"
-                onClick={handleToggleWatchlist}
-                aria-label="Toggle watchlist"
-                className={`rounded-lg border px-2 py-1.5 text-xs font-semibold ${
-                  isPinned
-                    ? "border-brand/60 bg-brand/15 text-brand-text"
-                    : "border-subtle bg-surface text-ink-secondary"
-                }`}
-              >
-                {isPinned ? "★" : "☆"}
-              </button>
               <button
                 type="button"
                 onClick={() => setMobileMoreOpen(true)}
@@ -999,19 +1139,6 @@ export function ChartPage() {
               }`}
             >
               + Compare
-            </button>
-
-            <button
-              type="button"
-              onClick={handleToggleWatchlist}
-              title={isPinned ? "Remove from Watchlist" : "Add to Watchlist"}
-              className={`rounded-lg border px-2 py-1.5 text-xs font-semibold transition ${
-                isPinned
-                  ? "border-brand/60 bg-brand/15 text-brand-text"
-                  : "border-subtle bg-surface text-ink-secondary hover:border-brand/50 hover:text-ink"
-              }`}
-            >
-              {isPinned ? "★" : "☆"}
             </button>
 
             {livePrice !== null && (
@@ -1120,7 +1247,10 @@ export function ChartPage() {
 
             <button
               type="button"
-              onClick={() => setSignalsOpen((o) => !o)}
+              onClick={() => {
+                setChartMode("manual");
+                setSignalsOpen((o) => !o);
+              }}
               title="Open Technical Signals, Patterns, MTF & SMC Engine"
               className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
                 signalsOpen
@@ -1319,7 +1449,8 @@ export function ChartPage() {
           </div>
         )}
 
-        {/* ─── Favorites Bar (Single horizontal swipe strip on mobile; full bar on desktop) ─── */}
+        {/* ─── Favorites Bar (Manual Mode only — hidden in AI Mode to remove clutter) ─── */}
+        {chartMode === "manual" && (
         <div className="flex items-center justify-between gap-2 rounded-xl border border-subtle bg-surface px-2.5 py-1.5 text-xs lg:flex-wrap lg:px-3">
           <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto lg:flex-wrap lg:overflow-visible">
             <span className="shrink-0 text-[10px] font-bold uppercase tracking-wider text-brand">
@@ -1490,9 +1621,10 @@ export function ChartPage() {
             </button>
           </div>
         </div>
+        )}
 
-        {/* ─── Contextual Drawing Style Bar ─── */}
-        {selectedDrawing && !lockDrawings ? (
+        {/* ─── Contextual Drawing Style Bar (Manual Mode only) ─── */}
+        {chartMode === "manual" && selectedDrawing && !lockDrawings ? (
           <DrawingStyleBar
             label={`Selected ${getDrawingToolMeta(selectedDrawing.tool).short}`}
             style={selectedDrawing.style ?? defaultDrawingStyle}
@@ -1502,7 +1634,7 @@ export function ChartPage() {
             onOpenSettings={() => setEditingDrawingId(selectedDrawing.id)}
             onDelete={() => handleDeleteDrawing(selectedDrawing.id)}
           />
-        ) : activeTool !== "cursor" && activeTool !== "eraser" ? (
+        ) : chartMode === "manual" && activeTool !== "cursor" && activeTool !== "eraser" ? (
           <DrawingStyleBar
             label={`${activeToolMeta.short} Style`}
             style={defaultDrawingStyle}
@@ -1520,7 +1652,62 @@ export function ChartPage() {
             }`}
           >
             {/* Primary Chart */}
-            <div>
+            <div className="relative">
+              {/* Top-Right Corner Chart Screen Mode Switcher (Manual | AI Mode + AI Chat) */}
+              {!error && !(loading && candles.length === 0) && (
+                <div className="absolute right-2 top-2 z-30 flex items-center gap-1.5 sm:right-16">
+                  <div
+                    role="group"
+                    aria-label="Chart mode switcher"
+                    className="inline-flex items-center rounded-lg border border-subtle bg-surface/90 p-0.5 text-[11px] font-semibold shadow-md backdrop-blur-sm sm:text-xs"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setChartMode("manual")}
+                      className={`rounded-md px-2 py-1 transition sm:px-2.5 ${
+                        chartMode === "manual"
+                          ? "bg-surface-muted text-ink shadow-sm"
+                          : "text-ink-muted hover:text-ink"
+                      }`}
+                    >
+                      Manual
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSignalsOpen(false);
+                        setAiPanelTab("prediction");
+                        setChartMode("ai");
+                      }}
+                      className={`rounded-md px-2 py-1 transition sm:px-2.5 ${
+                        chartMode === "ai"
+                          ? "bg-brand text-brand-fg shadow-sm"
+                          : "text-brand-text hover:bg-brand/10"
+                      }`}
+                    >
+                      ✦ AI Mode
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSignalsOpen(false);
+                      setAiPanelTab("chat");
+                      setChartMode("ai");
+                    }}
+                    title="Open AI Chat Panel"
+                    className={`rounded-lg border px-2 py-1 text-[11px] font-semibold shadow-md backdrop-blur-sm transition sm:px-2.5 sm:text-xs ${
+                      chartMode === "ai" && aiPanelTab === "chat"
+                        ? "border-brand bg-brand/20 text-brand-text"
+                        : "border-subtle bg-surface/90 text-ink-secondary hover:border-brand/50 hover:text-ink"
+                    }`}
+                  >
+                    💬 <span className="hidden sm:inline">Chat</span>
+                  </button>
+                </div>
+              )}
+
               {error ? (
                 <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-6 text-sm text-rose-500 dark:text-rose-200">
                   {error}
@@ -1567,6 +1754,23 @@ export function ChartPage() {
                       ? {
                           orderBlocks: signalsData.smc.orderBlocks,
                           fairValueGaps: signalsData.smc.fairValueGaps,
+                        }
+                      : null
+                  }
+                  predictionOverlay={
+                    chartMode === "ai" &&
+                    showPredictionOverlay &&
+                    activePrediction &&
+                    activePrediction.symbol === activeSymbol &&
+                    activePrediction.timeframe === timeframe &&
+                    activePrediction.direction !== "no_trade"
+                      ? {
+                          id: activePrediction.id,
+                          direction: activePrediction.direction,
+                          entry: activePrediction.entry_price,
+                          stopLoss: activePrediction.stop_loss,
+                          targets: activePrediction.targets,
+                          chartTools: activePrediction.chart_tools ?? null,
                         }
                       : null
                   }
@@ -1734,6 +1938,140 @@ export function ChartPage() {
             )}
           </div>
 
+          {/* AI Mode Assistant Drawer (Prediction + AI Chat Panel) */}
+          <PredictionPanel
+            open={predictionOpen}
+            initialTab={aiPanelTab}
+            symbol={activeSymbol}
+            market={activeMarket}
+            timeframe={timeframe}
+            minRiskReward={minRiskReward}
+            loading={predictionLoading}
+            error={predictionError}
+            prediction={activePrediction}
+            history={predictionHistory}
+            showOverlay={showPredictionOverlay}
+            chatMessages={chatMessages}
+            chatLoading={chatLoading}
+            chatError={chatError}
+            onMinRiskRewardChange={setMinRiskReward}
+            onAnalyze={() => {
+              if (!accessToken) {
+                setPredictionError("Please sign in to run AI predictions.");
+                return;
+              }
+              setPredictionLoading(true);
+              setPredictionError(null);
+              analyzePrediction(accessToken, {
+                symbol: activeSymbol,
+                market: activeMarket,
+                timeframe,
+                minRiskReward,
+              })
+                .then((res) => {
+                  setActivePrediction(res.prediction);
+                  setShowPredictionOverlay(true);
+                  setPredictionHistory((prev) => [
+                    res.prediction,
+                    ...prev.filter((p) => p.id !== res.prediction.id),
+                  ]);
+                })
+                .catch((err: unknown) => {
+                  setPredictionError(
+                    err instanceof Error
+                      ? err.message
+                      : "Failed to generate AI prediction."
+                  );
+                })
+                .finally(() => setPredictionLoading(false));
+            }}
+            onSendChat={(message) => {
+              if (!accessToken) {
+                setChatError("Please sign in to chat with CandleMind AI.");
+                return;
+              }
+              const userMsg: ChatMessageDto = {
+                id: `u-${Date.now()}`,
+                role: "user",
+                content: message,
+              };
+              const nextHistory = [...chatMessages, userMsg];
+              setChatMessages(nextHistory);
+              setChatLoading(true);
+              setChatError(null);
+
+              sendPredictionChat(accessToken, {
+                symbol: activeSymbol,
+                market: activeMarket,
+                timeframe,
+                message,
+                minRiskReward,
+                history: chatMessages.map((m) => ({
+                  role: m.role,
+                  content: m.content,
+                })),
+                activePrediction,
+              })
+                .then((res) => {
+                  const aiMsg: ChatMessageDto = {
+                    id: `a-${Date.now()}`,
+                    role: "assistant",
+                    content: res.reply,
+                    revised: Boolean(res.revised_prediction),
+                  };
+                  setChatMessages((prev) => [...prev, aiMsg]);
+                  if (res.revised_prediction) {
+                    setActivePrediction(res.revised_prediction);
+                    setShowPredictionOverlay(true);
+                  }
+                })
+                .catch((err: unknown) => {
+                  setChatError(
+                    err instanceof Error
+                      ? err.message
+                      : "Unable to get AI reply right now."
+                  );
+                })
+                .finally(() => setChatLoading(false));
+            }}
+            onDeleteChatMessage={(messageId) => {
+              setChatMessages((prev) => prev.filter((m) => m.id !== messageId));
+            }}
+            onClearChat={() => {
+              setChatMessages([]);
+              setChatError(null);
+            }}
+            onSelectHistory={(pred) => {
+              if (
+                pred.symbol !== activeSymbol ||
+                pred.market !== activeMarket
+              ) {
+                pendingHistoryPredictionRef.current = pred;
+                const slug = encodeURIComponent(pred.symbol.replace("/", "-"));
+                navigate(`/chart/${slug}?market=${pred.market}&mode=ai`);
+                return;
+              }
+              if (pred.timeframe && pred.timeframe !== timeframe) {
+                setTimeframe(pred.timeframe);
+              }
+              setActivePrediction(pred);
+              setShowPredictionOverlay(true);
+            }}
+            onDeletePrediction={(predictionId) => {
+              setPredictionHistory((prev) =>
+                prev.filter((p) => p.id !== predictionId)
+              );
+              setActivePrediction((prev) =>
+                prev?.id === predictionId ? null : prev
+              );
+              if (accessToken) {
+                deleteUserPrediction(accessToken, predictionId).catch(() => {});
+              }
+            }}
+            onToggleOverlay={() => setShowPredictionOverlay((v) => !v)}
+            onClose={() => setChartMode("manual")}
+          />
+
           {/* Technical Signals Drawer (Phase 5 Deterministic Engine) */}
           <SignalsDrawer
             open={signalsOpen}
@@ -1802,6 +2140,10 @@ export function ChartPage() {
         activeMarket={
           searchModalMode === "secondary" ? secondaryMarket : activeMarket
         }
+        favoriteSymbols={pinnedSymbols}
+        onToggleFavorite={(sym, mkt) => {
+          void handleToggleWatchlist(sym, mkt);
+        }}
         onClose={() => setSearchModalMode(null)}
         onSelect={(sym, mkt) => {
           void handleModalSelect(sym, mkt);
@@ -1942,6 +2284,23 @@ export function ChartPage() {
                     type="button"
                     onClick={() => {
                       setMobileMoreOpen(false);
+                      setSignalsOpen(false);
+                      setAiPanelTab("chat");
+                      setChartMode("ai");
+                    }}
+                    className={`rounded-lg border px-2.5 py-2 font-semibold ${
+                      chartMode === "ai" && aiPanelTab === "chat"
+                        ? "border-brand bg-brand/20 text-brand-text"
+                        : "border-brand/40 bg-brand/10 text-brand-text"
+                    }`}
+                  >
+                    💬 AI Chat
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      setChartMode("manual");
                       setSignalsOpen((o) => !o);
                     }}
                     className={`rounded-lg border px-2.5 py-2 font-semibold ${

@@ -77,7 +77,7 @@ const NAV_ITEMS: NavItem[] = [
   },
   {
     label: "News",
-    phaseHint: "Phase 6",
+    to: "/news",
     icon: (
       <svg
         width="18"

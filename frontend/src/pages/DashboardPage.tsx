@@ -5,7 +5,9 @@ import { AppShell } from "../components/AppShell";
 import { useAuth } from "../context/AuthContext";
 import {
   type MarketSymbolInfo,
+  type NewsArticleDto,
   fetchMarketSymbols,
+  fetchNewsFeed,
   fetchWatchlist,
 } from "../lib/api";
 
@@ -15,10 +17,14 @@ export function DashboardPage() {
   const { user, accessToken } = useAuth();
   const [symbols, setSymbols] = useState<MarketSymbolInfo[]>([]);
   const [watchlistSymbols, setWatchlistSymbols] = useState<string[]>([]);
+  const [recentNews, setRecentNews] = useState<NewsArticleDto[]>([]);
 
   useEffect(() => {
     fetchMarketSymbols()
       .then((res) => setSymbols(res.symbols))
+      .catch(() => {});
+    fetchNewsFeed({ limit: 4 })
+      .then((res) => setRecentNews(res.articles))
       .catch(() => {});
   }, []);
 
@@ -203,14 +209,48 @@ export function DashboardPage() {
           <div className="rounded-xl border border-subtle bg-surface p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-none">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-semibold text-ink">Recent News</h2>
-              <span className="rounded-full border border-subtle bg-surface-muted px-2.5 py-1 text-[11px] font-medium text-ink-secondary">
-                Phase 6
-              </span>
+              <Link
+                to="/news"
+                className="text-xs font-medium text-brand-text hover:underline"
+              >
+                View all →
+              </Link>
             </div>
-            <p className="mt-4 text-xs text-ink-secondary">
-              Sentiment-scored crypto headlines and new listing/delisting alerts
-              will stream here in Phase 6.
-            </p>
+            {recentNews.length === 0 ? (
+              <p className="mt-4 text-xs text-ink-secondary">
+                Loading live sentiment-scored market headlines...
+              </p>
+            ) : (
+              <div className="mt-4 space-y-2.5">
+                {recentNews.map((item) => (
+                  <a
+                    key={item.id}
+                    href={item.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex items-start gap-2.5 rounded-lg px-2 py-1.5 transition hover:bg-surface-muted/60"
+                  >
+                    <span
+                      className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
+                        item.sentiment_label === "bullish"
+                          ? "bg-emerald-500"
+                          : item.sentiment_label === "bearish"
+                            ? "bg-rose-500"
+                            : "bg-amber-400"
+                      }`}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="line-clamp-2 text-xs font-medium text-ink">
+                        {item.title}
+                      </p>
+                      <p className="mt-0.5 text-[10px] text-ink-muted">
+                        {item.publisher}
+                      </p>
+                    </div>
+                  </a>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </section>

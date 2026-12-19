@@ -1,7 +1,8 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import { useAuth } from "../context/AuthContext";
+import { fetchAlerts } from "../lib/api";
 import { CandleMindLogo } from "./CandleMindLogo";
 
 interface AppShellProps {
@@ -98,7 +99,7 @@ const NAV_ITEMS: NavItem[] = [
   },
   {
     label: "Track Record",
-    phaseHint: "Phase 9",
+    to: "/track-record",
     icon: (
       <svg
         width="18"
@@ -170,12 +171,29 @@ export function AppShell({
   fullWidth = false,
   children,
 }: AppShellProps) {
-  const { user, logout } = useAuth();
+  const { user, accessToken, logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [triggeredAlertsCount, setTriggeredAlertsCount] = useState(0);
+
+  useEffect(() => {
+    if (!accessToken) {
+      setTriggeredAlertsCount(0);
+      return;
+    }
+    let cancelled = false;
+    fetchAlerts(accessToken)
+      .then((res) => {
+        if (!cancelled) setTriggeredAlertsCount(res.triggered_count || 0);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [accessToken, location.pathname]);
 
   const initial = (user?.email?.charAt(0) ?? "U").toUpperCase();
 
@@ -218,7 +236,37 @@ export function AppShell({
           </span>
         </div>
 
-        <div className="relative flex items-center">
+        <div className="relative flex items-center gap-2">
+          <Link
+            to="/track-record#alerts"
+            aria-label="SL/TP Proximity Alerts"
+            title={
+              triggeredAlertsCount > 0
+                ? `${triggeredAlertsCount} triggered alert(s)`
+                : "View & manage SL/TP proximity alerts"
+            }
+            className="relative inline-flex h-9 w-9 items-center justify-center rounded-full border border-subtle bg-surface-muted text-ink-secondary transition hover:border-brand/70 hover:text-ink"
+          >
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.9"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+              <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+            </svg>
+            {triggeredAlertsCount > 0 && (
+              <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white">
+                {triggeredAlertsCount > 9 ? "9+" : triggeredAlertsCount}
+              </span>
+            )}
+          </Link>
+
           <button
             type="button"
             onClick={() => setMenuOpen((prev) => !prev)}

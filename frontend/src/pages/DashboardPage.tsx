@@ -135,12 +135,20 @@ export function DashboardPage() {
                   Grounded in live technicals, SMC structure, and news sentiment
                 </p>
               </div>
-              <Link
-                to="/chart/BTC-USDT?mode=ai"
-                className="shrink-0 rounded-full border border-brand/40 bg-brand/10 px-3 py-1 text-[11px] font-semibold text-brand-text transition hover:bg-brand/20"
-              >
-                ✦ Open AI Mode →
-              </Link>
+              <div className="flex flex-wrap items-center gap-2">
+                <Link
+                  to="/track-record"
+                  className="shrink-0 rounded-full border border-subtle bg-surface-muted px-3 py-1 text-[11px] font-semibold text-ink-secondary transition hover:border-brand/40 hover:text-ink"
+                >
+                  Track Record →
+                </Link>
+                <Link
+                  to="/chart/BTC-USDT?mode=ai"
+                  className="shrink-0 rounded-full border border-brand/40 bg-brand/10 px-3 py-1 text-[11px] font-semibold text-brand-text transition hover:bg-brand/20"
+                >
+                  ✦ Open AI Mode →
+                </Link>
+              </div>
             </div>
 
             {recentPredictions.length > 0 ? (
@@ -148,7 +156,7 @@ export function DashboardPage() {
                 {recentPredictions.map((p) => (
                   <Link
                     key={p.id}
-                    to={`/chart/${encodeURIComponent(p.symbol.replace("/", "-"))}?market=${p.market}&mode=ai`}
+                    to={`/chart/${encodeURIComponent(p.symbol.replace("/", "-"))}?market=${p.market}&tf=${encodeURIComponent(p.timeframe)}&ai=1&predictionId=${encodeURIComponent(p.id)}`}
                     className="flex items-center justify-between gap-3 rounded-lg border border-subtle bg-surface-muted/30 px-4 py-3 transition hover:border-brand/50"
                   >
                     <div className="min-w-0">
@@ -159,6 +167,21 @@ export function DashboardPage() {
                         <span className="text-[11px] text-ink-muted">
                           {p.timeframe} · {p.confidence}% conf.
                         </span>
+                        {p.status === "hit_tp" && (
+                          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-bold uppercase text-emerald-600 dark:text-emerald-400">
+                            HIT TP
+                          </span>
+                        )}
+                        {p.status === "hit_sl" && (
+                          <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[9px] font-bold uppercase text-rose-500">
+                            HIT SL
+                          </span>
+                        )}
+                        {p.status === "active" && p.direction !== "no_trade" && (
+                          <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[9px] font-bold uppercase text-sky-600 dark:text-sky-400">
+                            ACTIVE
+                          </span>
+                        )}
                       </div>
                       <p className="mt-0.5 truncate text-xs text-ink-secondary">
                         {p.headline}

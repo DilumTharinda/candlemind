@@ -1,0 +1,621 @@
+import type { Env } from "../../types/env";
+import { fetchAggregatedNews } from "../news";
+
+const BROWSER_UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+export interface OrderBookSummaryDto {
+  symbol: string;
+  exchange: string;
+  bestBid: number;
+  bestAsk: number;
+  spreadPercent: number;
+  bidVolumeUsd: number;
+  askVolumeUsd: number;
+  bidRatioPercent: number;
+  imbalance: "buy_pressure" | "sell_pressure" | "balanced";
+  topBidWall: { price: number; sizeUsd: number } | null;
+  topAskWall: { price: number; sizeUsd: number } | null;
+}
+
+export interface DerivativesMetricsDto {
+  symbol: string;
+  exchange: string;
+  fundingRatePercent: number | null;
+  fundingBias: "longs_paying" | "shorts_paying" | "neutral";
+  openInterestUsd: number | null;
+  markPrice: number | null;
+}
+
+export interface FearGreedDto {
+  value: number;
+  classification: string;
+  updatedAt: string;
+  history7d: Array<{ value: number; classification: string; date: string }>;
+}
+
+export interface MacroOnChainDto {
+  btcDominance: number | null;
+  ethDominance: number | null;
+  totalMarketCapUsd: number | null;
+  marketCapChange24h: number | null;
+  dxy: { price: number; changePercent: number } | null;
+  sp500: { price: number; changePercent: number } | null;
+  onChainBtc: {
+    source: string;
+    mempoolTxCount: number | null;
+    fastestFeeSatVb: number | null;
+    blockHeight: number | null;
+  };
+}
+
+export interface LiquidationCluster {
+  price: number;
+  side: "long_liquidations" | "short_liquidations";
+  leverage: string;
+  estimatedVolumeUsd: number;
+  intensity: number; // 0 to 100
+}
+
+export interface LiquidationHeatmapDto {
+  symbol: string;
+  currentPrice: number;
+  openInterestUsd: number | null;
+  fundingRatePercent: number | null;
+  disclaimer: string;
+  clusters: LiquidationCluster[];
+}
+
+export interface CommunityOpinionDto {
+  symbol: string;
+  bullishPercent: number;
+  bearishPercent: number;
+  neutralPercent: number;
+  overallMood: "bullish" | "bearish" | "neutral";
+  summary: string;
+  components: {
+    fearGreedValue: number | null;
+    newsBullishPercent: number;
+    newsArticleCount: number;
+    fundingBias: string;
+  };
+}
+
+export interface SupportingMarketDataDto {
+  symbol: string;
+  updatedAt: string;
+  orderBook: OrderBookSummaryDto | null;
+  derivatives: DerivativesMetricsDto | null;
+  fearGreed: FearGreedDto | null;
+  macro: MacroOnChainDto;
+}
+
+function round(val: number, d = 4): number {
+  const f = 10 ** d;
+  return Math.round(val * f) / f;
+}
+
+function toDash(symbol: string): string {
+  const clean = symbol.trim().toUpperCase();
+  if (clean.includes("/")) return clean.replace("/", "-");
+  if (clean.includes("-")) return clean;
+  if (clean.endsWith("USDT") && clean.length > 4) {
+    return `${clean.slice(0, -4)}-USDT`;
+  }
+  return `${clean}-USDT`;
+}
+
+export async function fetchOrderBookSummary(
+  symbol: string
+): Promise<OrderBookSummaryDto | null> {
+  const dash = toDash(symbol);
+
+  // 1. KuCoin public order book (no Cloudflare geo-block)
+  try {
+    const res = await fetch(
+      `https://api.kucoin.com/api/v1/market/orderbook/level2_20?symbol=${encodeURIComponent(dash)}`,
+      { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } }
+    );
+    if (res.ok) {
+      const json = (await res.json()) as {
+        data?: { bids?: Array<[string, string]>; asks?: Array<[string, string]> };
+      };
+      const bids = json.data?.bids ?? [];
+      const asks = json.data?.asks ?? [];
+      if (bids.length > 0 && asks.length > 0) {
+        return summarizeBook(symbol, "KuCoin", bids, asks);
+      }
+    }
+  } catch {
+    // fall through to OKX
+  }
+
+  // 2. OKX public order book
+  try {
+    const res = await fetch(
+      `https://www.okx.com/api/v5/market/books?instId=${encodeURIComponent(dash)}&sz=20`,
+      { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } }
+    );
+    if (res.ok) {
+      const json = (await res.json()) as {
+        data?: Array<{
+          bids?: Array<[string, string]>;
+          asks?: Array<[string, string]>;
+        }>;
+      };
+      const book = json.data?.[0];
+      if (book?.bids?.length && book?.asks?.length) {
+        return summarizeBook(symbol, "OKX", book.bids, book.asks);
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  return null;
+}
+
+function summarizeBook(
+  symbol: string,
+  exchange: string,
+  bids: Array<[string, string]>,
+  asks: Array<[string, string]>
+): OrderBookSummaryDto {
+  const bestBid = Number(bids[0][0]);
+  const bestAsk = Number(asks[0][0]);
+  const spreadPercent =
+    bestBid > 0 ? round(((bestAsk - bestBid) / bestBid) * 100, 4) : 0;
+
+  let bidVolUsd = 0;
+  let topBidWall: { price: number; sizeUsd: number } | null = null;
+  for (const [pStr, sStr] of bids) {
+    const p = Number(pStr);
+    const usd = p * Number(sStr);
+    bidVolUsd += usd;
+    if (!topBidWall || usd > topBidWall.sizeUsd) {
+      topBidWall = { price: round(p, 4), sizeUsd: Math.round(usd) };
+    }
+  }
+
+  let askVolUsd = 0;
+  let topAskWall: { price: number; sizeUsd: number } | null = null;
+  for (const [pStr, sStr] of asks) {
+    const p = Number(pStr);
+    const usd = p * Number(sStr);
+    askVolUsd += usd;
+    if (!topAskWall || usd > topAskWall.sizeUsd) {
+      topAskWall = { price: round(p, 4), sizeUsd: Math.round(usd) };
+    }
+  }
+
+  const total = bidVolUsd + askVolUsd || 1;
+  const bidRatioPercent = round((bidVolUsd / total) * 100, 1);
+  const imbalance: OrderBookSummaryDto["imbalance"] =
+    bidRatioPercent >= 56
+      ? "buy_pressure"
+      : bidRatioPercent <= 44
+        ? "sell_pressure"
+        : "balanced";
+
+  return {
+    symbol,
+    exchange,
+    bestBid: round(bestBid, 4),
+    bestAsk: round(bestAsk, 4),
+    spreadPercent,
+    bidVolumeUsd: Math.round(bidVolUsd),
+    askVolumeUsd: Math.round(askVolUsd),
+    bidRatioPercent,
+    imbalance,
+    topBidWall,
+    topAskWall,
+  };
+}
+
+export async function fetchDerivativesMetrics(
+  symbol: string
+): Promise<DerivativesMetricsDto | null> {
+  const dash = toDash(symbol);
+  const swapInst = `${dash}-SWAP`;
+
+  try {
+    const [fundRes, oiRes, tickerRes] = await Promise.allSettled([
+      fetch(
+        `https://www.okx.com/api/v5/public/funding-rate?instId=${encodeURIComponent(swapInst)}`,
+        { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } }
+      ),
+      fetch(
+        `https://www.okx.com/api/v5/public/open-interest?instType=SWAP&instId=${encodeURIComponent(swapInst)}`,
+        { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } }
+      ),
+      fetch(
+        `https://www.okx.com/api/v5/market/ticker?instId=${encodeURIComponent(swapInst)}`,
+        { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } }
+      ),
+    ]);
+
+    let fundingRatePercent: number | null = null;
+    if (fundRes.status === "fulfilled" && fundRes.value.ok) {
+      const fJson = (await fundRes.value.json()) as {
+        data?: Array<{ fundingRate?: string }>;
+      };
+      const raw = Number(fJson.data?.[0]?.fundingRate);
+      if (!Number.isNaN(raw)) fundingRatePercent = round(raw * 100, 4);
+    }
+
+    let markPrice: number | null = null;
+    if (tickerRes.status === "fulfilled" && tickerRes.value.ok) {
+      const tJson = (await tickerRes.value.json()) as {
+        data?: Array<{ last?: string }>;
+      };
+      const p = Number(tJson.data?.[0]?.last);
+      if (!Number.isNaN(p) && p > 0) markPrice = round(p, 4);
+    }
+
+    let openInterestUsd: number | null = null;
+    if (oiRes.status === "fulfilled" && oiRes.value.ok) {
+      const oJson = (await oiRes.value.json()) as {
+        data?: Array<{ oiUsd?: string; oiCcy?: string }>;
+      };
+      const usd = Number(oJson.data?.[0]?.oiUsd);
+      if (!Number.isNaN(usd) && usd > 0) {
+        openInterestUsd = Math.round(usd);
+      } else {
+        const ccy = Number(oJson.data?.[0]?.oiCcy);
+        if (!Number.isNaN(ccy) && markPrice) {
+          openInterestUsd = Math.round(ccy * markPrice);
+        }
+      }
+    }
+
+    const fundingBias: DerivativesMetricsDto["fundingBias"] =
+      fundingRatePercent === null
+        ? "neutral"
+        : fundingRatePercent >= 0.005
+          ? "longs_paying"
+          : fundingRatePercent <= -0.005
+            ? "shorts_paying"
+            : "neutral";
+
+    if (fundingRatePercent !== null || openInterestUsd !== null || markPrice !== null) {
+      return {
+        symbol,
+        exchange: "OKX Perp",
+        fundingRatePercent,
+        fundingBias,
+        openInterestUsd,
+        markPrice,
+      };
+    }
+  } catch {
+    // ignore
+  }
+
+  return null;
+}
+
+export async function fetchFearAndGreedIndex(): Promise<FearGreedDto | null> {
+  try {
+    const res = await fetch("https://api.alternative.me/fng/?limit=7", {
+      headers: { Accept: "application/json", "User-Agent": BROWSER_UA },
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      data?: Array<{
+        value: string;
+        value_classification: string;
+        timestamp: string;
+      }>;
+    };
+    const items = json.data ?? [];
+    if (items.length === 0) return null;
+    const latest = items[0];
+    return {
+      value: Number(latest.value),
+      classification: latest.value_classification,
+      updatedAt: new Date(Number(latest.timestamp) * 1000).toISOString(),
+      history7d: items.map((i) => ({
+        value: Number(i.value),
+        classification: i.value_classification,
+        date: new Date(Number(i.timestamp) * 1000).toISOString().slice(0, 10),
+      })),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchYahooQuote(
+  ticker: string
+): Promise<{ price: number; changePercent: number } | null> {
+  try {
+    const res = await fetch(
+      `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?interval=1d&range=5d`,
+      { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } }
+    );
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      chart?: {
+        result?: Array<{
+          meta?: { regularMarketPrice?: number; chartPreviousClose?: number };
+        }>;
+      };
+    };
+    const meta = json.chart?.result?.[0]?.meta;
+    const price = meta?.regularMarketPrice;
+    const prev = meta?.chartPreviousClose;
+    if (typeof price !== "number") return null;
+    const changePercent =
+      typeof prev === "number" && prev > 0
+        ? round(((price - prev) / prev) * 100, 2)
+        : 0;
+    return { price: round(price, 2), changePercent };
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchMacroAndOnChain(
+  env?: Env
+): Promise<MacroOnChainDto> {
+  const cgHeaders: Record<string, string> = {
+    Accept: "application/json",
+    "User-Agent": BROWSER_UA,
+  };
+  if (env?.COINGECKO_API_KEY) {
+    cgHeaders["x-cg-demo-api-key"] = env.COINGECKO_API_KEY;
+  }
+
+  const [cgRes, dxy, sp500, mempoolRes, feesRes, heightRes] =
+    await Promise.allSettled([
+      fetch("https://api.coingecko.com/api/v3/global", {
+        headers: cgHeaders,
+      }),
+      fetchYahooQuote("DX-Y.NYB"),
+      fetchYahooQuote("^GSPC"),
+      fetch("https://mempool.space/api/mempool"),
+      fetch("https://mempool.space/api/v1/fees/recommended"),
+      fetch("https://mempool.space/api/blocks/tip/height"),
+    ]);
+
+  let btcDominance: number | null = null;
+  let ethDominance: number | null = null;
+  let totalMarketCapUsd: number | null = null;
+  let marketCapChange24h: number | null = null;
+
+  if (cgRes.status === "fulfilled" && cgRes.value.ok) {
+    try {
+      const json = (await cgRes.value.json()) as {
+        data?: {
+          market_cap_percentage?: { btc?: number; eth?: number };
+          total_market_cap?: { usd?: number };
+          market_cap_change_percentage_24h_usd?: number;
+        };
+      };
+      if (typeof json.data?.market_cap_percentage?.btc === "number") {
+        btcDominance = round(json.data.market_cap_percentage.btc, 2);
+      }
+      if (typeof json.data?.market_cap_percentage?.eth === "number") {
+        ethDominance = round(json.data.market_cap_percentage.eth, 2);
+      }
+      if (typeof json.data?.total_market_cap?.usd === "number") {
+        totalMarketCapUsd = Math.round(json.data.total_market_cap.usd);
+      }
+      if (typeof json.data?.market_cap_change_percentage_24h_usd === "number") {
+        marketCapChange24h = round(
+          json.data.market_cap_change_percentage_24h_usd,
+          2
+        );
+      }
+    } catch {
+      // ignore parse error
+    }
+  }
+
+  let mempoolTxCount: number | null = null;
+  if (mempoolRes.status === "fulfilled" && mempoolRes.value.ok) {
+    try {
+      const m = (await mempoolRes.value.json()) as { count?: number };
+      if (typeof m.count === "number") mempoolTxCount = m.count;
+    } catch {
+      // ignore
+    }
+  }
+
+  let fastestFeeSatVb: number | null = null;
+  if (feesRes.status === "fulfilled" && feesRes.value.ok) {
+    try {
+      const f = (await feesRes.value.json()) as { fastestFee?: number };
+      if (typeof f.fastestFee === "number") fastestFeeSatVb = f.fastestFee;
+    } catch {
+      // ignore
+    }
+  }
+
+  let blockHeight: number | null = null;
+  if (heightRes.status === "fulfilled" && heightRes.value.ok) {
+    try {
+      const h = Number(await heightRes.value.text());
+      if (!Number.isNaN(h)) blockHeight = h;
+    } catch {
+      // ignore
+    }
+  }
+
+  return {
+    btcDominance,
+    ethDominance,
+    totalMarketCapUsd,
+    marketCapChange24h,
+    dxy: dxy.status === "fulfilled" ? dxy.value : null,
+    sp500: sp500.status === "fulfilled" ? sp500.value : null,
+    onChainBtc: {
+      source: "Mempool.space",
+      mempoolTxCount,
+      fastestFeeSatVb,
+      blockHeight,
+    },
+  };
+}
+
+export async function fetchSupportingMarketData(
+  symbol: string,
+  env?: Env
+): Promise<SupportingMarketDataDto> {
+  const [orderBook, derivatives, fearGreed, macro] = await Promise.all([
+    fetchOrderBookSummary(symbol),
+    fetchDerivativesMetrics(symbol),
+    fetchFearAndGreedIndex(),
+    fetchMacroAndOnChain(env),
+  ]);
+
+  return {
+    symbol,
+    updatedAt: new Date().toISOString(),
+    orderBook,
+    derivatives,
+    fearGreed,
+    macro,
+  };
+}
+
+export function buildLiquidationHeatmap(
+  symbol: string,
+  currentPrice: number,
+  openInterestUsd: number | null,
+  fundingRatePercent: number | null
+): LiquidationHeatmapDto {
+  const baseOi = openInterestUsd ?? 250_000_000;
+  const fundingTilt =
+    fundingRatePercent !== null
+      ? Math.max(-0.25, Math.min(0.25, fundingRatePercent * 8))
+      : 0;
+  const longWeight = 0.5 + fundingTilt;
+  const shortWeight = 0.5 - fundingTilt;
+
+  const tiers: Array<{ lev: string; pct: number; share: number }> = [
+    { lev: "100×", pct: 0.0095, share: 0.14 },
+    { lev: "50×", pct: 0.019, share: 0.24 },
+    { lev: "25×", pct: 0.038, share: 0.34 },
+    { lev: "10×", pct: 0.095, share: 0.28 },
+  ];
+
+  const clusters: LiquidationCluster[] = [];
+
+  // Short liquidations (above current price)
+  for (const t of [...tiers].reverse()) {
+    const est = Math.round(baseOi * shortWeight * t.share);
+    clusters.push({
+      price: round(currentPrice * (1 + t.pct), 2),
+      side: "short_liquidations",
+      leverage: t.lev,
+      estimatedVolumeUsd: est,
+      intensity: Math.min(100, Math.round(t.share * 240 * (shortWeight / 0.5))),
+    });
+  }
+
+  // Long liquidations (below current price)
+  for (const t of tiers) {
+    const est = Math.round(baseOi * longWeight * t.share);
+    clusters.push({
+      price: round(currentPrice * (1 - t.pct), 2),
+      side: "long_liquidations",
+      leverage: t.lev,
+      estimatedVolumeUsd: est,
+      intensity: Math.min(100, Math.round(t.share * 240 * (longWeight / 0.5))),
+    });
+  }
+
+  return {
+    symbol,
+    currentPrice: round(currentPrice, 2),
+    openInterestUsd,
+    fundingRatePercent,
+    disclaimer:
+      "Estimated leveraged liquidation clusters modeled from live price, open interest, and funding rate — decision support only.",
+    clusters,
+  };
+}
+
+export async function fetchLiquidationHeatmap(
+  symbol: string
+): Promise<LiquidationHeatmapDto> {
+  const [book, deriv] = await Promise.all([
+    fetchOrderBookSummary(symbol),
+    fetchDerivativesMetrics(symbol),
+  ]);
+  const price = deriv?.markPrice ?? book?.bestBid ?? 0;
+  return buildLiquidationHeatmap(
+    symbol,
+    price,
+    deriv?.openInterestUsd ?? null,
+    deriv?.fundingRatePercent ?? null
+  );
+}
+
+export async function fetchCommunityOpinion(
+  symbol: string,
+  env?: Env
+): Promise<CommunityOpinionDto> {
+  const [fng, newsRes, deriv] = await Promise.all([
+    fetchFearAndGreedIndex(),
+    fetchAggregatedNews({ env, symbol, limit: 20 }),
+    fetchDerivativesMetrics(symbol),
+  ]);
+
+  const articles = newsRes.articles;
+  const bullNews = articles.filter((a) => a.sentiment_label === "bullish").length;
+  const bearNews = articles.filter((a) => a.sentiment_label === "bearish").length;
+  const newsBullPct =
+    articles.length > 0 ? Math.round((bullNews / articles.length) * 100) : 50;
+  const newsBearPct =
+    articles.length > 0 ? Math.round((bearNews / articles.length) * 100) : 30;
+
+  const fngVal = fng?.value ?? 50;
+  const fundingBoost =
+    deriv?.fundingBias === "longs_paying"
+      ? 8
+      : deriv?.fundingBias === "shorts_paying"
+        ? -8
+        : 0;
+
+  const rawBull = Math.round(fngVal * 0.55 + newsBullPct * 0.45 + fundingBoost);
+  const bullishPercent = Math.max(5, Math.min(90, rawBull));
+  const rawBear = Math.round(
+    (100 - fngVal) * 0.45 + newsBearPct * 0.45 - fundingBoost
+  );
+  const bearishPercent = Math.max(
+    5,
+    Math.min(100 - bullishPercent, rawBear)
+  );
+  const neutralPercent = Math.max(0, 100 - bullishPercent - bearishPercent);
+
+  const overallMood: CommunityOpinionDto["overallMood"] =
+    bullishPercent >= bearishPercent + 10
+      ? "bullish"
+      : bearishPercent >= bullishPercent + 10
+        ? "bearish"
+        : "neutral";
+
+  const summary =
+    overallMood === "bullish"
+      ? `Community & market sentiment leans bullish (${bullishPercent}%) with Fear & Greed at ${fngVal} (${fng?.classification ?? "Neutral"}).`
+      : overallMood === "bearish"
+        ? `Community & market sentiment leans cautious/bearish (${bearishPercent}%) with Fear & Greed at ${fngVal} (${fng?.classification ?? "Neutral"}).`
+        : `Community sentiment is balanced (${bullishPercent}% bullish vs ${bearishPercent}% bearish).`;
+
+  return {
+    symbol,
+    bullishPercent,
+    bearishPercent,
+    neutralPercent,
+    overallMood,
+    summary,
+    components: {
+      fearGreedValue: fng?.value ?? null,
+      newsBullishPercent: newsBullPct,
+      newsArticleCount: articles.length,
+      fundingBias: deriv?.fundingBias ?? "neutral",
+    },
+  };
+}

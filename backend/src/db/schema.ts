@@ -98,8 +98,27 @@ export const candles = pgTable(
   ]
 );
 
+export const news_articles = pgTable(
+  "news_articles",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    source: text("source").notNull(),
+    title: text("title").notNull(),
+    url: text("url").notNull().unique(),
+    published_at: timestamp("published_at", { withTimezone: true }).notNull(),
+    sentiment_score: numeric("sentiment_score").notNull().default("0"),
+    related_symbols: text("related_symbols").array().notNull().default([]),
+    is_listing_event: boolean("is_listing_event").notNull().default(false),
+  },
+  (table) => [
+    index("news_articles_published_at_idx").on(table.published_at),
+    index("news_articles_is_listing_idx").on(table.is_listing_event),
+  ]
+);
+
 export type UserRow = typeof users.$inferSelect;
 export type RefreshTokenRow = typeof refresh_tokens.$inferSelect;
 export type EmailOtpCodeRow = typeof email_otp_codes.$inferSelect;
 export type WatchlistRow = typeof watchlists.$inferSelect;
 export type CandleRow = typeof candles.$inferSelect;
+export type NewsArticleRow = typeof news_articles.$inferSelect;

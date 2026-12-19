@@ -6,8 +6,10 @@ import { useAuth } from "../context/AuthContext";
 import {
   type MarketSymbolInfo,
   type NewsArticleDto,
+  type PredictionDto,
   fetchMarketSymbols,
   fetchNewsFeed,
+  fetchUserPredictions,
   fetchWatchlist,
 } from "../lib/api";
 
@@ -18,6 +20,9 @@ export function DashboardPage() {
   const [symbols, setSymbols] = useState<MarketSymbolInfo[]>([]);
   const [watchlistSymbols, setWatchlistSymbols] = useState<string[]>([]);
   const [recentNews, setRecentNews] = useState<NewsArticleDto[]>([]);
+  const [recentPredictions, setRecentPredictions] = useState<PredictionDto[]>(
+    []
+  );
 
   useEffect(() => {
     fetchMarketSymbols()
@@ -33,45 +38,57 @@ export function DashboardPage() {
     fetchWatchlist(accessToken)
       .then((res) => setWatchlistSymbols(res.items.map((i) => i.symbol)))
       .catch(() => {});
+    fetchUserPredictions(accessToken, 5)
+      .then((res) => setRecentPredictions(res.predictions))
+      .catch(() => {});
   }, [accessToken]);
 
   const activeWatchlist =
     watchlistSymbols.length > 0 ? watchlistSymbols : DEFAULT_WATCHLIST_SYMBOLS;
 
-  const symbolMap = new Map(symbols.map((s) => [s.symbol, s]));
+  const symbolMap = new Map(
+    symbols.map((s) => [`${s.symbol.toUpperCase()}:${s.market.toUpperCase()}`, s])
+  );
+  const symbolFallbackMap = new Map(
+    symbols.map((s) => [s.symbol.toUpperCase(), s])
+  );
 
   return (
     <AppShell title="Dashboard">
-      {/* Top 4 KPI Cards */}
-      <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-xl border border-subtle bg-surface p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-none">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
-            Open Predictions
+      {/* Top 4 KPI Cards (2x2 compact on mobile) */}
+      <section className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+        <div className="rounded-xl border border-subtle bg-surface p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5 dark:shadow-none">
+          <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-ink-muted sm:text-[11px]">
+            AI Predictions
           </p>
-          <p className="mt-2 text-2xl font-bold text-ink">0</p>
-          <p className="mt-1 text-xs text-ink-muted">
-            AI predictions launch in Phase 7
+          <p className="mt-1.5 text-xl font-bold text-ink sm:mt-2 sm:text-2xl">
+            {recentPredictions.length}
+          </p>
+          <p className="mt-1 truncate text-[11px] text-ink-muted sm:text-xs">
+            {recentPredictions.length > 0
+              ? `Latest: ${recentPredictions[0].symbol} (${recentPredictions[0].direction.toUpperCase()})`
+              : "Run ✦ AI Mode on any chart"}
           </p>
         </div>
 
-        <div className="rounded-xl border border-subtle bg-surface p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-none">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+        <div className="rounded-xl border border-subtle bg-surface p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5 dark:shadow-none">
+          <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-ink-muted sm:text-[11px]">
             30D Hit Rate
           </p>
-          <p className="mt-2 text-2xl font-bold text-emerald-600 dark:text-emerald-400">
+          <p className="mt-1.5 text-xl font-bold text-emerald-600 sm:mt-2 sm:text-2xl dark:text-emerald-400">
             —
           </p>
-          <p className="mt-1 text-xs text-ink-muted">
-            Track record launches in Phase 9
+          <p className="mt-1 truncate text-[11px] text-ink-muted sm:text-xs">
+            Track record in Phase 9
           </p>
         </div>
 
-        <div className="rounded-xl border border-subtle bg-surface p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-none">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+        <div className="rounded-xl border border-subtle bg-surface p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5 dark:shadow-none">
+          <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-ink-muted sm:text-[11px]">
             Account Security
           </p>
           <p
-            className={`mt-2 text-xl font-bold ${
+            className={`mt-1.5 text-lg font-bold sm:mt-2 sm:text-xl ${
               user?.two_factor_enabled
                 ? "text-emerald-600 dark:text-emerald-400"
                 : "text-brand-text"
@@ -79,7 +96,7 @@ export function DashboardPage() {
           >
             {user?.two_factor_enabled ? "2FA Active" : "2FA Off"}
           </p>
-          <p className="mt-1 text-xs text-ink-muted">
+          <p className="mt-1 truncate text-[11px] text-ink-muted sm:text-xs">
             <Link
               to="/settings"
               className="font-medium text-brand-text hover:underline"
@@ -91,12 +108,14 @@ export function DashboardPage() {
           </p>
         </div>
 
-        <div className="rounded-xl border border-subtle bg-surface p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-none">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+        <div className="rounded-xl border border-subtle bg-surface p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5 dark:shadow-none">
+          <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-ink-muted sm:text-[11px]">
             Linked Exchanges
           </p>
-          <p className="mt-2 text-xl font-bold text-ink">None yet</p>
-          <p className="mt-1 text-xs text-ink-muted">
+          <p className="mt-1.5 text-lg font-bold text-ink sm:mt-2 sm:text-xl">
+            None yet
+          </p>
+          <p className="mt-1 truncate text-[11px] text-ink-muted sm:text-xs">
             Read-only linking in Phase 10
           </p>
         </div>
@@ -107,35 +126,75 @@ export function DashboardPage() {
         {/* Left: Best Coins to Trade */}
         <div className="flex flex-col justify-between rounded-xl border border-subtle bg-surface p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)] lg:col-span-7 dark:shadow-none">
           <div>
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <div>
                 <h2 className="text-base font-semibold text-ink">
-                  Best Coins to Trade
+                  Recent AI Predictions
                 </h2>
                 <p className="mt-0.5 text-xs text-ink-muted">
-                  Screened across technicals, fundamentals, and news sentiment
+                  Grounded in live technicals, SMC structure, and news sentiment
                 </p>
               </div>
-              <span className="rounded-full border border-subtle bg-surface-muted px-2.5 py-1 text-[11px] font-medium text-ink-secondary">
-                Phase 8
-              </span>
-            </div>
-
-            <div className="mt-6 rounded-lg border border-dashed border-subtle bg-surface-muted/40 px-5 py-9 text-center">
-              <p className="text-sm font-medium text-ink">
-                AI market screener launches in Phase 8
-              </p>
-              <p className="mt-1 text-xs text-ink-secondary">
-                Manual charting with live WebSocket candles, indicators, and
-                drawing tools is ready now.
-              </p>
               <Link
-                to="/chart/BTC-USDT"
-                className="mt-4 inline-block rounded-lg bg-brand px-4 py-2 text-xs font-semibold text-brand-fg transition hover:bg-brand-hover"
+                to="/chart/BTC-USDT?mode=ai"
+                className="shrink-0 rounded-full border border-brand/40 bg-brand/10 px-3 py-1 text-[11px] font-semibold text-brand-text transition hover:bg-brand/20"
               >
-                Open Live Chart →
+                ✦ Open AI Mode →
               </Link>
             </div>
+
+            {recentPredictions.length > 0 ? (
+              <div className="mt-4 space-y-2.5">
+                {recentPredictions.map((p) => (
+                  <Link
+                    key={p.id}
+                    to={`/chart/${encodeURIComponent(p.symbol.replace("/", "-"))}?market=${p.market}&mode=ai`}
+                    className="flex items-center justify-between gap-3 rounded-lg border border-subtle bg-surface-muted/30 px-4 py-3 transition hover:border-brand/50"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-sm font-bold text-ink">
+                          {p.symbol}
+                        </span>
+                        <span className="text-[11px] text-ink-muted">
+                          {p.timeframe} · {p.confidence}% conf.
+                        </span>
+                      </div>
+                      <p className="mt-0.5 truncate text-xs text-ink-secondary">
+                        {p.headline}
+                      </p>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
+                        p.direction === "long"
+                          ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                          : p.direction === "short"
+                            ? "bg-rose-500/15 text-rose-500"
+                            : "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                      }`}
+                    >
+                      {p.direction.replace("_", " ")}
+                    </span>
+                  </Link>
+                ))}
+              </div>
+            ) : (
+              <div className="mt-6 rounded-lg border border-dashed border-subtle bg-surface-muted/40 px-5 py-9 text-center">
+                <p className="text-sm font-medium text-ink">
+                  No AI predictions generated yet
+                </p>
+                <p className="mt-1 text-xs text-ink-secondary">
+                  Open any live chart and click ✦ AI Predict to generate a
+                  grounded setup with Entry, Stop-Loss, and Targets.
+                </p>
+                <Link
+                  to="/chart/BTC-USDT"
+                  className="mt-4 inline-block rounded-lg bg-brand px-4 py-2 text-xs font-semibold text-brand-fg transition hover:bg-brand-hover"
+                >
+                  Open Live Chart →
+                </Link>
+              </div>
+            )}
           </div>
 
           <p className="mt-5 text-[11px] text-ink-muted">
@@ -157,8 +216,18 @@ export function DashboardPage() {
             </div>
 
             <div className="mt-3 divide-y divide-subtle">
-              {activeWatchlist.map((sym) => {
-                const info = symbolMap.get(sym);
+              {activeWatchlist.map((rawEntry) => {
+                const [baseSym, rawMkt] = rawEntry.split(":");
+                const mkt = (
+                  rawMkt
+                    ? rawMkt.toLowerCase()
+                    : baseSym.includes("/")
+                      ? "spot"
+                      : "stocks"
+                ) as MarketSymbolInfo["market"];
+                const info =
+                  symbolMap.get(`${baseSym.toUpperCase()}:${mkt.toUpperCase()}`) ??
+                  symbolFallbackMap.get(baseSym.toUpperCase());
                 const priceNum = info?.price ? Number(info.price) : null;
                 const changeNum = info?.change_24h_percent
                   ? Number(info.change_24h_percent)
@@ -167,14 +236,21 @@ export function DashboardPage() {
 
                 return (
                   <Link
-                    key={sym}
-                    to={`/chart/${sym.replace("/", "-")}`}
+                    key={rawEntry}
+                    to={`/chart/${encodeURIComponent(baseSym.replace("/", "-"))}?market=${mkt}`}
                     className="flex items-center justify-between py-3 transition hover:opacity-80"
                   >
                     <div>
-                      <p className="text-sm font-semibold text-ink">{sym}</p>
+                      <div className="flex items-center gap-1.5">
+                        <p className="text-sm font-semibold text-ink">
+                          {baseSym}
+                        </p>
+                        <span className="rounded bg-surface-muted px-1.5 py-0.5 text-[9px] font-bold uppercase text-ink-muted">
+                          {mkt === "stocks" ? "shares" : mkt}
+                        </span>
+                      </div>
                       <p className="text-[11px] text-ink-muted">
-                        {info?.name ?? "Crypto Pair"}
+                        {info?.name ?? "Tracked Asset"}
                       </p>
                     </div>
                     <div className="text-right font-mono">

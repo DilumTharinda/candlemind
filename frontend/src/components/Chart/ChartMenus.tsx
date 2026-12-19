@@ -499,8 +499,17 @@ export function TemplatesDropdown({
   onDeleteTemplate,
 }: TemplatesDropdownProps) {
   const [open, setOpen] = useState(false);
+  const [alignRight, setAlignRight] = useState(false);
   const [name, setName] = useState("");
   const ref = useDropdownClose(() => setOpen(false));
+
+  function toggleOpen() {
+    if (!open && ref.current) {
+      const rect = ref.current.getBoundingClientRect();
+      setAlignRight(rect.left + 272 > window.innerWidth);
+    }
+    setOpen((o) => !o);
+  }
 
   function handleSave() {
     const trimmed = name.trim();
@@ -513,7 +522,7 @@ export function TemplatesDropdown({
     <div ref={ref} className="relative">
       <button
         type="button"
-        onClick={() => setOpen((o) => !o)}
+        onClick={toggleOpen}
         title="Save & Load Indicator Templates"
         className="inline-flex items-center gap-1 rounded-lg border border-subtle bg-surface-muted/70 px-2.5 py-1.5 text-xs font-semibold text-ink-secondary transition hover:border-brand/50 hover:text-ink"
       >
@@ -522,7 +531,9 @@ export function TemplatesDropdown({
       </button>
 
       {open && (
-        <div className="absolute right-0 top-full z-40 mt-1.5 w-64 rounded-xl border border-subtle bg-surface p-2 shadow-xl">
+        <div
+          className={`absolute ${alignRight ? "right-0" : "left-0"} top-full z-50 mt-1.5 w-64 rounded-xl border border-subtle bg-surface p-2 shadow-xl`}
+        >
           <div className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
             Save Current Setup
           </div>
@@ -598,7 +609,16 @@ interface LayoutDropdownProps {
 
 export function LayoutDropdown({ value, onSelect }: LayoutDropdownProps) {
   const [open, setOpen] = useState(false);
+  const [alignRight, setAlignRight] = useState(false);
   const ref = useDropdownClose(() => setOpen(false));
+
+  function toggleOpen() {
+    if (!open && ref.current) {
+      const rect = ref.current.getBoundingClientRect();
+      setAlignRight(rect.left + 190 > window.innerWidth);
+    }
+    setOpen((o) => !o);
+  }
 
   const labels: Record<ChartLayoutMode, string> = {
     single: "1 Chart",
@@ -611,7 +631,7 @@ export function LayoutDropdown({ value, onSelect }: LayoutDropdownProps) {
     <div ref={ref} className="relative">
       <button
         type="button"
-        onClick={() => setOpen((o) => !o)}
+        onClick={toggleOpen}
         title="Multi-Chart Layout"
         className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
           value !== "single"
@@ -624,7 +644,9 @@ export function LayoutDropdown({ value, onSelect }: LayoutDropdownProps) {
       </button>
 
       {open && (
-        <div className="absolute right-0 top-full z-40 mt-1.5 w-44 rounded-xl border border-subtle bg-surface p-1.5 shadow-xl">
+        <div
+          className={`absolute ${alignRight ? "right-0" : "left-0"} top-full z-50 mt-1.5 w-44 rounded-xl border border-subtle bg-surface p-1.5 shadow-xl`}
+        >
           <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
             Chart Layout
           </div>

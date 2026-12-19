@@ -70,8 +70,18 @@ export const MtfAlignmentQuerySchema = z.object({
   market: MarketCategorySchema.default("spot"),
 });
 
+// Supports both bare symbols (BTC/USDT) and market-scoped watchlist keys (BTC/USDT:SPOT, BTC/USDT:FUTURES, BTC/USDT:MARGIN)
+export const WatchlistSymbolSchema = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .regex(
+    /^[A-Z0-9^.=/-]{1,24}(:[A-Z]{2,15})?$/,
+    "Invalid watchlist symbol format (e.g. BTC/USDT:SPOT, BTC/USDT:FUTURES, AAPL:STOCKS)."
+  );
+
 export const AddWatchlistSchema = z.object({
-  symbol: SymbolSchema,
+  symbol: WatchlistSymbolSchema,
 });
 
 export interface CandleDto {

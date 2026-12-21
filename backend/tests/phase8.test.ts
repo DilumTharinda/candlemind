@@ -263,7 +263,7 @@ describe("Phase 8 — Multi-Agent Pipeline, Model Selection, Screener & Persiste
 
     expect(agreement?.aligned).toBe(false);
     expect(agreement?.agreementLevel).toBe("conflicting");
-    expect(agreement?.warning).toContain("FR-18");
+    expect(agreement?.warning).toContain("Multi-timeframe disagreement");
   });
 
   it("validates auth and AI model selection on PATCH /api/v1/users/me (FR-22)", async () => {

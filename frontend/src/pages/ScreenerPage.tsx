@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { AppShell } from "../components/AppShell";
+import { ModalAnalysisSkeleton } from "../components/LoadingSkeletons";
 import { useAuth } from "../context/AuthContext";
 import {
   ApiError,
@@ -36,14 +37,305 @@ function symbolToRouteParam(symbol: string): string {
   return encodeURIComponent(symbol.replace(/\//g, "-"));
 }
 
-function mtfBadgeClass(level: string | undefined): string {
-  if (level === "strong") {
-    return "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400";
+function extractBaseTicker(symbol: string): string {
+  return symbol.split("/")[0]?.replace(/[^A-Z0-9]/gi, "").toUpperCase() || symbol.slice(0, 3).toUpperCase();
+}
+
+const COIN_AVATAR_COLORS: Record<string, string> = {
+  BTC: "bg-amber-500/20 text-amber-400 border-amber-500/40",
+  ETH: "bg-indigo-500/20 text-indigo-400 border-indigo-500/40",
+  SOL: "bg-teal-500/20 text-teal-400 border-teal-500/40",
+  XRP: "bg-amber-400/20 text-amber-300 border-amber-400/40",
+  BNB: "bg-yellow-500/20 text-yellow-400 border-yellow-500/40",
+  SUI: "bg-sky-500/20 text-sky-400 border-sky-500/40",
+  NEAR: "bg-emerald-500/20 text-emerald-400 border-emerald-500/40",
+  LTC: "bg-blue-500/20 text-blue-400 border-blue-500/40",
+  ADA: "bg-cyan-500/20 text-cyan-400 border-cyan-500/40",
+  DOGE: "bg-amber-500/20 text-amber-300 border-amber-500/40",
+  AVAX: "bg-rose-500/20 text-rose-400 border-rose-500/40",
+  LINK: "bg-blue-600/20 text-blue-400 border-blue-500/40",
+};
+
+function CoinAvatar({
+  symbol,
+  size = "md",
+}: {
+  symbol: string;
+  size?: "sm" | "md" | "lg";
+}) {
+  const base = extractBaseTicker(symbol);
+  const colorCls =
+    COIN_AVATAR_COLORS[base] ??
+    "bg-brand/15 text-brand-text border-brand/35";
+  const dim =
+    size === "lg"
+      ? "h-10 w-10 text-xs"
+      : size === "sm"
+        ? "h-6 w-6 text-[9px]"
+        : "h-8 w-8 text-[10px]";
+  return (
+    <span
+      aria-hidden="true"
+      className={`inline-flex shrink-0 items-center justify-center rounded-full border font-mono font-extrabold tracking-tight ${dim} ${colorCls}`}
+    >
+      {base.slice(0, 3)}
+    </span>
+  );
+}
+
+function MacroGaugeSvg({ score }: { score: number }) {
+  const clamped = Math.max(-100, Math.min(100, score));
+  const pct = ((clamped + 100) / 200) * 100;
+  const angleDeg = -90 + (pct / 100) * 180;
+  const activeColor =
+    clamped > 15 ? "#10b981" : clamped < -15 ? "#f43f5e" : "#f59e0b";
+  const regimeLabel =
+    clamped > 15 ? "Risk-On" : clamped < -15 ? "Risk-Off" : "Neutral";
+
+  return (
+    <svg
+      width="52"
+      height="30"
+      viewBox="0 0 52 30"
+      className="shrink-0"
+      role="img"
+      aria-label={`Macro score ${clamped} out of 100 (${regimeLabel})`}
+    >
+      <title>
+        Macro Regime: {regimeLabel} ({clamped > 0 ? "+" : ""}
+        {clamped}/100)
+      </title>
+      {/* Background neutral semi-circle track */}
+      <path
+        d="M 6 26 A 20 20 0 0 1 46 26"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="3.5"
+        strokeLinecap="round"
+        className="text-surface-muted"
+      />
+      {/* Dynamic filled arc scaled to real score (-100..+100) */}
+      <path
+        d="M 6 26 A 20 20 0 0 1 46 26"
+        fill="none"
+        stroke={activeColor}
+        strokeWidth="3.5"
+        strokeLinecap="round"
+        pathLength={100}
+        strokeDasharray={`${Math.max(4, pct)} 100`}
+        style={{ transition: "stroke-dasharray 500ms ease, stroke 300ms ease" }}
+      />
+      {/* Smoothly rotating needle */}
+      <g
+        style={{
+          transform: `rotate(${angleDeg}deg)`,
+          transformOrigin: "26px 26px",
+          transition: "transform 500ms cubic-bezier(0.22, 1, 0.36, 1)",
+        }}
+      >
+        <line
+          x1="26"
+          y1="26"
+          x2="26"
+          y2="10"
+          stroke={activeColor}
+          strokeWidth="2"
+          strokeLinecap="round"
+        />
+        <circle cx="26" cy="10" r="1.8" fill={activeColor} />
+      </g>
+      <circle cx="26" cy="26" r="2.5" className="fill-ink" />
+    </svg>
+  );
+}
+
+function TrendSparkSvg({ bias }: { bias: string }) {
+  const b = bias.toLowerCase();
+  if (b.includes("bull")) {
+    return (
+      <svg width="34" height="20" viewBox="0 0 34 20" className="shrink-0 text-emerald-500">
+        <polyline
+          points="2,16 11,11 18,13 30,4"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <polyline
+          points="24,4 30,4 30,10"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
   }
-  if (level === "moderate") {
-    return "border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400";
+  if (b.includes("bear")) {
+    return (
+      <svg width="34" height="20" viewBox="0 0 34 20" className="shrink-0 text-rose-500">
+        <polyline
+          points="2,4 11,9 18,7 30,16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <polyline
+          points="24,16 30,16 30,10"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
   }
-  return "border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-400";
+  return (
+    <svg width="34" height="20" viewBox="0 0 34 20" className="shrink-0 text-ink-muted">
+      <line
+        x1="4"
+        y1="10"
+        x2="30"
+        y2="10"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeDasharray="3 3"
+      />
+    </svg>
+  );
+}
+
+function MtfSignalStrip({
+  timeframes,
+}: {
+  timeframes: Array<{ timeframe: string; bias: string }>;
+}) {
+  return (
+    <div className="mt-1.5 inline-flex max-w-full flex-wrap items-center divide-x divide-subtle/60 rounded-md bg-surface-muted/55 px-1 py-0.5">
+      {timeframes.map((tf) => {
+        const b = tf.bias.toLowerCase();
+        const isBull = b === "bullish";
+        const isBear = b === "bearish";
+        const arrowColor = isBull
+          ? "text-emerald-500"
+          : isBear
+            ? "text-rose-500"
+            : "text-ink-muted";
+        const symbol = isBull ? "▲" : isBear ? "▼" : "•";
+        return (
+          <span
+            key={tf.timeframe}
+            title={`${tf.timeframe}: ${tf.bias}`}
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 font-mono text-[10px]"
+          >
+            <span className="text-ink-muted">{tf.timeframe}</span>
+            <span className={`text-[8px] font-bold ${arrowColor}`}>{symbol}</span>
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
+function ScreenerLoadingSkeleton({ market }: { market: string }) {
+  return (
+    <div className="space-y-4">
+      {/* Live Scanning Progress Header */}
+      <div className="rounded-xl border border-subtle bg-surface p-3.5">
+        <div className="mb-2 flex items-center justify-between text-xs">
+          <span className="inline-flex items-center gap-2 font-medium text-ink">
+            <span className="h-2 w-2 animate-pulse rounded-full bg-brand" />
+            Evaluating live {market} market structure, liquidity &amp; macro regime...
+          </span>
+          <span className="font-mono text-[10px] uppercase tracking-wider text-ink-muted">
+            Scanning
+          </span>
+        </div>
+        <div className="screener-scan-bar h-1 w-full rounded-full" />
+      </div>
+
+      {/* 5 Macro Skeleton Cards */}
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
+        {Array.from({ length: 5 }).map((_, i) => (
+          <div
+            key={i}
+            className="flex items-center justify-between rounded-xl border border-subtle bg-surface px-4 py-3"
+          >
+            <div className="space-y-2">
+              <div className="screener-shimmer h-2.5 w-16 rounded" />
+              <div className="screener-shimmer h-4 w-14 rounded" />
+            </div>
+            <div className="screener-shimmer h-6 w-10 rounded-full" />
+          </div>
+        ))}
+      </div>
+
+      {/* #1 Featured Hero Skeleton */}
+      <div className="overflow-hidden rounded-xl border border-amber-500/30 bg-surface">
+        <div className="border-b border-subtle/60 bg-amber-500/5 px-4 py-2">
+          <div className="screener-shimmer h-3 w-56 rounded" />
+        </div>
+        <div className="grid grid-cols-1 gap-4 p-4 lg:grid-cols-[1.2fr_90px_1.1fr_1fr_1.4fr_130px] lg:items-center">
+          <div className="flex items-center gap-3">
+            <div className="screener-shimmer h-10 w-10 rounded-full" />
+            <div className="space-y-1.5">
+              <div className="screener-shimmer h-4 w-24 rounded" />
+              <div className="screener-shimmer h-3 w-32 rounded" />
+            </div>
+          </div>
+          <div className="screener-shimmer h-8 w-16 rounded" />
+          <div className="screener-shimmer h-7 w-36 rounded" />
+          <div className="space-y-1.5">
+            <div className="screener-shimmer h-3 w-24 rounded" />
+            <div className="screener-shimmer h-3 w-28 rounded" />
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            <div className="screener-shimmer h-8 rounded" />
+            <div className="screener-shimmer h-8 rounded" />
+            <div className="screener-shimmer h-8 rounded" />
+          </div>
+          <div className="screener-shimmer h-9 w-full rounded-lg" />
+        </div>
+      </div>
+
+      {/* Horizontal Candidate Row Skeletons */}
+      <div className="space-y-2.5">
+        {Array.from({ length: 3 }).map((_, i) => (
+          <div
+            key={i}
+            className="grid grid-cols-1 gap-3 rounded-xl border border-subtle bg-surface px-4 py-3.5 lg:grid-cols-[1.2fr_90px_1.1fr_1fr_1.4fr_130px] lg:items-center"
+          >
+            <div className="flex items-center gap-3">
+              <div className="screener-shimmer h-8 w-8 rounded-full" />
+              <div className="space-y-1.5">
+                <div className="screener-shimmer h-3.5 w-20 rounded" />
+                <div className="screener-shimmer h-2.5 w-32 rounded" />
+              </div>
+            </div>
+            <div className="screener-shimmer h-6 w-14 rounded" />
+            <div className="screener-shimmer h-6 w-32 rounded" />
+            <div className="screener-shimmer h-6 w-28 rounded" />
+            <div className="screener-shimmer h-7 w-full rounded" />
+            <div className="screener-shimmer h-8 w-full rounded-lg" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function formatScoringModeLabel(mode?: string): string {
+  if (!mode) return "Balanced";
+  if (mode === "trend_following") return "Trend Following";
+  if (mode === "mean_reversion") return "Mean Reversion";
+  if (mode === "volatility_squeeze") return "Volatility Squeeze";
+  return mode.replace(/_/g, " ");
 }
 
 export function ScreenerPage() {
@@ -142,19 +434,15 @@ export function ScreenerPage() {
       <div className="space-y-5">
         {/* Header & Filter Bar */}
         <section className="rounded-xl border border-subtle bg-surface p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5 dark:shadow-none">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+          <div className="flex flex-col gap-3.5 lg:flex-row lg:items-center lg:justify-between">
             <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-xl font-bold text-ink sm:text-2xl">
-                  Best Coins to Trade Screener
-                </h1>
-                <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-emerald-600 dark:text-emerald-400">
-                  Synced with AI Engine v2
-                </span>
-              </div>
-              <p className="mt-1 text-xs text-ink-secondary sm:text-sm">
-                Zero-token deterministic scan across Technicals, SMC Structure,
-                Multi-Timeframe Agreement, Macro Fundamentals &amp; News.
+              <h1 className="text-lg font-bold tracking-tight text-ink sm:text-xl">
+                Market Opportunity Screener
+              </h1>
+              <p className="mt-1 text-xs text-ink-secondary">
+                Real-time quantitative screening across Technicals, Market
+                Structure, Multi-Timeframe Alignment, Macro Fundamentals &amp;
+                News.
               </p>
             </div>
 
@@ -166,21 +454,21 @@ export function ScreenerPage() {
                 type="text"
                 value={customSymbol}
                 onChange={(e) => setCustomSymbol(e.target.value)}
-                placeholder='Ask "Why Not?" (e.g. DOGE/USDT)'
-                className="w-full rounded-lg border border-subtle bg-surface-muted/60 px-3 py-2 text-xs text-ink placeholder:text-ink-muted focus:border-brand focus:outline-none lg:w-64"
+                placeholder="Check asset qualification (e.g. DOGE/USDT)"
+                className="w-full rounded-lg border border-subtle bg-surface-muted/60 px-3 py-1.5 text-xs text-ink placeholder:text-ink-muted focus:border-brand focus:outline-none lg:w-64"
               />
               <button
                 type="submit"
-                className="shrink-0 rounded-lg border border-brand/50 bg-brand/15 px-3 py-2 text-xs font-semibold text-brand-text transition hover:bg-brand/25"
+                className="shrink-0 rounded-lg border border-subtle bg-surface-muted/80 px-3.5 py-1.5 text-xs font-semibold text-ink transition hover:border-brand/50 hover:text-brand-text"
               >
-                Why Not?
+                Inspect
               </button>
             </form>
           </div>
 
-          <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-subtle pt-4">
+          <div className="mt-3.5 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-subtle/80 pt-3.5">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] font-semibold text-ink-muted">
+              <span className="text-[11px] font-medium text-ink-muted">
                 Market:
               </span>
               {MARKET_OPTIONS.map((opt) => (
@@ -188,10 +476,10 @@ export function ScreenerPage() {
                   key={opt.value}
                   type="button"
                   onClick={() => setMarket(opt.value)}
-                  className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
                     market === opt.value
-                      ? "border-brand bg-brand text-brand-fg"
-                      : "border-subtle bg-surface-muted/50 text-ink-secondary hover:text-ink"
+                      ? "border-brand/70 bg-surface-muted text-ink shadow-sm ring-1 ring-brand/30"
+                      : "border-subtle/80 bg-surface-muted/30 text-ink-secondary hover:border-subtle hover:text-ink"
                   }`}
                 >
                   {opt.label}
@@ -200,7 +488,7 @@ export function ScreenerPage() {
             </div>
 
             <div className="flex items-center gap-1.5">
-              <span className="text-[11px] font-semibold text-ink-muted">
+              <span className="text-[11px] font-medium text-ink-muted">
                 TF:
               </span>
               {TIMEFRAME_OPTIONS.map((tf) => (
@@ -208,10 +496,10 @@ export function ScreenerPage() {
                   key={tf}
                   type="button"
                   onClick={() => setTimeframe(tf)}
-                  className={`rounded-lg border px-2.5 py-1 font-mono text-xs font-semibold transition ${
+                  className={`rounded-lg border px-2.5 py-1 font-mono text-xs font-medium transition ${
                     timeframe === tf
-                      ? "border-brand bg-brand/15 text-brand-text"
-                      : "border-subtle bg-surface-muted/50 text-ink-secondary hover:text-ink"
+                      ? "border-brand/70 bg-brand/15 text-brand-text"
+                      : "border-subtle/80 bg-surface-muted/30 text-ink-secondary hover:text-ink"
                   }`}
                 >
                   {tf}
@@ -220,7 +508,7 @@ export function ScreenerPage() {
             </div>
 
             <div className="flex items-center gap-1.5">
-              <span className="text-[11px] font-semibold text-ink-muted">
+              <span className="text-[11px] font-medium text-ink-muted">
                 Min R:R:
               </span>
               {RR_OPTIONS.map((rr) => (
@@ -228,10 +516,10 @@ export function ScreenerPage() {
                   key={rr}
                   type="button"
                   onClick={() => setMinRiskReward(rr)}
-                  className={`rounded-lg border px-2 py-1 font-mono text-xs font-semibold transition ${
+                  className={`rounded-lg border px-2 py-1 font-mono text-xs font-medium transition ${
                     minRiskReward === rr
-                      ? "border-brand bg-brand/15 text-brand-text"
-                      : "border-subtle bg-surface-muted/50 text-ink-secondary hover:text-ink"
+                      ? "border-brand/70 bg-brand/15 text-brand-text"
+                      : "border-subtle/80 bg-surface-muted/30 text-ink-secondary hover:text-ink"
                   }`}
                 >
                   {rr}:1
@@ -243,72 +531,137 @@ export function ScreenerPage() {
               type="button"
               disabled={loading}
               onClick={() => void loadScreener(true)}
-              className="ml-auto rounded-lg bg-brand px-3.5 py-1.5 text-xs font-bold text-brand-fg transition hover:bg-brand-hover disabled:opacity-60"
+              className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-subtle bg-surface-muted/70 px-3 py-1.5 text-xs font-semibold text-ink transition hover:border-brand/50 hover:text-brand-text disabled:opacity-60"
             >
-              {loading ? "Scanning..." : "↻ Force Refresh"}
+              <span className={loading ? "animate-spin" : ""}>↻</span>
+              {loading ? "Scanning..." : "Refresh Scan"}
             </button>
           </div>
+
+          {/* Slim indeterminate scan indicator when refreshing existing results */}
+          {loading && data && (
+            <div className="screener-scan-bar mt-3 h-1 w-full rounded-full" />
+          )}
         </section>
 
-        {/* Macro Backdrop Strip */}
+        {/* Macro Backdrop Strip (5 Visual KPI Cards) */}
         {data && (
           <section className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
-            <div className="rounded-xl border border-subtle bg-surface px-3.5 py-2.5">
-              <p className="text-[10px] font-semibold uppercase text-ink-muted">
-                Macro Score
-              </p>
-              <p
-                className={`mt-0.5 font-mono text-sm font-bold ${
-                  data.macro_summary.score >= 15
-                    ? "text-emerald-500"
-                    : data.macro_summary.score <= -15
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-subtle bg-surface px-4 py-3">
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                  Macro Score
+                </p>
+                <p
+                  className={`mt-1 font-mono text-base font-bold ${
+                    data.macro_summary.score >= 15
+                      ? "text-emerald-500"
+                      : data.macro_summary.score <= -15
+                        ? "text-rose-500"
+                        : "text-ink"
+                  }`}
+                >
+                  {data.macro_summary.score > 0 ? "+" : ""}
+                  {data.macro_summary.score}/100
+                </p>
+              </div>
+              <MacroGaugeSvg score={data.macro_summary.score} />
+            </div>
+
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-subtle bg-surface px-4 py-3">
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                  War / Geopolitics
+                </p>
+                <p
+                  className={`mt-1 text-sm font-bold uppercase ${
+                    data.macro_summary.war_geopolitical_risk === "high"
                       ? "text-rose-500"
-                      : "text-ink"
-                }`}
-              >
-                {data.macro_summary.score > 0 ? "+" : ""}
-                {data.macro_summary.score}/100
-              </p>
-            </div>
-            <div className="rounded-xl border border-subtle bg-surface px-3.5 py-2.5">
-              <p className="text-[10px] font-semibold uppercase text-ink-muted">
-                War / Geopolitics
-              </p>
-              <p
-                className={`mt-0.5 text-sm font-bold uppercase ${
+                      : data.macro_summary.war_geopolitical_risk === "moderate"
+                        ? "text-amber-500"
+                        : "text-emerald-500"
+                  }`}
+                >
+                  {data.macro_summary.war_geopolitical_risk}
+                </p>
+              </div>
+              <span
+                className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
                   data.macro_summary.war_geopolitical_risk === "high"
-                    ? "text-rose-500"
+                    ? "border-rose-500/40 bg-rose-500/15 text-rose-500 dark:text-rose-400"
                     : data.macro_summary.war_geopolitical_risk === "moderate"
-                      ? "text-amber-500"
-                      : "text-emerald-500"
+                      ? "border-amber-500/40 bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                      : "border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
                 }`}
               >
-                {data.macro_summary.war_geopolitical_risk}
-              </p>
+                {data.macro_summary.war_geopolitical_risk === "high"
+                  ? "Risk"
+                  : data.macro_summary.war_geopolitical_risk === "moderate"
+                    ? "Watch"
+                    : "Calm"}
+              </span>
             </div>
-            <div className="rounded-xl border border-subtle bg-surface px-3.5 py-2.5">
-              <p className="text-[10px] font-semibold uppercase text-ink-muted">
-                Oil Impact
-              </p>
-              <p className="mt-0.5 text-sm font-bold capitalize text-ink">
-                {data.macro_summary.oil_impact}
-              </p>
+
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-subtle bg-surface px-4 py-3">
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                  Oil Impact
+                </p>
+                <p
+                  className={`mt-1 text-sm font-bold capitalize ${
+                    data.macro_summary.oil_impact.toLowerCase().includes("bear")
+                      ? "text-rose-500 dark:text-rose-400"
+                      : data.macro_summary.oil_impact.toLowerCase().includes("bull")
+                        ? "text-emerald-500 dark:text-emerald-400"
+                        : "text-ink"
+                  }`}
+                >
+                  {data.macro_summary.oil_impact}
+                </p>
+              </div>
+              <TrendSparkSvg bias={data.macro_summary.oil_impact} />
             </div>
-            <div className="rounded-xl border border-subtle bg-surface px-3.5 py-2.5">
-              <p className="text-[10px] font-semibold uppercase text-ink-muted">
-                Fed / Finance
-              </p>
-              <p className="mt-0.5 text-sm font-bold capitalize text-ink">
+
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-subtle bg-surface px-4 py-3">
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                  Fed / Finance
+                </p>
+                <p className="mt-1 text-sm font-bold capitalize text-ink">
+                  {data.macro_summary.finance_policy_bias}
+                </p>
+              </div>
+              <span
+                className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold capitalize ${
+                  data.macro_summary.finance_policy_bias.toLowerCase().includes("bull")
+                    ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                    : data.macro_summary.finance_policy_bias.toLowerCase().includes("bear")
+                      ? "border-rose-500/40 bg-rose-500/15 text-rose-500 dark:text-rose-400"
+                      : "border-amber-500/35 bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                }`}
+              >
                 {data.macro_summary.finance_policy_bias}
-              </p>
+              </span>
             </div>
-            <div className="col-span-2 rounded-xl border border-subtle bg-surface px-3.5 py-2.5 sm:col-span-1">
-              <p className="text-[10px] font-semibold uppercase text-ink-muted">
-                Stocks / Equities
-              </p>
-              <p className="mt-0.5 text-sm font-bold capitalize text-ink">
-                {data.macro_summary.stock_market_bias}
-              </p>
+
+            <div className="col-span-2 flex items-center justify-between gap-2 rounded-xl border border-subtle bg-surface px-4 py-3 sm:col-span-1">
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                  Stocks / Equities
+                </p>
+                <p
+                  className={`mt-1 text-sm font-bold capitalize ${
+                    data.macro_summary.stock_market_bias.toLowerCase().includes("bull")
+                      ? "text-emerald-500 dark:text-emerald-400"
+                      : data.macro_summary.stock_market_bias.toLowerCase().includes("bear")
+                        ? "text-rose-500 dark:text-rose-400"
+                        : "text-ink"
+                  }`}
+                >
+                  {data.macro_summary.stock_market_bias}
+                </p>
+              </div>
+              <TrendSparkSvg bias={data.macro_summary.stock_market_bias} />
             </div>
           </section>
         )}
@@ -319,22 +672,17 @@ export function ScreenerPage() {
           </div>
         )}
 
-        {loading && !data && (
-          <div className="flex items-center justify-center rounded-xl border border-subtle bg-surface py-16 text-sm text-ink-secondary">
-            <span className="mr-2.5 inline-block h-4 w-4 animate-spin rounded-full border-2 border-brand border-t-transparent" />
-            Screening {market} markets across 5 quantitative pillars...
-          </div>
-        )}
+        {loading && !data && <ScreenerLoadingSkeleton market={market} />}
 
-        {/* Top Trade Candidates */}
+        {/* Qualified Trade Setups — Animated #1 Featured Hero + Sleek Horizontal Rows */}
         {data && (
-          <section className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold text-ink">
-                Top Trade Candidates ({data.top_picks.length})
+          <section className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-ink sm:text-base">
+                Qualified Trade Setups ({data.top_picks.length})
               </h2>
               <span className="text-[11px] text-ink-muted">
-                Scanned {data.scanned_count} assets
+                Evaluated {data.scanned_count} instruments
                 {data.benchmark_symbol ? ` vs ${data.benchmark_symbol}` : ""}
                 {data.cached ? " · Cached (3m)" : ""} ·{" "}
                 {new Date(data.scanned_at).toLocaleTimeString()}
@@ -344,181 +692,396 @@ export function ScreenerPage() {
             {data.top_picks.length === 0 ? (
               <div className="rounded-xl border border-dashed border-subtle bg-surface p-6 text-center">
                 <p className="text-sm font-semibold text-ink">
-                  No high-conviction setups cleared the filters right now
+                  No setups currently meet the active conviction and risk/reward
+                  criteria
                 </p>
                 <p className="mt-1 text-xs text-ink-secondary">
-                  This is a protective feature — try switching timeframe,
-                  lowering Min R:R, or click &ldquo;Ask AI Why Not&rdquo; on any
-                  asset below.
+                  Adjust the timeframe or minimum R:R ratio, or inspect excluded
+                  assets below.
                 </p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-                {data.top_picks.map((pick) => {
+              <div className="space-y-2.5">
+                {data.top_picks.map((pick, index) => {
                   const isLong = pick.direction === "long";
+                  const isHero = index === 0;
+                  const scoreSign = pick.composite_score > 0 ? "+" : "";
+
+                  if (isHero) {
+                    return (
+                      <div key={pick.symbol} className="top-pick-hero-shell">
+                        <article className="overflow-hidden rounded-[0.75rem] bg-surface bg-gradient-to-r from-amber-500/[0.11] via-surface to-surface">
+                          {/* Featured #1 Animated Shimmer Ribbon */}
+                          <div className="top-pick-ribbon-sheen flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/25 bg-amber-500/12 px-4 py-1.5">
+                            <span className="text-[11px] font-bold uppercase tracking-wide text-amber-600 dark:text-amber-300">
+                              ★ Top-Ranked Setup · Highest Conviction (Score{" "}
+                              {scoreSign}
+                              {pick.composite_score} · Confidence{" "}
+                              {pick.confidence}%)
+                            </span>
+                            {pick.time_horizon_hours && (
+                              <span className="font-mono text-[10px] font-semibold text-amber-700/80 dark:text-amber-300/80">
+                                Horizon ~{pick.time_horizon_hours}h
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="grid grid-cols-1 gap-4 p-4 lg:grid-cols-[minmax(195px,1.25fr)_100px_minmax(175px,1.15fr)_minmax(160px,1fr)_minmax(240px,1.5fr)_auto] lg:items-center">
+                            {/* Col 1: Coin & Price */}
+                            <div className="flex items-center gap-3">
+                              <CoinAvatar symbol={pick.symbol} size="lg" />
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <h3 className="truncate text-base font-extrabold text-ink">
+                                    {pick.symbol}
+                                  </h3>
+                                  <span
+                                    className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                                      isLong
+                                        ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                                        : "bg-rose-500/15 text-rose-600 dark:text-rose-400"
+                                    }`}
+                                  >
+                                    {pick.direction}
+                                  </span>
+                                </div>
+                                <p className="font-mono text-lg font-extrabold leading-tight text-ink">
+                                  ${fmtPrice(pick.price)}
+                                </p>
+                                <p className="mt-0.5 truncate text-[11px] capitalize text-ink-muted">
+                                  {pick.market_structure} Structure ·{" "}
+                                  {pick.wyckoff_phase}
+                                </p>
+                              </div>
+                            </div>
+
+                            {/* Col 2: Score & Confidence */}
+                            <div className="flex items-center justify-between gap-3 rounded-lg bg-surface-muted/40 px-3 py-2 lg:block lg:bg-transparent lg:p-0 lg:text-center">
+                              <p
+                                className={`font-mono text-lg font-extrabold ${
+                                  pick.composite_score >= 0
+                                    ? "text-emerald-500"
+                                    : "text-rose-500"
+                                }`}
+                              >
+                                {scoreSign}
+                                {pick.composite_score}
+                              </p>
+                              <div className="w-24 lg:mx-auto lg:mt-1 lg:w-16">
+                                <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-muted">
+                                  <div
+                                    style={{ width: `${pick.confidence}%` }}
+                                    className="h-full rounded-full bg-amber-400"
+                                  />
+                                </div>
+                                <p className="mt-1 text-[10px] font-medium text-ink-muted">
+                                  {pick.confidence}% Conf.
+                                </p>
+                              </div>
+                            </div>
+
+                            {/* Col 3: Unified MTF Alignment Strip */}
+                            <div>
+                              {pick.mtf_agreement && (
+                                <>
+                                  <p className="text-[11px] text-ink-muted">
+                                    MTF:{" "}
+                                    <span className="font-bold capitalize text-ink">
+                                      {pick.mtf_agreement.agreementLevel} (
+                                      {pick.mtf_agreement.alignedCount}/
+                                      {pick.mtf_agreement.totalTimeframes})
+                                    </span>
+                                  </p>
+                                  <MtfSignalStrip
+                                    timeframes={pick.mtf_agreement.timeframes}
+                                  />
+                                </>
+                              )}
+                            </div>
+
+                            {/* Col 4: Quality, Regime, RS & Volume */}
+                            <div className="space-y-1 text-[11px]">
+                              <div className="flex items-center gap-2">
+                                <span className="text-ink-muted">Quality:</span>
+                                <span className="font-mono font-bold text-ink">
+                                  {pick.setup_quality ?? "—"}/100
+                                </span>
+                                {typeof pick.setup_quality === "number" && (
+                                  <span className="h-1.5 w-8 overflow-hidden rounded-full bg-surface-muted">
+                                    <span
+                                      style={{ width: `${pick.setup_quality}%` }}
+                                      className="block h-full rounded-full bg-amber-400"
+                                    />
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-ink-muted">
+                                Regime:{" "}
+                                <span className="font-semibold text-ink">
+                                  {formatScoringModeLabel(pick.scoring_mode)}
+                                </span>
+                              </p>
+                              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 font-mono text-[10px]">
+                                {typeof pick.relative_strength_pct === "number" && (
+                                  <span
+                                    className={
+                                      pick.relative_strength_pct >= 0
+                                        ? "font-semibold text-emerald-500"
+                                        : "font-semibold text-rose-500"
+                                    }
+                                  >
+                                    RS: {pick.relative_strength_pct >= 0 ? "+" : ""}
+                                    {pick.relative_strength_pct}%
+                                  </span>
+                                )}
+                                {typeof pick.volume_ratio === "number" && (
+                                  <span className="text-ink-secondary">
+                                    Vol:{" "}
+                                    <strong className="text-ink">
+                                      {pick.volume_ratio}x
+                                    </strong>
+                                  </span>
+                                )}
+                                {pick.time_horizon_hours && (
+                                  <span className="text-ink-muted">
+                                    ~{pick.time_horizon_hours}h
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Col 5: Retest Zone, Entry/SL/TP1 & Warning */}
+                            <div className="space-y-1.5">
+                              {pick.entry_zone && (
+                                <p className="text-[11px] text-ink-muted">
+                                  {pick.entry_zone.mode === "wait_for_retest"
+                                    ? "Retest Zone:"
+                                    : "Entry Zone:"}{" "}
+                                  <span className="font-mono font-semibold text-ink">
+                                    ${fmtPrice(pick.entry_zone.low)} – $
+                                    {fmtPrice(pick.entry_zone.high)}
+                                  </span>
+                                </p>
+                              )}
+                              <div className="grid grid-cols-3 gap-2 text-[11px]">
+                                <div>
+                                  <p className="text-[9px] font-semibold uppercase text-ink-muted">
+                                    Entry
+                                  </p>
+                                  <p className="font-mono font-bold text-amber-500 dark:text-amber-400">
+                                    ${fmtPrice(pick.entry_price)}
+                                  </p>
+                                </div>
+                                <div>
+                                  <p className="text-[9px] font-semibold uppercase text-ink-muted">
+                                    Stop-Loss
+                                  </p>
+                                  <p className="font-mono font-bold text-rose-500 dark:text-rose-400">
+                                    ${fmtPrice(pick.stop_loss)}
+                                  </p>
+                                </div>
+                                <div>
+                                  <p className="text-[9px] font-semibold uppercase text-ink-muted">
+                                    TP1 ({pick.risk_reward_1 ?? "—"}R)
+                                  </p>
+                                  <p className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                                    ${fmtPrice(pick.target1)}
+                                  </p>
+                                </div>
+                              </div>
+                              {pick.risk_warnings[0] && (
+                                <p className="line-clamp-1 text-[10px] text-amber-600 dark:text-amber-300">
+                                  ⚠ {pick.risk_warnings[0]}
+                                </p>
+                              )}
+                            </div>
+
+                            {/* Col 6: Primary CTA */}
+                            <div className="lg:justify-self-end">
+                              <button
+                                type="button"
+                                onClick={() => openInAiChart(pick)}
+                                className="w-full whitespace-nowrap rounded-lg bg-brand px-4 py-2 text-xs font-bold text-brand-fg shadow-sm transition hover:bg-brand-hover lg:w-auto"
+                              >
+                                Analyze on Chart →
+                              </button>
+                            </div>
+                          </div>
+                        </article>
+                      </div>
+                    );
+                  }
+
+                  /* #2..N Sleek Horizontal Candidate Rows */
                   return (
                     <article
                       key={pick.symbol}
-                      className="flex flex-col rounded-xl border border-subtle bg-surface p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition hover:border-brand/50 dark:shadow-none"
+                      className="grid grid-cols-1 gap-3 rounded-xl border border-subtle bg-surface px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition hover:border-brand/45 lg:grid-cols-[minmax(195px,1.25fr)_100px_minmax(175px,1.15fr)_minmax(160px,1fr)_minmax(240px,1.5fr)_auto] lg:items-center dark:shadow-none"
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
+                      {/* Col 1: Coin & Price */}
+                      <div className="flex items-center gap-3">
+                        <CoinAvatar symbol={pick.symbol} size="md" />
+                        <div className="min-w-0">
                           <div className="flex items-center gap-2">
-                            <h3 className="text-base font-bold text-ink">
+                            <h3 className="truncate text-sm font-bold text-ink">
                               {pick.symbol}
                             </h3>
                             <span
-                              className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase ${
+                              className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${
                                 isLong
-                                  ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
-                                  : "border-rose-500/40 bg-rose-500/15 text-rose-600 dark:text-rose-400"
+                                  ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                                  : "bg-rose-500/15 text-rose-600 dark:text-rose-400"
                               }`}
                             >
                               {pick.direction}
                             </span>
                           </div>
-                          <p className="mt-0.5 font-mono text-xs text-ink-muted">
-                            ${fmtPrice(pick.price)} · {pick.market_structure}{" "}
-                            structure · {pick.wyckoff_phase}
-                          </p>
-                        </div>
-
-                        <div className="text-right">
-                          <p
-                            className={`font-mono text-sm font-bold ${
-                              pick.composite_score >= 0
-                                ? "text-emerald-500"
-                                : "text-rose-500"
-                            }`}
-                          >
-                            {pick.composite_score > 0 ? "+" : ""}
-                            {pick.composite_score}
-                          </p>
-                          <p className="text-[10px] text-ink-muted">
-                            Conf {pick.confidence}%
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-surface-muted">
-                        <div
-                          style={{ width: `${pick.confidence}%` }}
-                          className={`h-full rounded-full ${
-                            isLong ? "bg-emerald-500" : "bg-rose-500"
-                          }`}
-                        />
-                      </div>
-
-                      {pick.mtf_agreement && (
-                        <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                          <span
-                            className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase ${mtfBadgeClass(pick.mtf_agreement.agreementLevel)}`}
-                          >
-                            MTF {pick.mtf_agreement.agreementLevel} (
-                            {pick.mtf_agreement.alignedCount}/
-                            {pick.mtf_agreement.totalTimeframes})
-                          </span>
-                          {pick.mtf_agreement.timeframes.map((tf) => (
-                            <span
-                              key={tf.timeframe}
-                              className="rounded bg-surface-muted px-1.5 py-0.5 font-mono text-[10px] text-ink-secondary"
-                            >
-                              {tf.timeframe}:{tf.bias[0]?.toUpperCase()}
+                          <p className="mt-0.5 truncate text-[11px] text-ink-muted">
+                            <span className="font-mono font-semibold text-ink-secondary">
+                              ${fmtPrice(pick.price)}
+                            </span>{" "}
+                            ·{" "}
+                            <span className="capitalize">
+                              {pick.market_structure} Structure ·{" "}
+                              {pick.wyckoff_phase}
                             </span>
-                          ))}
+                          </p>
                         </div>
-                      )}
+                      </div>
 
-                      {/* v2 Accuracy Metrics: Quality, Relative Strength, Volume & Mode */}
-                      <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[10px]">
-                        {typeof pick.setup_quality === "number" && (
-                          <span className="rounded border border-brand/40 bg-brand/10 px-1.5 py-0.5 font-mono font-bold text-brand-text">
-                            Q {pick.setup_quality}/100
-                          </span>
-                        )}
-                        {pick.scoring_mode && (
-                          <span className="rounded bg-surface-muted px-1.5 py-0.5 font-semibold uppercase text-ink-secondary">
-                            {pick.scoring_mode.replace("_", " ")}
-                          </span>
-                        )}
-                        {typeof pick.relative_strength_pct === "number" && (
-                          <span
-                            className={`rounded px-1.5 py-0.5 font-mono font-semibold ${
-                              pick.relative_strength_pct >= 0
-                                ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                                : "bg-rose-500/10 text-rose-500"
-                            }`}
-                          >
-                            RS {pick.relative_strength_pct >= 0 ? "+" : ""}
-                            {pick.relative_strength_pct}%
-                          </span>
-                        )}
-                        {typeof pick.volume_ratio === "number" && (
-                          <span className="rounded bg-surface-muted px-1.5 py-0.5 font-mono text-ink-muted">
-                            Vol {pick.volume_ratio}x
-                          </span>
-                        )}
-                        {pick.time_horizon_hours && (
-                          <span className="rounded bg-surface-muted px-1.5 py-0.5 font-mono text-ink-muted">
-                            ~{pick.time_horizon_hours}h
-                          </span>
+                      {/* Col 2: Score & Conf */}
+                      <div className="flex items-center justify-between rounded-lg bg-surface-muted/30 px-3 py-1.5 lg:block lg:bg-transparent lg:p-0 lg:text-center">
+                        <p
+                          className={`font-mono text-sm font-bold ${
+                            pick.composite_score >= 0
+                              ? "text-emerald-500"
+                              : "text-rose-500"
+                          }`}
+                        >
+                          {scoreSign}
+                          {pick.composite_score}
+                        </p>
+                        <p className="text-[10px] text-ink-muted">
+                          {pick.confidence}% Conf.
+                        </p>
+                      </div>
+
+                      {/* Col 3: Unified MTF Alignment Strip */}
+                      <div>
+                        {pick.mtf_agreement && (
+                          <>
+                            <p className="text-[11px] text-ink-muted">
+                              MTF:{" "}
+                              <span className="font-semibold capitalize text-ink">
+                                {pick.mtf_agreement.agreementLevel} (
+                                {pick.mtf_agreement.alignedCount}/
+                                {pick.mtf_agreement.totalTimeframes})
+                              </span>
+                            </p>
+                            <MtfSignalStrip
+                              timeframes={pick.mtf_agreement.timeframes}
+                            />
+                          </>
                         )}
                       </div>
 
-                      {pick.entry_zone && (
-                        <p className="mt-2 rounded-md bg-surface-muted/40 px-2 py-1 text-[10px] text-ink-secondary">
-                          <span className="font-semibold text-ink">
-                            {pick.entry_zone.mode === "wait_for_retest"
-                              ? "Wait for Retest:"
-                              : "Entry Zone:"}
-                          </span>{" "}
+                      {/* Col 4: Quality, RS, Vol & Horizon */}
+                      <div className="space-y-1 text-[11px]">
+                        <div className="flex items-center gap-2">
+                          <span className="text-ink-muted">Quality:</span>
+                          <span className="font-mono font-bold text-ink">
+                            {pick.setup_quality ?? "—"}/100
+                          </span>
+                          {typeof pick.setup_quality === "number" && (
+                            <span className="h-1.5 w-8 overflow-hidden rounded-full bg-surface-muted">
+                              <span
+                                style={{ width: `${pick.setup_quality}%` }}
+                                className="block h-full rounded-full bg-sky-400"
+                              />
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 font-mono text-[10px]">
+                          {typeof pick.relative_strength_pct === "number" && (
+                            <span
+                              className={
+                                pick.relative_strength_pct >= 0
+                                  ? "font-semibold text-emerald-500"
+                                  : "font-semibold text-rose-500"
+                              }
+                            >
+                              RS: {pick.relative_strength_pct >= 0 ? "+" : ""}
+                              {pick.relative_strength_pct}%
+                            </span>
+                          )}
+                          {typeof pick.volume_ratio === "number" && (
+                            <span className="text-ink-secondary">
+                              Vol:{" "}
+                              <strong className="text-ink">
+                                {pick.volume_ratio}x
+                              </strong>
+                            </span>
+                          )}
+                          {pick.time_horizon_hours && (
+                            <span className="text-ink-muted">
+                              ~{pick.time_horizon_hours}h
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Col 5: Retest + Entry / SL / TP1 */}
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-ink-muted">
+                          <span>
+                            {pick.entry_zone ? (
+                              <>
+                                {pick.entry_zone.mode === "wait_for_retest"
+                                  ? "Retest:"
+                                  : "Zone:"}{" "}
+                                <span className="font-mono font-medium text-ink">
+                                  ${fmtPrice(pick.entry_zone.low)}–$
+                                  {fmtPrice(pick.entry_zone.high)}
+                                </span>
+                              </>
+                            ) : (
+                              "Market Entry"
+                            )}
+                          </span>
                           <span className="font-mono">
-                            ${fmtPrice(pick.entry_zone.low)}–$
-                            {fmtPrice(pick.entry_zone.high)}
-                          </span>
-                        </p>
-                      )}
-
-                      <div className="mt-3 grid grid-cols-3 gap-2 rounded-lg bg-surface-muted/50 p-2.5 text-[11px]">
-                        <div>
-                          <p className="text-[9px] font-semibold uppercase text-ink-muted">
-                            Entry
-                          </p>
-                          <p className="font-mono font-bold text-ink">
-                            ${fmtPrice(pick.entry_price)}
-                          </p>
-                        </div>
-                        <div>
-                          <p className="text-[9px] font-semibold uppercase text-rose-500">
-                            Stop-Loss
-                          </p>
-                          <p className="font-mono font-bold text-rose-500">
-                            ${fmtPrice(pick.stop_loss)}
-                          </p>
-                        </div>
-                        <div>
-                          <p className="text-[9px] font-semibold uppercase text-emerald-500">
                             TP1 ({pick.risk_reward_1 ?? "—"}R)
-                          </p>
-                          <p className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2 font-mono text-xs font-bold">
+                          <span
+                            title="Entry Price"
+                            className="text-amber-500 dark:text-amber-400"
+                          >
+                            ${fmtPrice(pick.entry_price)}
+                          </span>
+                          <span
+                            title="Stop-Loss"
+                            className="text-rose-500 dark:text-rose-400"
+                          >
+                            ${fmtPrice(pick.stop_loss)}
+                          </span>
+                          <span
+                            title="Take-Profit 1"
+                            className="text-emerald-600 dark:text-emerald-400"
+                          >
                             ${fmtPrice(pick.target1)}
-                          </p>
+                          </span>
                         </div>
                       </div>
 
-                      {pick.risk_warnings[0] && (
-                        <p className="mt-2.5 line-clamp-2 text-[11px] leading-snug text-amber-600 dark:text-amber-300">
-                          ⚠ {pick.risk_warnings[0]}
-                        </p>
-                      )}
-
-                      <div className="mt-auto flex items-center gap-2 pt-3">
+                      {/* Col 6: Action */}
+                      <div className="lg:justify-self-end">
                         <button
                           type="button"
                           onClick={() => openInAiChart(pick)}
-                          className="flex-1 rounded-lg bg-brand px-3 py-2 text-xs font-bold text-brand-fg transition hover:bg-brand-hover"
+                          className="w-full whitespace-nowrap rounded-lg border border-subtle bg-surface-muted/60 px-3.5 py-2 text-xs font-semibold text-ink transition hover:border-brand/60 hover:bg-brand hover:text-brand-fg lg:w-auto"
                         >
-                          Open in AI Chart →
+                          Analyze on Chart →
                         </button>
                       </div>
                     </article>
@@ -529,150 +1092,202 @@ export function ScreenerPage() {
           </section>
         )}
 
-        {/* Tier 2: Watchlist / Breakout Pending */}
+        {/* Tier 2: Watchlist / Awaiting Confirmation — Sleek Compact Horizontal Rows */}
         {data && data.watchlist && data.watchlist.length > 0 && (
-          <section className="space-y-3">
+          <section className="space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-base font-bold text-ink">
-                Watchlist · Breakout Pending ({data.watchlist.length})
+              <h2 className="text-sm font-bold text-ink sm:text-base">
+                Watchlist · Awaiting Confirmation ({data.watchlist.length})
               </h2>
               <span className="text-[11px] text-ink-muted">
-                Strong directional score waiting for trigger confirmation
+                Directional bias established; awaiting technical trigger
+                confirmation
               </span>
             </div>
-            <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-              {data.watchlist.map((item) => (
-                <div
-                  key={item.symbol}
-                  className="flex flex-col justify-between gap-2.5 rounded-xl border border-amber-500/35 bg-amber-500/5 p-4"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-bold text-ink">
+            <div className="divide-y divide-subtle/70 overflow-hidden rounded-xl border border-subtle bg-surface">
+              {data.watchlist.map((item) => {
+                const scoreSign = item.composite_score > 0 ? "+" : "";
+                return (
+                  <div
+                    key={item.symbol}
+                    className="flex flex-col gap-2.5 px-4 py-3 transition hover:bg-surface-muted/30 xl:flex-row xl:items-center xl:gap-4"
+                  >
+                    {/* Left: Coin + Watchlist Badge + Metrics */}
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 xl:shrink-0">
+                      <div className="flex items-center gap-2">
+                        <CoinAvatar symbol={item.symbol} size="sm" />
+                        <span className="font-mono text-xs font-bold text-ink">
                           {item.symbol}
                         </span>
-                        <span className="rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-600 dark:text-amber-300">
+                        <span className="rounded bg-surface-muted px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-ink-secondary">
                           Watchlist
                         </span>
-                        <span className="font-mono text-xs text-ink-muted">
-                          ${fmtPrice(item.price)}
-                        </span>
-                        {typeof item.setup_quality === "number" && (
-                          <span className="rounded bg-surface px-1.5 py-0.5 font-mono text-[10px] font-bold text-brand-text">
-                            Q {item.setup_quality}
-                          </span>
-                        )}
                       </div>
-                      <p className="mt-1 text-[11px] text-ink-secondary">
-                        Score{" "}
-                        <span className="font-mono font-bold text-ink">
-                          {item.composite_score > 0 ? "+" : ""}
+
+                      <span className="font-mono text-xs font-semibold text-ink">
+                        ${fmtPrice(item.price)}
+                      </span>
+
+                      <span className="text-[11px] text-ink-muted">
+                        Score:{" "}
+                        <span
+                          className={`font-mono font-bold ${
+                            item.composite_score >= 0
+                              ? "text-emerald-500"
+                              : "text-rose-500"
+                          }`}
+                        >
+                          {scoreSign}
                           {item.composite_score}/100
                         </span>{" "}
-                        · {item.market_structure} · Vol{" "}
-                        {item.volume_ratio ?? "—"}x
-                        {typeof item.relative_strength_pct === "number"
-                          ? ` · RS ${item.relative_strength_pct >= 0 ? "+" : ""}${item.relative_strength_pct}%`
-                          : ""}
-                      </p>
+                        ·{" "}
+                        <span className="capitalize text-ink-secondary">
+                          {item.market_structure}
+                        </span>
+                      </span>
+
+                      {typeof item.setup_quality === "number" && (
+                        <span className="font-mono text-[11px] font-bold text-amber-500 dark:text-amber-400">
+                          Q {item.setup_quality}
+                        </span>
+                      )}
+
+                      <span className="font-mono text-[11px] text-ink-secondary">
+                        Vol:{" "}
+                        <strong className="text-ink">
+                          {item.volume_ratio ?? "—"}x
+                        </strong>
+                      </span>
+
+                      {typeof item.relative_strength_pct === "number" && (
+                        <span
+                          className={`font-mono text-[11px] font-semibold ${
+                            item.relative_strength_pct >= 0
+                              ? "text-emerald-500"
+                              : "text-rose-500"
+                          }`}
+                        >
+                          RS: {item.relative_strength_pct >= 0 ? "+" : ""}
+                          {item.relative_strength_pct}%
+                        </span>
+                      )}
                     </div>
-                    <div className="flex items-center gap-1.5">
+
+                    {/* Middle: Trigger Condition */}
+                    <div className="min-w-0 flex-1">
+                      {item.trigger_condition && (
+                        <p className="text-[11px] font-medium text-amber-600 dark:text-amber-300">
+                          ⚡ Trigger: {item.trigger_condition}
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Right: Actions */}
+                    <div className="flex shrink-0 items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => void openWhyNot(item.symbol, item.market)}
-                        className="rounded-lg border border-brand/40 bg-surface px-2.5 py-1 text-[11px] font-semibold text-brand-text hover:bg-brand/10"
+                        className="rounded-lg border border-subtle bg-surface-muted/60 px-2.5 py-1 text-[11px] font-semibold text-ink-secondary transition hover:border-brand/50 hover:text-ink"
                       >
-                        Why Not?
+                        Inspect
                       </button>
                       <button
                         type="button"
                         onClick={() => openInAiChart(item)}
-                        className="rounded-lg border border-subtle bg-surface px-2.5 py-1 text-[11px] font-semibold text-ink-secondary hover:text-ink"
+                        className="rounded-lg border border-subtle bg-surface-muted/60 px-2.5 py-1 text-[11px] font-semibold text-ink-secondary transition hover:border-brand/50 hover:text-ink"
                       >
-                        Chart →
+                        Open Chart →
                       </button>
                     </div>
                   </div>
-                  {item.trigger_condition && (
-                    <p className="rounded-lg border border-amber-500/30 bg-surface/80 px-2.5 py-1.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
-                      ⚡ Trigger: {item.trigger_condition}
-                    </p>
-                  )}
-                </div>
-              ))}
+                );
+              })}
             </div>
           </section>
         )}
 
-        {/* Tier 3: Filtered / Not Selected Assets (FR-17) */}
+        {/* Tier 3: Excluded Setups — Sleek Compact Horizontal Rows */}
         {data && data.not_selected.length > 0 && (
-          <section className="space-y-3">
-            <h2 className="text-base font-bold text-ink">
-              Avoid / Filtered ({data.not_selected.length})
+          <section className="space-y-2.5">
+            <h2 className="text-sm font-bold text-ink sm:text-base">
+              Excluded Setups ({data.not_selected.length})
             </h2>
-            <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-              {data.not_selected.map((item) => (
-                <div
-                  key={item.symbol}
-                  className="flex flex-col justify-between gap-3 rounded-xl border border-subtle bg-surface p-4"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div>
+            <div className="divide-y divide-subtle/70 overflow-hidden rounded-xl border border-subtle bg-surface">
+              {data.not_selected.map((item) => {
+                const scoreSign = item.composite_score > 0 ? "+" : "";
+                return (
+                  <div
+                    key={item.symbol}
+                    className="flex flex-col gap-2.5 px-4 py-3 transition hover:bg-surface-muted/30 xl:flex-row xl:items-center xl:gap-4"
+                  >
+                    {/* Left: Coin + Excluded Badge + Score */}
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 xl:shrink-0">
                       <div className="flex items-center gap-2">
-                        <span className="text-sm font-bold text-ink">
+                        <CoinAvatar symbol={item.symbol} size="sm" />
+                        <span className="font-mono text-xs font-bold text-ink">
                           {item.symbol}
                         </span>
-                        <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-600 dark:text-amber-400">
+                        <span className="rounded bg-surface-muted px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-ink-muted">
                           No Trade
                         </span>
-                        <span className="font-mono text-xs text-ink-muted">
-                          ${fmtPrice(item.price)}
-                        </span>
                       </div>
-                      <p className="mt-0.5 text-[11px] text-ink-secondary">
-                        Composite score:{" "}
-                        <span className="font-mono font-semibold text-ink">
-                          {item.composite_score > 0 ? "+" : ""}
+
+                      <span className="font-mono text-xs font-semibold text-ink">
+                        ${fmtPrice(item.price)}
+                      </span>
+
+                      <span className="text-[11px] text-ink-muted">
+                        Score:{" "}
+                        <span
+                          className={`font-mono font-bold ${
+                            item.composite_score >= 0
+                              ? "text-emerald-500"
+                              : "text-rose-500"
+                          }`}
+                        >
+                          {scoreSign}
                           {item.composite_score}/100
                         </span>{" "}
-                        · {item.market_structure} structure ·{" "}
-                        {item.technical_rating.replace("_", " ")}
-                      </p>
+                        ·{" "}
+                        <span className="capitalize text-ink-secondary">
+                          {item.market_structure} Structure ·{" "}
+                          {item.technical_rating.replace("_", " ")}
+                        </span>
+                      </span>
                     </div>
 
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => void openWhyNot(item.symbol, item.market)}
-                        className="rounded-lg border border-brand/40 bg-brand/10 px-2.5 py-1 text-[11px] font-semibold text-brand-text transition hover:bg-brand/20"
-                      >
-                        Ask AI Why Not
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openInAiChart(item)}
-                        className="rounded-lg border border-subtle bg-surface-muted/60 px-2.5 py-1 text-[11px] font-semibold text-ink-secondary hover:text-ink"
-                      >
-                        Chart →
-                      </button>
-                    </div>
-                  </div>
-
-                  {item.why_not_reasons.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
+                    {/* Middle: Reason Pills */}
+                    <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
                       {item.why_not_reasons.map((reason, idx) => (
                         <span
                           key={idx}
-                          className="rounded-md border border-subtle bg-surface-muted/50 px-2 py-1 text-[11px] text-ink-secondary"
+                          className="rounded bg-surface-muted/60 px-2 py-0.5 text-[10px] text-ink-secondary"
                         >
                           {reason}
                         </span>
                       ))}
                     </div>
-                  )}
-                </div>
-              ))}
+
+                    {/* Right: Actions */}
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void openWhyNot(item.symbol, item.market)}
+                        className="rounded-lg border border-subtle bg-surface-muted/60 px-2.5 py-1 text-[11px] font-semibold text-ink-secondary transition hover:border-brand/50 hover:text-brand-text"
+                      >
+                        Exclusion Rationale
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openInAiChart(item)}
+                        className="rounded-lg border border-subtle bg-surface-muted/60 px-2.5 py-1 text-[11px] font-semibold text-ink-secondary transition hover:border-brand/50 hover:text-ink"
+                      >
+                        Open Chart →
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </section>
         )}
@@ -697,10 +1312,11 @@ export function ScreenerPage() {
             <div className="flex items-center justify-between border-b border-subtle px-5 py-3.5">
               <div>
                 <h3 className="text-sm font-bold text-ink">
-                  Why Not? Breakdown {whyNotResult ? `· ${whyNotResult.symbol}` : ""}
+                  Setup Qualification Review{" "}
+                  {whyNotResult ? `· ${whyNotResult.symbol}` : ""}
                 </h3>
                 <p className="text-[11px] text-ink-muted">
-                  Detailed rationale based on live market data
+                  Structured quantitative evaluation from live market data
                 </p>
               </div>
               <button
@@ -714,10 +1330,7 @@ export function ScreenerPage() {
 
             <div className="flex-1 space-y-4 overflow-y-auto p-5">
               {whyNotLoading && (
-                <div className="flex items-center justify-center py-10 text-xs text-ink-secondary">
-                  <span className="mr-2 inline-block h-4 w-4 animate-spin rounded-full border-2 border-brand border-t-transparent" />
-                  Evaluating signals, MTF agreement &amp; macro risks...
-                </div>
+                <ModalAnalysisSkeleton label="Evaluating signals, multi-timeframe alignment & macro risk..." />
               )}
 
               {whyNotError && (
@@ -759,7 +1372,7 @@ export function ScreenerPage() {
                   {whyNotResult.why_not_reasons.length > 0 && (
                     <div className="space-y-1.5">
                       <p className="text-[10px] font-bold uppercase tracking-wider text-ink-muted">
-                        Key Reasons Filtered Out
+                        Primary Exclusion Factors
                       </p>
                       {whyNotResult.why_not_reasons.map((r, i) => (
                         <div
@@ -802,7 +1415,7 @@ export function ScreenerPage() {
                       onClick={() => openInAiChart(whyNotResult)}
                       className="rounded-lg bg-brand px-3.5 py-2 text-xs font-bold text-brand-fg hover:bg-brand-hover"
                     >
-                      Open in AI Chart →
+                      Analyze on Chart →
                     </button>
                   </div>
                 </>

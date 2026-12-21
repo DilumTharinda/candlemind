@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
+import { PredictionCardSkeleton } from "../LoadingSkeletons";
 import type {
   ChatMessageDto,
   MarketCategory,
@@ -20,6 +21,7 @@ interface Props {
   prediction: PredictionDto | null;
   history: PredictionDto[];
   showOverlay: boolean;
+  isFullscreen?: boolean;
   chatMessages: ChatMessageDto[];
   chatLoading: boolean;
   chatError: string | null;
@@ -49,30 +51,315 @@ function fmtPrice(n: number | null): string {
   return n.toFixed(4);
 }
 
+function fmtPctDelta(entry: number, target: number | null): string | null {
+  if (!Number.isFinite(entry) || entry <= 0 || target === null || !Number.isFinite(target)) {
+    return null;
+  }
+  const pct = ((target - entry) / entry) * 100;
+  return `${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%`;
+}
+
 function directionBadge(dir: PredictionDto["direction"]): {
   label: string;
   cls: string;
+  accentBar: string;
 } {
   if (dir === "long") {
     return {
       label: "LONG SETUP",
       cls: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/40",
+      accentBar: "border-l-emerald-500",
     };
   }
   if (dir === "short") {
     return {
       label: "SHORT SETUP",
       cls: "bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/40",
+      accentBar: "border-l-rose-500",
     };
   }
   return {
     label: "NO TRADE",
     cls: "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/40",
+    accentBar: "border-l-amber-500",
   };
 }
 
-const PANEL_WIDTH_STORAGE_KEY = "candlemind_ai_panel_width";
+/* ───────────────────────── Standard Crisp SVG Icons ───────────────────────── */
 
+function SparkleIcon({ className = "h-3.5 w-3.5" }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M10 2.5 11.9 8.1 17.5 10 11.9 11.9 10 17.5 8.1 11.9 2.5 10 8.1 8.1 10 2.5Zm8.5 11 1 2.9 2.9 1-2.9 1-1 2.9-1-2.9-2.9-1 2.9-1 1-2.9Z" />
+    </svg>
+  );
+}
+
+function ChatBubbleIcon({ className = "h-3.5 w-3.5" }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+    </svg>
+  );
+}
+
+function BellIcon({ className = "h-3.5 w-3.5" }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+      <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+    </svg>
+  );
+}
+
+function CheckIcon({ className = "h-3.5 w-3.5" }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <polyline points="20 6 9 17 4 12" />
+    </svg>
+  );
+}
+
+function CpuIcon({ className = "h-3.5 w-3.5" }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="4" y="4" width="16" height="16" rx="2" />
+      <rect x="9" y="9" width="6" height="6" />
+      <path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3" />
+    </svg>
+  );
+}
+
+function DocumentIcon({ className = "h-3.5 w-3.5" }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+      <polyline points="14 2 14 8 20 8" />
+      <line x1="16" y1="13" x2="8" y2="13" />
+      <line x1="16" y1="17" x2="8" y2="17" />
+    </svg>
+  );
+}
+
+function AlertTriangleIcon({ className = "h-3.5 w-3.5" }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+      <line x1="12" y1="9" x2="12" y2="13" />
+      <line x1="12" y1="17" x2="12.01" y2="17" />
+    </svg>
+  );
+}
+
+function CloseIcon({ className = "h-3.5 w-3.5" }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <line x1="18" y1="6" x2="6" y2="18" />
+      <line x1="6" y1="6" x2="18" y2="18" />
+    </svg>
+  );
+}
+
+function ChevronIcon({
+  rotated = false,
+  className = "h-3.5 w-3.5",
+}: {
+  rotated?: boolean;
+  className?: string;
+}) {
+  return (
+    <svg
+      className={`${className} transition-transform duration-200 ${rotated ? "rotate-180" : ""}`}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <polyline points="6 9 12 15 18 9" />
+    </svg>
+  );
+}
+
+function LinkMetaIcon({ className = "h-3 w-3" }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+      <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+    </svg>
+  );
+}
+
+function DatabaseMetaIcon({ className = "h-3 w-3" }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <ellipse cx="12" cy="5" rx="9" ry="3" />
+      <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3" />
+      <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" />
+    </svg>
+  );
+}
+
+function SendIcon({ className = "h-3.5 w-3.5" }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <line x1="22" y1="2" x2="11" y2="13" />
+      <polygon points="22 2 15 22 11 13 2 9 22 2" />
+    </svg>
+  );
+}
+
+function ConfidenceRing({
+  value,
+  direction,
+}: {
+  value: number;
+  direction: PredictionDto["direction"];
+}) {
+  const clamped = Math.max(0, Math.min(100, value));
+  const ringColor =
+    direction === "long"
+      ? "#10b981"
+      : direction === "short"
+        ? "#f59e0b"
+        : "#f59e0b";
+
+  return (
+    <div className="relative flex h-16 w-16 shrink-0 items-center justify-center">
+      <svg
+        width="64"
+        height="64"
+        viewBox="0 0 64 64"
+        className="-rotate-90"
+        aria-hidden="true"
+      >
+        <circle
+          cx="32"
+          cy="32"
+          r="26"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="4.5"
+          className="text-surface-muted"
+        />
+        <circle
+          cx="32"
+          cy="32"
+          r="26"
+          fill="none"
+          stroke={ringColor}
+          strokeWidth="4.5"
+          strokeLinecap="round"
+          pathLength={100}
+          strokeDasharray={`${clamped} 100`}
+          style={{ transition: "stroke-dasharray 700ms ease" }}
+        />
+      </svg>
+      <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+        <span className="font-mono text-sm font-extrabold leading-none text-amber-500 dark:text-amber-400">
+          {clamped}%
+        </span>
+        <span className="mt-0.5 text-[8px] font-medium text-ink-muted">
+          Confidence
+        </span>
+      </div>
+    </div>
+  );
+}
+
+const PANEL_WIDTH_STORAGE_KEY = "candlemind_ai_panel_width";
 const MIN_PANEL_WIDTH = 380;
 const MAX_PANEL_WIDTH = 680;
 
@@ -101,6 +388,7 @@ export function PredictionPanel({
   prediction,
   history,
   showOverlay,
+  isFullscreen = false,
   chatMessages,
   chatLoading,
   chatError,
@@ -226,6 +514,49 @@ export function PredictionPanel({
     window.addEventListener("mouseup", onUp);
   }
 
+  // Build vertical trade ladder rows ordered visually from top to bottom
+  const tradeLadderRows =
+    prediction && prediction.direction !== "no_trade"
+      ? (() => {
+          const slPct = fmtPctDelta(prediction.entry_price, prediction.stop_loss);
+          const slRow = {
+            key: "sl",
+            kind: "sl" as const,
+            label: "STOP-LOSS",
+            price: prediction.stop_loss,
+            rightBadge: prediction.invalidation_basis
+              ? `${prediction.invalidation_basis}${slPct ? ` (${slPct})` : ""}`
+              : slPct ?? "Invalidation Level",
+          };
+          const entryRow = {
+            key: "entry",
+            kind: "entry" as const,
+            label: "ENTRY PRICE",
+            price: prediction.entry_price,
+            rightBadge:
+              prediction.entry_zone?.mode === "wait_for_retest"
+                ? `Retest $${fmtPrice(prediction.entry_zone.low)}–$${fmtPrice(prediction.entry_zone.high)}`
+                : "Execution Level",
+          };
+          const tpRows = prediction.targets.map((t) => {
+            const tpPct = fmtPctDelta(prediction.entry_price, t.price);
+            return {
+              key: `tp-${t.target_index}`,
+              kind: "tp" as const,
+              label: `TAKE PROFIT ${t.target_index}`,
+              price: t.price,
+              rightBadge: `${t.risk_reward}:1 R:R${tpPct ? ` (${tpPct})` : ""}`,
+            };
+          });
+
+          // For SHORT setups, Stop-Loss sits above Entry and Targets sit below;
+          // for LONG setups, Targets sit above Entry and Stop-Loss sits below.
+          return prediction.direction === "short"
+            ? [slRow, entryRow, ...tpRows]
+            : [...[...tpRows].reverse(), entryRow, slRow];
+        })()
+      : [];
+
   return (
     <aside
       style={
@@ -241,8 +572,12 @@ export function PredictionPanel({
       className={
         isPopup
           ? "fixed z-50 flex max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-xl border border-brand/40 bg-surface shadow-2xl"
-          : `relative flex w-full flex-col overflow-hidden rounded-xl border border-subtle bg-surface shadow-[0_1px_2px_rgba(15,23,42,0.04)] lg:h-[calc(100vh-140px)] lg:max-h-[840px] lg:w-[var(--ai-panel-w)] lg:max-w-none lg:shrink-0 lg:shadow-none dark:shadow-none ${
-              mobileExpanded ? "max-h-[82vh]" : "max-h-[56vh]"
+          : `relative flex w-full flex-col overflow-hidden rounded-xl border border-subtle bg-surface shadow-[0_1px_2px_rgba(15,23,42,0.04)] lg:sticky lg:w-[var(--ai-panel-w)] lg:max-w-none lg:shrink-0 lg:shadow-none dark:shadow-none ${
+              isFullscreen
+                ? "lg:top-0 lg:h-[calc(100vh-88px)]"
+                : "lg:top-[68px] lg:h-[calc(100vh-84px)]"
+            } ${
+              mobileExpanded ? "max-h-[82vh]" : "max-h-[56vh] lg:max-h-none"
             }`
       }
     >
@@ -268,32 +603,42 @@ export function PredictionPanel({
       >
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <span className="inline-flex h-2 w-2 shrink-0 rounded-full bg-brand" />
+            <span className="inline-flex h-2.5 w-2.5 shrink-0 rounded-full bg-brand shadow-[0_0_8px_rgba(245,158,11,0.7)]" />
             <h2 className="whitespace-nowrap text-sm font-bold text-ink">
               AI Mode Assistant
             </h2>
             <Link
               to="/settings"
               title="Switch active AI model in Settings"
-              className="shrink-0 rounded bg-brand/15 px-1.5 py-0.5 text-[10px] font-semibold text-brand-text hover:bg-brand/25"
+              className="shrink-0 rounded-full border border-brand/35 bg-brand/10 px-2 py-0.5 text-[10px] font-semibold text-brand-text transition hover:bg-brand/20"
             >
-              {activeModel ? activeModel.replace(/^gemini-/, "G-") : "Gemini"}
+              {activeModel ? activeModel.replace(/^gemini-/, "Gemini ") : "Gemini"}
             </Link>
           </div>
-          <p className="mt-0.5 truncate text-[11px] text-ink-muted">
-            {symbol} · {timeframe} · {market.toUpperCase()}
+          <p className="mt-1 flex items-center gap-1.5 truncate text-[11px] text-ink-muted">
+            <LinkMetaIcon className="h-3 w-3 shrink-0" />
+            <span className="font-mono font-medium text-ink-secondary">
+              {symbol}
+            </span>
+            <span>·</span>
+            <span>{timeframe}</span>
+            <span>·</span>
+            <DatabaseMetaIcon className="h-3 w-3 shrink-0" />
+            <span>{market.toUpperCase()}</span>
             {isPopup ? " · Drag to move" : ""}
           </p>
         </div>
+
         <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
             onClick={() => setMobileExpanded((v) => !v)}
             title={mobileExpanded ? "Compact height" : "Expand height"}
             aria-label={mobileExpanded ? "Compact panel height" : "Expand panel height"}
-            className="inline-flex h-7 items-center justify-center rounded-lg border border-subtle bg-surface px-2 text-[11px] font-semibold text-ink-secondary transition hover:border-brand/50 hover:text-ink lg:hidden"
+            className="inline-flex h-7 items-center gap-1 rounded-lg border border-subtle bg-surface px-2 text-[11px] font-semibold text-ink-secondary transition hover:border-brand/50 hover:text-ink lg:hidden"
           >
-            {mobileExpanded ? "▼ Compact" : "▲ Expand"}
+            <ChevronIcon rotated={mobileExpanded} className="h-3 w-3" />
+            {mobileExpanded ? "Compact" : "Expand"}
           </button>
           <button
             type="button"
@@ -307,7 +652,7 @@ export function PredictionPanel({
             className={`hidden h-7 w-7 items-center justify-center rounded-lg border transition lg:inline-flex ${
               isPopup
                 ? "border-brand/60 bg-brand/15 text-brand-text"
-                : "border-subtle bg-surface text-ink-muted hover:border-brand/50 hover:text-ink"
+                : "border-subtle bg-surface-muted/50 text-ink-muted hover:border-brand/50 hover:text-ink"
             }`}
           >
             {isPopup ? (
@@ -344,43 +689,47 @@ export function PredictionPanel({
             type="button"
             onClick={onClose}
             aria-label="Exit AI Mode"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-subtle bg-surface text-xs text-ink-muted transition hover:border-rose-500/40 hover:text-ink"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-subtle bg-surface-muted/50 text-ink-muted transition hover:border-rose-500/40 hover:text-ink"
           >
-            ✕
+            <CloseIcon className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
 
-      {/* Mode Sub-Tabs: Prediction | AI Chat */}
-      <div className="grid grid-cols-2 gap-1.5 border-b border-subtle bg-surface-muted/40 p-2">
-        <button
-          type="button"
-          onClick={() => setActiveTab("prediction")}
-          className={`rounded-lg py-1.5 text-xs font-semibold transition ${
-            activeTab === "prediction"
-              ? "bg-surface text-brand-text shadow-sm ring-1 ring-brand/40"
-              : "text-ink-muted hover:text-ink"
-          }`}
-        >
-          ✦ AI Prediction
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab("chat")}
-          className={`rounded-lg py-1.5 text-xs font-semibold transition ${
-            activeTab === "chat"
-              ? "bg-surface text-brand-text shadow-sm ring-1 ring-brand/40"
-              : "text-ink-muted hover:text-ink"
-          }`}
-        >
-          💬 AI Chat {chatMessages.length > 0 ? `(${chatMessages.length})` : ""}
-        </button>
+      {/* Mode Sub-Tabs: AI Prediction | AI Chat */}
+      <div className="border-b border-subtle bg-surface-muted/30 p-2">
+        <div className="grid grid-cols-2 gap-1 rounded-lg border border-subtle/80 bg-surface p-1">
+          <button
+            type="button"
+            onClick={() => setActiveTab("prediction")}
+            className={`inline-flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-semibold transition ${
+              activeTab === "prediction"
+                ? "border border-brand/40 bg-brand/15 text-brand-text shadow-sm"
+                : "text-ink-muted hover:text-ink"
+            }`}
+          >
+            <SparkleIcon className="h-3.5 w-3.5" />
+            AI Prediction
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("chat")}
+            className={`inline-flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-semibold transition ${
+              activeTab === "chat"
+                ? "border border-brand/40 bg-brand/15 text-brand-text shadow-sm"
+                : "text-ink-muted hover:text-ink"
+            }`}
+          >
+            <ChatBubbleIcon className="h-3.5 w-3.5" />
+            AI Chat {chatMessages.length > 0 ? `(${chatMessages.length})` : ""}
+          </button>
+        </div>
       </div>
 
       {/* ─── TAB 1: AI PREDICTION ─── */}
       {activeTab === "prediction" && (
         <>
-          <div className="border-b border-subtle bg-surface-muted/30 px-4 py-3 space-y-2.5">
+          <div className="space-y-2.5 border-b border-subtle bg-surface-muted/20 px-4 py-3">
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="whitespace-nowrap font-medium text-ink-secondary">
                 Min Risk/Reward
@@ -407,22 +756,24 @@ export function PredictionPanel({
               type="button"
               disabled={loading}
               onClick={() => onAnalyze(false)}
-              className="flex w-full items-center justify-center gap-2 rounded-lg bg-brand px-4 py-2 text-xs font-bold text-brand-fg transition hover:bg-brand-hover disabled:opacity-60"
+              className="flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-amber-500 via-brand to-amber-500 px-4 py-2.5 text-xs font-bold text-brand-fg shadow-[0_2px_12px_rgba(245,158,11,0.28)] transition hover:brightness-105 disabled:opacity-60"
             >
-              {loading ? (
-                <>
-                  <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-brand-fg border-t-transparent" />
-                  Analyzing signals, MTF &amp; news...
-                </>
-              ) : (
-                <>
-                  ✦ Run AI Analysis ({symbol} · {timeframe})
-                </>
-              )}
+              <SparkleIcon className={`h-3.5 w-3.5 ${loading ? "animate-pulse" : ""}`} />
+              {loading
+                ? "Analyzing signals, MTF & news..."
+                : `Run AI Analysis (${symbol} · ${timeframe})`}
             </button>
           </div>
 
-          <div className="flex-1 space-y-4 overflow-y-auto p-4">
+          <div className="flex-1 space-y-3.5 overflow-y-auto p-4">
+            {loading && !prediction && (
+              <PredictionCardSkeleton symbol={symbol} timeframe={timeframe} />
+            )}
+
+            {loading && prediction && (
+              <div className="screener-scan-bar h-1 w-full rounded-full" />
+            )}
+
             {error && (
               <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-500 dark:text-rose-400">
                 <p className="font-semibold">Unable to generate prediction</p>
@@ -449,7 +800,7 @@ export function PredictionPanel({
                 {prediction.cached && (
                   <div className="flex items-start justify-between gap-2 rounded-xl border border-sky-500/35 bg-sky-500/10 px-3 py-2 text-[11px] text-sky-700 dark:text-sky-300">
                     <div className="min-w-0">
-                      <p className="font-bold uppercase tracking-wide text-[10px]">
+                      <p className="text-[10px] font-bold uppercase tracking-wide">
                         Cached · Recent Analysis
                       </p>
                       <p className="mt-0.5 leading-snug">
@@ -468,89 +819,93 @@ export function PredictionPanel({
                   </div>
                 )}
 
-                <div className="rounded-xl border border-subtle bg-surface-muted/40 p-3.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span
-                      className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold tracking-wide ${badge.cls}`}
-                    >
-                      {badge.label}
-                    </span>
-                    <span className="font-mono text-xs font-semibold text-ink">
-                      Confidence: {prediction.confidence}%
-                    </span>
-                  </div>
+                {/* Hero Verdict Card with Left Accent Bar & Circular Confidence Ring */}
+                <div
+                  className={`rounded-xl border border-subtle border-l-[3px] bg-surface-muted/35 p-3.5 ${badge.accentBar}`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <span
+                        className={`inline-block rounded-full border px-2.5 py-0.5 text-[10px] font-bold tracking-wide ${badge.cls}`}
+                      >
+                        {badge.label}
+                      </span>
+                      <h3 className="mt-2 text-sm font-bold leading-snug text-ink">
+                        {prediction.headline}
+                      </h3>
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-ink-muted">
+                        <span className="inline-flex items-center gap-1">
+                          <CpuIcon className="h-3 w-3 shrink-0" />
+                          Model: {prediction.model_used}
+                        </span>
+                        {prediction.scoring_mode && (
+                          <span className="rounded bg-brand/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-brand-text">
+                            {prediction.scoring_mode.replace("_", " ")}
+                          </span>
+                        )}
+                      </div>
+                    </div>
 
-                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-surface-muted">
-                    <div
-                      style={{ width: `${prediction.confidence}%` }}
-                      className={`h-full rounded-full ${
-                        prediction.direction === "long"
-                          ? "bg-emerald-500"
-                          : prediction.direction === "short"
-                            ? "bg-rose-500"
-                            : "bg-amber-500"
-                      }`}
+                    <ConfidenceRing
+                      value={prediction.confidence}
+                      direction={prediction.direction}
                     />
                   </div>
 
-                  <h3 className="mt-3 text-sm font-bold leading-snug text-ink">
-                    {prediction.headline}
-                  </h3>
-
-                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span>Model: {prediction.model_used}</span>
-                      {prediction.engine_version && (
-                        <span className="rounded bg-surface-muted px-1.5 py-0.5 font-mono text-[9px] font-semibold text-ink-secondary">
-                          {prediction.engine_version}
-                        </span>
-                      )}
-                      {prediction.scoring_mode && (
-                        <span className="rounded bg-brand/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-brand-text">
-                          {prediction.scoring_mode.replace("_", " ")}
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      {prediction.direction !== "no_trade" && (
-                        <button
-                          type="button"
-                          onClick={onToggleOverlay}
-                          className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold transition ${
-                            showOverlay
-                              ? "border-brand bg-brand/15 text-brand-text"
-                              : "border-subtle bg-surface text-ink-secondary hover:text-ink"
-                          }`}
-                        >
-                          {showOverlay ? "● On Chart" : "○ Draw"}
-                        </button>
-                      )}
-                      {prediction.direction !== "no_trade" &&
-                        prediction.status === "active" &&
-                        onQuickWatchAlerts && (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              await onQuickWatchAlerts(prediction);
-                              setWatchSavedId(prediction.id);
-                              window.setTimeout(() => setWatchSavedId(null), 2500);
-                            }}
-                            title="Create SL & TP1 proximity alerts"
-                            className="rounded-md border border-subtle bg-surface px-2 py-0.5 text-[11px] font-semibold text-ink-secondary hover:border-brand/50 hover:text-ink"
-                          >
-                            {watchSavedId === prediction.id
-                              ? "✓ Watching"
-                              : "🔔 Watch"}
-                          </button>
-                        )}
+                  {/* Action Buttons with Standard Icons */}
+                  <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-subtle/60 pt-2.5">
+                    {prediction.direction !== "no_trade" && (
                       <button
                         type="button"
-                        onClick={() => setActiveTab("chat")}
-                        className="rounded-md border border-subtle bg-surface px-2 py-0.5 text-[11px] font-semibold text-ink-secondary hover:border-brand/50 hover:text-ink"
+                        onClick={onToggleOverlay}
+                        className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition ${
+                          showOverlay
+                            ? "border-brand/60 bg-brand/15 text-brand-text"
+                            : "border-subtle bg-surface text-ink-secondary hover:text-ink"
+                        }`}
                       >
-                        💬 Question AI
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            showOverlay ? "bg-brand" : "bg-ink-muted"
+                          }`}
+                        />
+                        {showOverlay ? "On Chart" : "Draw"}
                       </button>
-                    </div>
+                    )}
+                    {prediction.direction !== "no_trade" &&
+                      prediction.status === "active" &&
+                      onQuickWatchAlerts && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await onQuickWatchAlerts(prediction);
+                            setWatchSavedId(prediction.id);
+                            window.setTimeout(() => setWatchSavedId(null), 2500);
+                          }}
+                          title="Create SL & TP1 proximity alerts"
+                          className="inline-flex items-center gap-1.5 rounded-md border border-subtle bg-surface px-2.5 py-1 text-[11px] font-semibold text-ink-secondary transition hover:border-brand/50 hover:text-ink"
+                        >
+                          {watchSavedId === prediction.id ? (
+                            <>
+                              <CheckIcon className="h-3 w-3 text-emerald-500" />
+                              Watching
+                            </>
+                          ) : (
+                            <>
+                              <BellIcon className="h-3 w-3 text-amber-500" />
+                              Watch
+                            </>
+                          )}
+                        </button>
+                      )}
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("chat")}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-subtle bg-surface px-2.5 py-1 text-[11px] font-semibold text-ink-secondary transition hover:border-brand/50 hover:text-ink"
+                    >
+                      <ChatBubbleIcon className="h-3 w-3" />
+                      Ask AI
+                    </button>
                   </div>
                 </div>
 
@@ -566,60 +921,132 @@ export function PredictionPanel({
                     </div>
                   )}
 
-                {prediction.direction !== "no_trade" && (
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="rounded-lg border border-subtle bg-surface p-2.5">
-                      <p className="text-[10px] font-semibold uppercase text-ink-muted">
-                        Entry Price
-                      </p>
-                      <p className="mt-0.5 font-mono text-sm font-bold text-brand-text">
-                        ${fmtPrice(prediction.entry_price)}
-                      </p>
-                    </div>
+                {/* Vertical Connected Trade-Level Ladder */}
+                {tradeLadderRows.length > 0 && (
+                  <div className="relative space-y-2 pl-5">
+                    {/* Vertical connector line */}
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute bottom-4 left-[5px] top-4 w-[2px] rounded-full bg-gradient-to-b from-rose-500/60 via-amber-500/60 to-emerald-500/60"
+                    />
+                    {tradeLadderRows.map((row) => {
+                      const dotCls =
+                        row.kind === "sl"
+                          ? "bg-rose-500 ring-rose-500/25"
+                          : row.kind === "entry"
+                            ? "bg-amber-400 ring-amber-400/25"
+                            : "bg-emerald-500 ring-emerald-500/25";
+                      const rowCls =
+                        row.kind === "sl"
+                          ? "border-rose-500/35 bg-rose-500/[0.08]"
+                          : row.kind === "entry"
+                            ? "border-amber-500/40 bg-amber-500/[0.09]"
+                            : "border-emerald-500/35 bg-emerald-500/[0.08]";
+                      const labelCls =
+                        row.kind === "sl"
+                          ? "text-rose-500 dark:text-rose-400"
+                          : row.kind === "entry"
+                            ? "text-amber-600 dark:text-amber-400"
+                            : "text-emerald-600 dark:text-emerald-400";
+                      const pillCls =
+                        row.kind === "sl"
+                          ? "bg-rose-500/15 text-rose-600 dark:text-rose-300"
+                          : row.kind === "entry"
+                            ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                            : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300";
 
-                    <div className="rounded-lg border border-rose-500/30 bg-rose-500/5 p-2.5">
-                      <p className="text-[10px] font-semibold uppercase text-rose-500">
-                        Stop-Loss
-                      </p>
-                      <p className="mt-0.5 font-mono text-sm font-bold text-rose-500">
-                        ${fmtPrice(prediction.stop_loss)}
-                      </p>
-                    </div>
-
-                    {prediction.targets.map((t) => (
-                      <div
-                        key={t.target_index}
-                        className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-2.5"
-                      >
-                        <div className="flex items-center justify-between text-[10px] font-semibold uppercase text-emerald-600 dark:text-emerald-400">
-                          <span>TP{t.target_index}</span>
-                          <span className="font-mono">
-                            {t.risk_reward}:1 R:R
-                          </span>
+                      return (
+                        <div key={row.key} className="relative flex items-center">
+                          <span
+                            aria-hidden="true"
+                            className={`absolute -left-[19px] h-2.5 w-2.5 rounded-full ring-4 ${dotCls}`}
+                          />
+                          <div
+                            className={`flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 ${rowCls}`}
+                          >
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <span
+                                className={`shrink-0 text-[10px] font-bold tracking-wide ${labelCls}`}
+                              >
+                                {row.label}
+                              </span>
+                              <span className="text-ink-muted">·</span>
+                              <span className="font-mono text-xs font-extrabold text-ink">
+                                ${fmtPrice(row.price)}
+                              </span>
+                            </div>
+                            <span
+                              className={`max-w-[52%] truncate rounded px-2 py-0.5 text-[10px] font-semibold ${pillCls}`}
+                              title={row.rightBadge}
+                            >
+                              {row.rightBadge}
+                            </span>
+                          </div>
                         </div>
-                        <p className="mt-0.5 font-mono text-sm font-bold text-emerald-600 dark:text-emerald-400">
-                          ${fmtPrice(t.price)}
-                        </p>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
 
-                {prediction.invalidation_basis && (
-                  <p className="text-[11px] text-ink-muted">
-                    <span className="font-semibold text-ink-secondary">
-                      Stop-Loss Basis:
-                    </span>{" "}
-                    {prediction.invalidation_basis}
-                  </p>
+                {/* 3-Column Quick Technical Signal Strip */}
+                {prediction.technical_summary && (
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="rounded-lg border border-subtle bg-surface-muted/35 px-2.5 py-2">
+                      <p className="text-[9px] font-semibold uppercase tracking-wide text-ink-muted">
+                        Structure
+                      </p>
+                      <p
+                        className={`mt-0.5 truncate text-[11px] font-bold capitalize ${
+                          prediction.technical_summary.marketStructure === "bullish"
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : prediction.technical_summary.marketStructure === "bearish"
+                              ? "text-rose-500 dark:text-rose-400"
+                              : "text-ink"
+                        }`}
+                        title={`${prediction.technical_summary.marketStructure} ${prediction.technical_summary.wyckoffPhase}`}
+                      >
+                        {prediction.technical_summary.marketStructure}{" "}
+                        {prediction.technical_summary.wyckoffPhase}
+                      </p>
+                    </div>
+
+                    <div className="rounded-lg border border-subtle bg-surface-muted/35 px-2.5 py-2">
+                      <p className="text-[9px] font-semibold uppercase tracking-wide text-ink-muted">
+                        Technical
+                      </p>
+                      <p
+                        className={`mt-0.5 truncate text-[11px] font-bold capitalize ${
+                          prediction.technical_summary.score >= 15
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : prediction.technical_summary.score <= -15
+                              ? "text-rose-500 dark:text-rose-400"
+                              : "text-amber-600 dark:text-amber-400"
+                        }`}
+                      >
+                        {prediction.technical_summary.rating.replace("_", " ")} (
+                        {prediction.technical_summary.score > 0 ? "+" : ""}
+                        {prediction.technical_summary.score})
+                      </p>
+                    </div>
+
+                    <div className="rounded-lg border border-subtle bg-surface-muted/35 px-2.5 py-2">
+                      <p className="text-[9px] font-semibold uppercase tracking-wide text-ink-muted">
+                        Regime
+                      </p>
+                      <p className="mt-0.5 truncate text-[11px] font-bold capitalize text-ink">
+                        {prediction.technical_summary.regime.replace(/_/g, " ")}
+                      </p>
+                    </div>
+                  </div>
                 )}
 
-                {/* Phase D: Model Cold Warning Guard */}
+                {/* Model Cold Warning Guard */}
                 {prediction.model_health?.status === "cold" &&
                   prediction.model_health.warning && (
                     <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-300">
-                      <p className="text-[10px] font-bold uppercase tracking-wide">
-                        ⚠ Model Health: Cold Streak Guard
+                      <p className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide">
+                        <AlertTriangleIcon className="h-3.5 w-3.5 shrink-0" />
+                        Model Health: Cold Streak Guard
                       </p>
                       <p className="mt-1 leading-relaxed">
                         {prediction.model_health.warning}
@@ -627,9 +1054,30 @@ export function PredictionPanel({
                     </div>
                   )}
 
-                {/* Phase C: Retest Entry Zone, Time Horizon & Scenario Framing */}
-                {(prediction.entry_zone || prediction.time_horizon_hours || prediction.scenario) && (
-                  <div className="rounded-xl border border-subtle bg-surface p-3 text-[11px] space-y-2">
+                {/* Market Analysis & Rationale */}
+                <div className="rounded-xl border border-subtle bg-surface-muted/25 p-3.5">
+                  <p className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                    <DocumentIcon className="h-3.5 w-3.5 text-ink-secondary" />
+                    Market Analysis &amp; Rationale
+                  </p>
+                  <div className="mt-2.5 space-y-2.5 text-xs leading-relaxed text-ink-secondary">
+                    {prediction.explanation
+                      .split(/\n{2,}/)
+                      .map((para) => para.trim())
+                      .filter(Boolean)
+                      .map((para, i) => (
+                        <p key={i} className="whitespace-pre-line">
+                          {para}
+                        </p>
+                      ))}
+                  </div>
+                </div>
+
+                {/* Trade Plan & Horizon */}
+                {(prediction.entry_zone ||
+                  prediction.time_horizon_hours ||
+                  prediction.scenario) && (
+                  <div className="space-y-2 rounded-xl border border-subtle bg-surface p-3 text-[11px]">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
                         Trade Plan &amp; Horizon
@@ -648,7 +1096,8 @@ export function PredictionPanel({
                             : "Entry Zone (Near Market)"}
                         </span>
                         <span className="font-mono font-bold text-brand-text">
-                          ${fmtPrice(prediction.entry_zone.low)} – ${fmtPrice(prediction.entry_zone.high)}
+                          ${fmtPrice(prediction.entry_zone.low)} – $
+                          {fmtPrice(prediction.entry_zone.high)}
                         </span>
                         <p className="w-full text-[10px] text-ink-muted">
                           {prediction.entry_zone.basis}
@@ -656,7 +1105,7 @@ export function PredictionPanel({
                       </div>
                     )}
                     {prediction.scenario && (
-                      <div className="space-y-1 text-[11px] text-ink-secondary leading-snug">
+                      <div className="space-y-1 text-[11px] leading-snug text-ink-secondary">
                         <p>
                           <span className="font-semibold text-emerald-600 dark:text-emerald-400">
                             Base case:
@@ -674,24 +1123,7 @@ export function PredictionPanel({
                   </div>
                 )}
 
-                <div className="rounded-xl border border-subtle bg-surface p-3.5">
-                  <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
-                    Market Analysis &amp; Rationale
-                  </p>
-                  <div className="mt-2 space-y-2.5 text-xs leading-relaxed text-ink-secondary">
-                    {prediction.explanation
-                      .split(/\n{2,}/)
-                      .map((para) => para.trim())
-                      .filter(Boolean)
-                      .map((para, i) => (
-                        <p key={i} className="whitespace-pre-line">
-                          {para}
-                        </p>
-                      ))}
-                  </div>
-                </div>
-
-                {/* Phase 8: Multi-Timeframe Agreement Check (FR-18) */}
+                {/* Multi-Timeframe Agreement */}
                 {prediction.mtf_agreement && (
                   <div className="rounded-xl border border-subtle bg-surface p-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -717,12 +1149,12 @@ export function PredictionPanel({
                       {prediction.mtf_agreement.timeframes.map((tf) => (
                         <div
                           key={tf.timeframe}
-                          className={`rounded-lg border px-2 py-1.5 text-center text-[10px] ${
+                          className={`rounded-lg px-2 py-1.5 text-center text-[10px] ${
                             tf.bias === "bullish"
-                              ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                              ? "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400"
                               : tf.bias === "bearish"
-                                ? "border-rose-500/35 bg-rose-500/10 text-rose-600 dark:text-rose-400"
-                                : "border-subtle bg-surface-muted/50 text-ink-muted"
+                                ? "bg-rose-500/12 text-rose-600 dark:text-rose-400"
+                                : "bg-surface-muted/60 text-ink-muted"
                           }`}
                         >
                           <p className="font-mono font-bold">{tf.timeframe}</p>
@@ -733,7 +1165,7 @@ export function PredictionPanel({
                   </div>
                 )}
 
-                {/* Phase 8: Collapsible 5-Agent Reasoning Breakdown (FR-20) */}
+                {/* Collapsible 5-Agent Reasoning Breakdown */}
                 {prediction.agent_steps && prediction.agent_steps.length > 0 && (
                   <div className="rounded-xl border border-subtle bg-surface">
                     <button
@@ -744,8 +1176,9 @@ export function PredictionPanel({
                       <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
                         5-Agent Reasoning Breakdown ({prediction.agent_steps.length})
                       </span>
-                      <span className="text-[11px] font-semibold text-brand-text">
-                        {agentsExpanded ? "Hide ▲" : "Inspect ▼"}
+                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand-text">
+                        {agentsExpanded ? "Hide" : "Inspect"}
+                        <ChevronIcon rotated={agentsExpanded} className="h-3.5 w-3.5" />
                       </span>
                     </button>
                     {agentsExpanded && (
@@ -826,7 +1259,7 @@ export function PredictionPanel({
                                   </span>
                                 )}
                               </div>
-                              <p className="mt-0.5 text-ink-secondary leading-snug">
+                              <p className="mt-0.5 leading-snug text-ink-secondary">
                                 {src.detail}
                               </p>
                             </div>
@@ -837,7 +1270,7 @@ export function PredictionPanel({
                                 rel="noreferrer"
                                 className="shrink-0 font-semibold text-brand-text hover:underline"
                               >
-                                Open ↗
+                                Open
                               </a>
                             )}
                           </div>
@@ -849,7 +1282,8 @@ export function PredictionPanel({
                 {prediction.why_this_might_fail &&
                   prediction.why_this_might_fail.length > 0 && (
                     <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3">
-                      <p className="text-[10px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+                      <p className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+                        <AlertTriangleIcon className="h-3 w-3 shrink-0" />
                         Why This Might Fail
                       </p>
                       <ul className="mt-1.5 space-y-1 text-[11px] text-ink-secondary">
@@ -895,7 +1329,8 @@ export function PredictionPanel({
 
                 {prediction.risk_warnings.length > 0 && (
                   <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+                    <p className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+                      <AlertTriangleIcon className="h-3 w-3 shrink-0" />
                       Risk &amp; Volatility Warnings
                     </p>
                     <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs text-ink-secondary">
@@ -951,9 +1386,9 @@ export function PredictionPanel({
                           }}
                           title="Delete saved prediction"
                           aria-label={`Delete ${item.symbol} prediction`}
-                          className="shrink-0 rounded p-1 text-xs text-ink-muted transition hover:bg-rose-500/15 hover:text-rose-500"
+                          className="shrink-0 rounded p-1 text-ink-muted transition hover:bg-rose-500/15 hover:text-rose-500"
                         >
-                          ✕
+                          <CloseIcon className="h-3 w-3" />
                         </button>
                       </div>
                     );
@@ -965,7 +1400,7 @@ export function PredictionPanel({
         </>
       )}
 
-      {/* ─── TAB 2: AI CHAT PANEL (FR-23) ─── */}
+      {/* ─── TAB 2: AI CHAT PANEL ─── */}
       {activeTab === "chat" && (
         <div className="flex min-h-0 flex-1 flex-col">
           {chatMessages.length > 0 && (
@@ -1029,22 +1464,23 @@ export function PredictionPanel({
                       onClick={() => onDeleteChatMessage(msg.id)}
                       title="Delete message"
                       aria-label="Delete message"
-                      className="mt-1 rounded p-0.5 text-[10px] text-ink-muted opacity-0 transition hover:bg-rose-500/15 hover:text-rose-500 group-hover:opacity-100"
+                      className="mt-1 rounded p-0.5 text-ink-muted opacity-0 transition hover:bg-rose-500/15 hover:text-rose-500 group-hover:opacity-100"
                     >
-                      ✕
+                      <CloseIcon className="h-3 w-3" />
                     </button>
                   )}
                   <div
                     className={`max-w-[86%] rounded-xl px-3.5 py-2.5 text-xs leading-relaxed ${
                       msg.role === "user"
-                        ? "bg-brand text-brand-fg font-medium"
+                        ? "bg-brand font-medium text-brand-fg"
                         : "border border-subtle bg-surface-muted/60 text-ink"
                     }`}
                   >
                     <p className="whitespace-pre-wrap">{msg.content}</p>
                     {msg.revised && (
-                      <span className="mt-2 inline-block rounded-full bg-brand/15 px-2 py-0.5 text-[10px] font-semibold text-brand-text">
-                        ✦ Prediction revised &amp; updated
+                      <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-brand/15 px-2 py-0.5 text-[10px] font-semibold text-brand-text">
+                        <SparkleIcon className="h-2.5 w-2.5" />
+                        Prediction revised &amp; updated
                       </span>
                     )}
                   </div>
@@ -1054,9 +1490,9 @@ export function PredictionPanel({
                       onClick={() => onDeleteChatMessage(msg.id)}
                       title="Delete message"
                       aria-label="Delete message"
-                      className="mt-1 rounded p-0.5 text-[10px] text-ink-muted opacity-0 transition hover:bg-rose-500/15 hover:text-rose-500 group-hover:opacity-100"
+                      className="mt-1 rounded p-0.5 text-ink-muted opacity-0 transition hover:bg-rose-500/15 hover:text-rose-500 group-hover:opacity-100"
                     >
-                      ✕
+                      <CloseIcon className="h-3 w-3" />
                     </button>
                   )}
                 </div>
@@ -1064,10 +1500,11 @@ export function PredictionPanel({
             )}
 
             {chatLoading && (
-              <div className="flex justify-start">
-                <div className="rounded-xl border border-subtle bg-surface-muted/50 px-3.5 py-2.5 text-xs text-ink-muted">
+              <div className="space-y-1.5 rounded-xl border border-subtle bg-surface-muted/40 p-3">
+                <p className="text-[11px] font-medium text-ink-secondary">
                   Analyzing live chart context...
-                </div>
+                </p>
+                <div className="screener-scan-bar h-1 w-full rounded-full" />
               </div>
             )}
 
@@ -1098,8 +1535,9 @@ export function PredictionPanel({
               <button
                 type="submit"
                 disabled={chatLoading || !draft.trim()}
-                className="rounded-lg bg-brand px-3.5 py-2 text-xs font-bold text-brand-fg transition hover:bg-brand-hover disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3.5 py-2 text-xs font-bold text-brand-fg transition hover:bg-brand-hover disabled:opacity-50"
               >
+                <SendIcon className="h-3.5 w-3.5" />
                 Send
               </button>
             </div>
@@ -1107,7 +1545,7 @@ export function PredictionPanel({
         </div>
       )}
 
-      {/* Mandatory NFR-7 Disclaimer Footer */}
+      {/* Mandatory Disclaimer Footer */}
       <div className="relative border-t border-subtle bg-surface-muted/50 px-4 py-2.5 text-[10px] leading-relaxed text-ink-muted">
         Not financial advice — decision support only. CandleMind never places
         trades automatically.
@@ -1115,9 +1553,11 @@ export function PredictionPanel({
           <div
             onMouseDown={startPopupResize}
             title="Drag corner to resize popup window"
-            className="absolute bottom-0 right-0 flex h-4 w-4 cursor-nwse-resize items-end justify-end p-0.5 text-[10px] leading-none text-ink-muted hover:text-brand"
+            className="absolute bottom-0 right-0 flex h-4 w-4 cursor-nwse-resize items-end justify-end p-0.5 text-ink-muted hover:text-brand"
           >
-            ◢
+            <svg className="h-2.5 w-2.5" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+              <path d="M11 1v10H1L11 1z" />
+            </svg>
           </div>
         )}
       </div>

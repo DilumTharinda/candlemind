@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import { AppShell } from "../components/AppShell";
+import { ChartCanvasSkeleton } from "../components/LoadingSkeletons";
 import {
   ChartTypeDropdown,
   DrawingToolsDropdown,
@@ -24,6 +25,7 @@ import {
 import type { ChartDrawing } from "../components/Chart/DrawingOverlay";
 import { DrawingSettingsModal } from "../components/Chart/DrawingSettingsModal";
 import { DrawingStyleBar } from "../components/Chart/DrawingStyleBar";
+import { ChartMarketIntelDock } from "../components/Chart/ChartMarketIntelDock";
 import { PredictionPanel } from "../components/Chart/PredictionPanel";
 import { SignalsDrawer } from "../components/Chart/SignalsDrawer";
 import { SymbolSearchModal } from "../components/Chart/SymbolSearchModal";
@@ -288,6 +290,32 @@ export function ChartPage() {
 
   // Primary market data + deep history scroll-back tracking
   const [candles, setCandles] = useState<OhlcvCandle[]>([]);
+  // Lightweight pub/sub ref for chart visible range so panning/zooming NEVER re-renders ChartPage
+  const visibleRangeListenersRef = useRef<
+    Set<(range: { from: number; to: number } | null) => void>
+  >(new Set());
+  const latestVisibleRangeRef = useRef<{ from: number; to: number } | null>(null);
+  const handleChartVisibleRangeChange = useCallback(
+    (range: { from: number; to: number } | null) => {
+      latestVisibleRangeRef.current = range;
+      for (const listener of visibleRangeListenersRef.current) {
+        listener(range);
+      }
+    },
+    []
+  );
+  const subscribeVisibleRange = useCallback(
+    (listener: (range: { from: number; to: number } | null) => void) => {
+      visibleRangeListenersRef.current.add(listener);
+      if (latestVisibleRangeRef.current) {
+        listener(latestVisibleRangeRef.current);
+      }
+      return () => {
+        visibleRangeListenersRef.current.delete(listener);
+      };
+    },
+    []
+  );
   const [latestTick, setLatestTick] = useState<LiveCandleTick | null>(null);
   const [wsStatus, setWsStatus] = useState<WsConnectionStatus>("connecting");
   const [loading, setLoading] = useState(true);
@@ -322,6 +350,7 @@ export function ChartPage() {
   );
 
   const chartWorkspaceRef = useRef<HTMLDivElement | null>(null);
+  const workspaceRowRef = useRef<HTMLDivElement | null>(null);
   const screenshotFnRef = useRef<(() => string | null) | null>(null);
 
   const handleMainHeightChange = useCallback((h: number) => {
@@ -340,22 +369,50 @@ export function ChartPage() {
     []
   );
 
+  const computeAutoFitHeights = useCallback(
+    (persist = true) => {
+      const vh = window.innerHeight || 860;
+      const measuredTop = workspaceRowRef.current?.getBoundingClientRect().top;
+      const topOffset =
+        measuredTop && measuredTop > 0 && measuredTop < vh * 0.5
+          ? Math.round(measuredTop)
+          : isFullscreen
+            ? 68
+            : 148;
+      // Reserve bottom padding + footer line (~36px in fullscreen, ~40px normal)
+      const bottomReserve = isFullscreen ? 36 : 40;
+      const avail = Math.max(360, vh - topOffset - bottomReserve);
+      const oscCount = activeOscillators.length;
+      const mainChrome = 18;
+      const subChrome = 50;
+
+      if (oscCount === 0) {
+        const nextMain = Math.max(320, Math.round(avail - mainChrome));
+        setMainHeight(nextMain);
+        if (persist) writeStored("candlemind_main_height", nextMain);
+      } else {
+        const usable = Math.max(300, avail - mainChrome - oscCount * subChrome);
+        const subH = Math.max(
+          110,
+          Math.min(220, Math.floor((usable * 0.28) / oscCount))
+        );
+        const mainH = Math.max(260, Math.round(usable - subH * oscCount));
+        setMainHeight(mainH);
+        if (persist) writeStored("candlemind_main_height", mainH);
+        setSubHeights((prev) => {
+          const nextSubs: Record<string, number> = { ...prev };
+          for (const osc of activeOscillators) nextSubs[osc] = subH;
+          if (persist) writeStored("candlemind_sub_heights", nextSubs);
+          return nextSubs;
+        });
+      }
+    },
+    [activeOscillators, isFullscreen]
+  );
+
   const handleFitHeightsToScreen = useCallback(() => {
-    const vh = window.innerHeight || 860;
-    const avail = Math.max(360, vh - 230);
-    const oscCount = activeOscillators.length;
-    if (oscCount === 0) {
-      handleMainHeightChange(Math.min(900, Math.max(320, avail)));
-    } else {
-      const subH = Math.max(110, Math.min(180, Math.floor((avail * 0.36) / oscCount)));
-      const mainH = Math.max(280, avail - subH * oscCount - oscCount * 36);
-      handleMainHeightChange(mainH);
-      const nextSubs: Record<string, number> = { ...subHeights };
-      for (const osc of activeOscillators) nextSubs[osc] = subH;
-      setSubHeights(nextSubs);
-      writeStored("candlemind_sub_heights", nextSubs);
-    }
-  }, [activeOscillators, handleMainHeightChange, subHeights]);
+    computeAutoFitHeights(true);
+  }, [computeAutoFitHeights]);
 
   const handleResetHeights = useCallback(() => {
     handleMainHeightChange(500);
@@ -531,6 +588,25 @@ export function ChartPage() {
     document.addEventListener("fullscreenchange", onFsChange);
     return () => document.removeEventListener("fullscreenchange", onFsChange);
   }, []);
+
+  // Auto-fit chart & oscillator heights to screen height on fullscreen toggle, window resize, and mode/oscillator changes
+  useEffect(() => {
+    if (typeof window === "undefined" || window.innerWidth < 1024) return;
+    let rafId = requestAnimationFrame(() => {
+      computeAutoFitHeights(false);
+    });
+    const onResize = () => {
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        computeAutoFitHeights(false);
+      });
+    };
+    window.addEventListener("resize", onResize);
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener("resize", onResize);
+    };
+  }, [computeAutoFitHeights, isFullscreen, chartMode, activeOscillators.length, replayActive]);
 
   // Load user's saved AI predictions when prediction drawer opens (and auto-select ?predictionId=...)
   useEffect(() => {
@@ -1688,7 +1764,10 @@ export function ChartPage() {
         ) : null}
 
         {/* ─── Main Workspace (Chart Grid + Optional Object Tree Drawer) ─── */}
-        <div className="flex flex-col gap-2 lg:flex-row">
+        <div
+          ref={workspaceRowRef}
+          className="flex flex-1 flex-col gap-2 lg:flex-row lg:items-start"
+        >
           <div
             className={`min-w-0 flex-1 ${
               layoutMode === "split_h" || layoutMode === "grid_4"
@@ -1758,13 +1837,12 @@ export function ChartPage() {
                   {error}
                 </div>
               ) : loading && candles.length === 0 ? (
-                <div
-                  style={{ height: mainHeight }}
-                  className="flex items-center justify-center rounded-xl border border-subtle bg-surface text-sm text-ink-secondary"
-                >
-                  Loading {activeSymbol} ({activeMarket.toUpperCase()} ·{" "}
-                  {timeframe}) deep history...
-                </div>
+                <ChartCanvasSkeleton
+                  height={mainHeight}
+                  symbol={activeSymbol}
+                  market={activeMarket}
+                  timeframe={timeframe}
+                />
               ) : (
                 <TradingChart
                   symbol={activeSymbol}
@@ -1843,6 +1921,18 @@ export function ChartPage() {
                   onRegisterScreenshot={(fn) => {
                     screenshotFnRef.current = fn;
                   }}
+                  onVisibleRangeChange={handleChartVisibleRangeChange}
+                />
+              )}
+
+              {/* Liquidation Heat Map & Market Intel / On-Chain Dock (below main chart & indicators) */}
+              {!isFullscreen && (
+                <ChartMarketIntelDock
+                  symbol={activeSymbol}
+                  market={activeMarket}
+                  timeframe={timeframe}
+                  candles={displayedCandles}
+                  subscribeVisibleRange={subscribeVisibleRange}
                 />
               )}
             </div>
@@ -1999,6 +2089,7 @@ export function ChartPage() {
             prediction={activePrediction}
             history={predictionHistory}
             showOverlay={showPredictionOverlay}
+            isFullscreen={isFullscreen}
             chatMessages={chatMessages}
             chatLoading={chatLoading}
             chatError={chatError}
@@ -2241,8 +2332,8 @@ export function ChartPage() {
           </span>
           <span>Not financial advice — decision support only</span>
         </div>
-      </div>
 
+      {/* Modals & overlays kept inside chartWorkspaceRef so they stay visible in Fullscreen Top Layer */}
       {/* Multi-Market Symbol Search Modal */}
       <SymbolSearchModal
         open={searchModalMode !== null}
@@ -2612,6 +2703,7 @@ export function ChartPage() {
           </div>
         </div>
       )}
+      </div>
     </AppShell>
   );
 }

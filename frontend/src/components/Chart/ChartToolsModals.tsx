@@ -47,7 +47,7 @@ export function ObjectTreeDrawer({
   if (!open) return null;
 
   return (
-    <aside className="flex w-full shrink-0 flex-col rounded-xl border border-subtle bg-surface lg:w-64">
+    <aside className="flex w-full shrink-0 flex-col overflow-hidden rounded-xl border border-subtle bg-surface lg:sticky lg:top-[68px] lg:max-h-[calc(100vh-84px)] lg:w-64">
       <div className="flex items-center justify-between border-b border-subtle px-3 py-2">
         <span className="text-xs font-bold text-ink">Object Tree</span>
         <button
@@ -59,7 +59,7 @@ export function ObjectTreeDrawer({
         </button>
       </div>
 
-      <div className="max-h-[560px] space-y-3 overflow-y-auto p-2.5 text-xs">
+      <div className="flex-1 space-y-3 overflow-y-auto p-2.5 text-xs">
         {/* Indicators */}
         <div>
           <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">

@@ -1,4 +1,5 @@
 import type { MtfAlignmentDto, TechnicalSignalsDto } from "../../lib/api";
+import { SignalsDrawerSkeleton } from "../LoadingSkeletons";
 
 interface SignalsDrawerProps {
   open: boolean;
@@ -49,7 +50,7 @@ export function SignalsDrawer({
   if (!open) return null;
 
   return (
-    <aside className="flex w-full shrink-0 flex-col rounded-xl border border-subtle bg-surface lg:w-80">
+    <aside className="flex w-full shrink-0 flex-col overflow-hidden rounded-xl border border-subtle bg-surface lg:sticky lg:top-[68px] lg:max-h-[calc(100vh-84px)] lg:w-80">
       {/* Header */}
       <div className="flex items-center justify-between border-b border-subtle px-3 py-2">
         <div className="flex items-center gap-2">
@@ -80,11 +81,10 @@ export function SignalsDrawer({
       </div>
 
       {/* Body */}
-      <div className="max-h-[680px] space-y-3 overflow-y-auto p-3 text-xs">
-        {loading && !signals && (
-          <div className="py-8 text-center text-ink-muted">
-            Computing indicators, patterns &amp; SMC...
-          </div>
+      <div className="flex-1 space-y-3 overflow-y-auto p-3 text-xs">
+        {loading && !signals && <SignalsDrawerSkeleton />}
+        {loading && signals && (
+          <div className="screener-scan-bar h-1 w-full rounded-full" />
         )}
 
         {error && (

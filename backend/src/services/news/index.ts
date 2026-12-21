@@ -245,8 +245,10 @@ async function fetchRssFeed(
     const descM = block.match(/<description>([\s\S]*?)<\/description>/);
     const pubM = block.match(/<pubDate>([\s\S]*?)<\/pubDate>/);
     const imgM =
-      block.match(/<media:content[^>]+url="([^"]+)"/) ??
-      block.match(/<enclosure[^>]+url="([^"]+)"/);
+      block.match(/<media:content[^>]+url=["']([^"']+)["']/i) ??
+      block.match(/<media:thumbnail[^>]+url=["']([^"']+)["']/i) ??
+      block.match(/<enclosure[^>]+url=["']([^"']+)["']/i) ??
+      block.match(/<img[^>]+src=["'](https?:\/\/[^"']+)["']/i);
 
     if (!titleM || !linkM) continue;
     const title = stripHtml(titleM[1]);

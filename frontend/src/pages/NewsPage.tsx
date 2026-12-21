@@ -2,23 +2,21 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { AppShell } from "../components/AppShell";
-import { LiquidationHeatmapCanvas } from "../components/LiquidationHeatmapCanvas";
+import { NewsFeedSkeleton } from "../components/LoadingSkeletons";
 import {
   type CommunityOpinionDto,
-  type LiquidationHeatmapDto,
   type MarketCategory,
   type MarketSymbolInfo,
   type NewsArticleDto,
   type SupportingMarketDataDto,
   fetchCommunityOpinion,
-  fetchLiquidationHeatmap,
   fetchListingNews,
   fetchMarketSymbols,
   fetchNewsFeed,
   fetchSupportingMarketData,
 } from "../lib/api";
 
-type NewsTab = "feed" | "listings" | "heatmap" | "intel";
+type NewsTab = "feed" | "listings";
 type SentimentFilter = "all" | "bullish" | "bearish" | "neutral";
 
 interface FilterOption {
@@ -53,28 +51,6 @@ function symbolToFilterId(item: MarketSymbolInfo): string {
 
 const DEFAULT_STARRED_FILTERS = ["BTC", "ETH", "SOL", "AAPL", "NVDA", "GOLD"];
 const STARRED_STORAGE_KEY = "candlemind_news_starred_filters";
-const CUSTOM_SYMBOLS_STORAGE_KEY = "candlemind_news_custom_symbols";
-
-const PICKER_CATEGORIES: Array<{ id: MarketCategory | "all"; label: string }> = [
-  { id: "all", label: "All" },
-  { id: "spot", label: "Crypto" },
-  { id: "stocks", label: "Shares" },
-  { id: "commodities", label: "Gold & Cmdty" },
-  { id: "etfs", label: "ETFs" },
-  { id: "indices", label: "Indices" },
-  { id: "forex", label: "Forex" },
-];
-
-function readCustomSymbols(): MarketSymbolInfo[] {
-  try {
-    const raw = localStorage.getItem(CUSTOM_SYMBOLS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as MarketSymbolInfo[]) : [];
-  } catch {
-    return [];
-  }
-}
 
 const STOCK_SYMBOLS = new Set([
   "AAPL",
@@ -136,30 +112,212 @@ function chartLinkForTag(tag: string): string {
   return `/chart/${tag}-USDT?market=spot`;
 }
 
+function FearGreedGaugeSvg({ value }: { value: number }) {
+  const clamped = Math.max(0, Math.min(100, value));
+  const angleDeg = -90 + (clamped / 100) * 180;
+  const activeColor =
+    clamped <= 40 ? "#f43f5e" : clamped >= 60 ? "#10b981" : "#f59e0b";
+  return (
+    <svg
+      width="56"
+      height="34"
+      viewBox="0 0 56 34"
+      className="shrink-0"
+      aria-hidden="true"
+    >
+      <path
+        d="M 6 30 A 22 22 0 0 1 50 30"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="4.5"
+        strokeLinecap="round"
+        className="text-surface-muted"
+      />
+      <path
+        d="M 6 30 A 22 22 0 0 1 50 30"
+        fill="none"
+        stroke={activeColor}
+        strokeWidth="4.5"
+        strokeLinecap="round"
+        pathLength={100}
+        strokeDasharray={`${Math.max(5, clamped)} 100`}
+        style={{ transition: "stroke-dasharray 500ms ease, stroke 300ms ease" }}
+      />
+      <g
+        style={{
+          transform: `rotate(${angleDeg}deg)`,
+          transformOrigin: "28px 30px",
+          transition: "transform 500ms cubic-bezier(0.22, 1, 0.36, 1)",
+        }}
+      >
+        <line
+          x1="28"
+          y1="30"
+          x2="28"
+          y2="13"
+          stroke="currentColor"
+          strokeWidth="2.2"
+          strokeLinecap="round"
+          className="text-ink"
+        />
+      </g>
+      <circle cx="28" cy="30" r="2.8" className="fill-ink" />
+    </svg>
+  );
+}
+
+const DEFAULT_NEWS_IMAGE = "/default-news.jpg";
+
+function NewsArticleVisual({
+  article,
+}: {
+  article: NewsArticleDto;
+}) {
+  const [imgFailed, setImgFailed] = useState(false);
+  const src =
+    article.image_url && !imgFailed ? article.image_url : DEFAULT_NEWS_IMAGE;
+
+  return (
+    <img
+      src={src}
+      alt={article.title}
+      loading="lazy"
+      onError={() => {
+        if (!imgFailed) setImgFailed(true);
+      }}
+      className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
+    />
+  );
+}
+
+function ListingBannerTemplate({ article }: { article: NewsArticleDto }) {
+  const isDelisting = article.listing_type === "delisting";
+  const primaryAsset =
+    article.related_symbols[0]?.toUpperCase() ||
+    article.publisher.split(/\s+/)[0]?.toUpperCase() ||
+    "EXCHANGE";
+
+  return (
+    <div
+      className={`relative flex h-36 w-full flex-col justify-between overflow-hidden p-4 ${
+        isDelisting
+          ? "bg-gradient-to-br from-rose-950 via-[#180d16] to-slate-950"
+          : "bg-gradient-to-br from-emerald-950 via-[#0a1822] to-slate-950"
+      }`}
+    >
+      {/* Subtle geometric grid + radial glow */}
+      <svg
+        viewBox="0 0 320 144"
+        preserveAspectRatio="none"
+        className="pointer-events-none absolute inset-0 h-full w-full opacity-20"
+        aria-hidden="true"
+      >
+        <defs>
+          <pattern
+            id={`lg-${article.id}`}
+            width="24"
+            height="24"
+            patternUnits="userSpaceOnUse"
+          >
+            <path
+              d="M 24 0 L 0 0 0 24"
+              fill="none"
+              stroke="white"
+              strokeWidth="0.6"
+            />
+          </pattern>
+        </defs>
+        <rect width="320" height="144" fill={`url(#lg-${article.id})`} />
+      </svg>
+
+      <div
+        aria-hidden="true"
+        className={`pointer-events-none absolute -right-8 -top-8 h-32 w-32 rounded-full blur-2xl ${
+          isDelisting ? "bg-rose-500/30" : "bg-emerald-500/30"
+        }`}
+      />
+
+      {/* Top row: Exchange / Publisher + Ticker pill */}
+      <div className="relative z-10 flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-black/35 px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-white/90 backdrop-blur-sm">
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${
+              isDelisting ? "bg-rose-400" : "bg-emerald-400"
+            }`}
+          />
+          {primaryAsset}
+        </span>
+        <span className="truncate text-[10px] font-semibold uppercase tracking-wider text-white/60">
+          {article.publisher}
+        </span>
+      </div>
+
+      {/* Center/Bottom: Bold Listing / Delisting Typography */}
+      <div className="relative z-10 flex items-end justify-between gap-2">
+        <div>
+          <p
+            className={`text-[10px] font-bold uppercase tracking-[0.2em] ${
+              isDelisting ? "text-rose-300/90" : "text-emerald-300/90"
+            }`}
+          >
+            {isDelisting ? "Exchange Alert" : "Market Expansion"}
+          </p>
+          <p className="mt-0.5 text-xl font-black tracking-tight text-white">
+            {isDelisting ? "DELISTING" : "NEW LISTING"}
+          </p>
+        </div>
+
+        <span
+          className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border ${
+            isDelisting
+              ? "border-rose-400/35 bg-rose-500/20 text-rose-300"
+              : "border-emerald-400/35 bg-emerald-500/20 text-emerald-300"
+          }`}
+        >
+          {isDelisting ? (
+            <svg
+              className="h-4 w-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M12 5v14" />
+              <path d="m19 12-7 7-7-7" />
+            </svg>
+          ) : (
+            <svg
+              className="h-4 w-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M12 19V5" />
+              <path d="m5 12 7-7 7 7" />
+            </svg>
+          )}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 export function NewsPage() {
   const [tab, setTab] = useState<NewsTab>("feed");
-  const [symbol, setSymbol] = useState("BTC/USDT");
-  const [selectedMarket, setSelectedMarket] = useState<MarketCategory>("spot");
   const [activeFilter, setActiveFilter] = useState<string>("ALL");
   const [sentiment, setSentiment] = useState<SentimentFilter>("all");
   const [sourceFilter, setSourceFilter] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
 
-  // Live multi-market symbol catalog (automatically loaded from TradingView / Exchange / Yahoo backend)
+  // Live multi-market symbol catalog for the "+ Coins / Shares" filter menu
   const [liveSymbols, setLiveSymbols] = useState<MarketSymbolInfo[]>([]);
-  const [customSymbols, setCustomSymbols] = useState<MarketSymbolInfo[]>(
-    readCustomSymbols
-  );
-  const [symbolPickerOpen, setSymbolPickerOpen] = useState(false);
-  const [symbolPickerSearch, setSymbolPickerSearch] = useState("");
-  const [symbolPickerCat, setSymbolPickerCat] = useState<MarketCategory | "all">(
-    "all"
-  );
-  const [symbolSearchResults, setSymbolSearchResults] = useState<
-    MarketSymbolInfo[]
-  >([]);
-  const [symbolSearching, setSymbolSearching] = useState(false);
-  const symbolPickerRef = useRef<HTMLDivElement | null>(null);
 
   // User-customizable Starred Filter Tabs (add/remove any coin, company, gold, or share!)
   const [starredFilters, setStarredFilters] = useState<string[]>(
@@ -185,7 +343,6 @@ export function NewsPage() {
   const [supporting, setSupporting] = useState<SupportingMarketDataDto | null>(
     null
   );
-  const [heatmap, setHeatmap] = useState<LiquidationHeatmapDto | null>(null);
   const [opinion, setOpinion] = useState<CommunityOpinionDto | null>(null);
   const [selectedArticle, setSelectedArticle] = useState<NewsArticleDto | null>(
     null
@@ -206,35 +363,6 @@ export function NewsPage() {
       cancelled = true;
     };
   }, []);
-
-  // Live backend search for the top-right Symbol Picker dropdown
-  useEffect(() => {
-    if (!symbolPickerOpen) return;
-    const q = symbolPickerSearch.trim();
-    if (!q) {
-      setSymbolSearchResults([]);
-      setSymbolSearching(false);
-      return;
-    }
-    let cancelled = false;
-    setSymbolSearching(true);
-    const timer = window.setTimeout(() => {
-      fetchMarketSymbols(symbolPickerCat, q)
-        .then((res) => {
-          if (!cancelled) setSymbolSearchResults(res.symbols);
-        })
-        .catch(() => {
-          if (!cancelled) setSymbolSearchResults([]);
-        })
-        .finally(() => {
-          if (!cancelled) setSymbolSearching(false);
-        });
-    }, 220);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [symbolPickerOpen, symbolPickerSearch, symbolPickerCat]);
 
   // Live backend search for the News Feed "+ Coins / Shares" filter dropdown
   useEffect(() => {
@@ -269,17 +397,10 @@ export function NewsPage() {
       ) {
         setFilterMenuOpen(false);
       }
-      if (
-        symbolPickerRef.current &&
-        !symbolPickerRef.current.contains(e.target as Node)
-      ) {
-        setSymbolPickerOpen(false);
-      }
     }
     function onKey(e: KeyboardEvent) {
       if (e.key === "Escape") {
         setFilterMenuOpen(false);
-        setSymbolPickerOpen(false);
         setSelectedArticle(null);
       }
     }
@@ -299,22 +420,20 @@ export function NewsPage() {
         limit: 60,
       }),
       fetchListingNews(20),
-      fetchSupportingMarketData(symbol),
-      fetchLiquidationHeatmap(symbol),
-      fetchCommunityOpinion(symbol),
+      fetchSupportingMarketData("BTC/USDT"),
+      fetchCommunityOpinion("BTC/USDT"),
     ])
-      .then(([newsR, listR, supR, heatR, opR]) => {
+      .then(([newsR, listR, supR, opR]) => {
         if (newsR.status === "fulfilled") {
           setArticles(newsR.value.articles);
           setSourcesUsed(newsR.value.sources);
         }
         if (listR.status === "fulfilled") setListings(listR.value.articles);
         if (supR.status === "fulfilled") setSupporting(supR.value);
-        if (heatR.status === "fulfilled") setHeatmap(heatR.value);
         if (opR.status === "fulfilled") setOpinion(opR.value);
       })
       .finally(() => setLoading(false));
-  }, [symbol, sentiment]);
+  }, [sentiment]);
 
   useEffect(() => {
     loadAll();
@@ -384,54 +503,6 @@ export function NewsPage() {
     });
   }, [articles, sourceFilter, activeFilter, searchQuery]);
 
-  function selectMarketAsset(item: MarketSymbolInfo, saveCustom = false) {
-    setSymbol(item.symbol);
-    setSelectedMarket(item.market);
-    setSymbolPickerOpen(false);
-    setSymbolPickerSearch("");
-    if (saveCustom) {
-      setCustomSymbols((prev) => {
-        if (prev.some((p) => p.symbol === item.symbol && p.market === item.market)) {
-          return prev;
-        }
-        const next = [item, ...prev].slice(0, 20);
-        try {
-          localStorage.setItem(CUSTOM_SYMBOLS_STORAGE_KEY, JSON.stringify(next));
-        } catch {
-          // ignore storage errors
-        }
-        return next;
-      });
-    }
-  }
-
-  const pickerSymbolList = useMemo(() => {
-    const q = symbolPickerSearch.trim().toLowerCase();
-    const basePool = q
-      ? symbolSearchResults
-      : [...customSymbols, ...liveSymbols];
-
-    const seen = new Set<string>();
-    const out: MarketSymbolInfo[] = [];
-    for (const item of basePool) {
-      if (symbolPickerCat !== "all" && item.market !== symbolPickerCat) {
-        continue;
-      }
-      const key = `${item.market}:${item.symbol}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      out.push(item);
-      if (out.length >= 80) break;
-    }
-    return out;
-  }, [
-    symbolPickerSearch,
-    symbolSearchResults,
-    customSymbols,
-    liveSymbols,
-    symbolPickerCat,
-  ]);
-
   const groupedFilterOptions = useMemo(() => {
     const q = filterMenuSearch.trim().toLowerCase();
     const sourceList = q ? filterSearchResults : liveSymbols;
@@ -485,18 +556,25 @@ export function NewsPage() {
   return (
     <AppShell title="News & Market Intelligence" fullWidth>
       <div className="space-y-4 px-1 sm:px-2">
-        {/* ─── Top 4-KPI Strip (2×2 Compact on Mobile, Exact Mockup on Desktop) ─── */}
+        {/* ─── Top 4-KPI Strip (2×2 Compact on Mobile, Visual Gauge on Desktop) ─── */}
         <section className="grid grid-cols-2 gap-2.5 sm:gap-3.5 xl:grid-cols-4">
-          <div className="rounded-xl border border-subtle bg-surface p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5 dark:shadow-none">
-            <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-ink-muted sm:text-[11px]">
-              Fear &amp; Greed Index
-            </p>
-            <p className={`mt-1.5 text-lg font-bold sm:mt-2 sm:text-2xl ${fngColor}`}>
-              {fng ? `${fng.value} / 100` : "—"}
-            </p>
-            <p className={`mt-1 truncate text-[11px] font-medium sm:text-xs ${fngColor}`}>
-              {fng ? fng.classification : "Loading..."}
-            </p>
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-subtle bg-surface p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5 dark:shadow-none">
+            <div className="min-w-0">
+              <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-ink-muted sm:text-[11px]">
+                Fear &amp; Greed Index
+              </p>
+              <p className={`mt-1.5 font-mono text-lg font-bold sm:mt-2 sm:text-2xl ${fngColor}`}>
+                {fng ? `${fng.value} / 100` : "—"}
+              </p>
+              <p className={`mt-1 truncate text-[11px] font-medium sm:text-xs ${fngColor}`}>
+                {fng ? fng.classification : "Loading..."}
+              </p>
+            </div>
+            {fng && (
+              <div className="hidden sm:block">
+                <FearGreedGaugeSvg value={fng.value} />
+              </div>
+            )}
           </div>
 
           <div className="rounded-xl border border-subtle bg-surface p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5 dark:shadow-none">
@@ -535,7 +613,7 @@ export function NewsPage() {
 
           <div className="rounded-xl border border-subtle bg-surface p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5 dark:shadow-none">
             <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-ink-muted sm:text-[11px]">
-              Community Opinion ({symbol.split("/")[0]})
+              Community Opinion (BTC)
             </p>
             <p
               className={`mt-1.5 text-lg font-bold sm:mt-2 sm:text-2xl ${
@@ -554,25 +632,23 @@ export function NewsPage() {
           </div>
         </section>
 
-        {/* ─── Row 1: Clean Floating Tabs + Symbol Selector & Refresh (Matches Mockup) ─── */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1 sm:gap-3">
-          <div className="no-scrollbar flex w-full flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 sm:w-auto sm:gap-2 sm:pb-0">
+        {/* ─── Row 1: Editorial Underline Tabs + Refresh ─── */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-subtle pb-2.5 pt-1 sm:gap-3">
+          <div className="no-scrollbar flex w-full flex-nowrap items-center gap-1 overflow-x-auto sm:w-auto sm:gap-2">
             {(
               [
                 { id: "feed", label: `News Feed (${visibleArticles.length})` },
                 { id: "listings", label: `Listings (${listings.length})` },
-                { id: "heatmap", label: "Liquidation Heat Map" },
-                { id: "intel", label: "Market Intel & On-Chain" },
               ] as const
             ).map((t) => (
               <button
                 key={t.id}
                 type="button"
                 onClick={() => setTab(t.id)}
-                className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold transition sm:px-4 ${
+                className={`relative shrink-0 px-3 py-1.5 text-xs font-semibold transition sm:px-3.5 ${
                   tab === t.id
-                    ? "border border-brand bg-brand/10 text-brand-text"
-                    : "border border-transparent text-ink-secondary hover:bg-surface hover:text-ink"
+                    ? "text-brand-text after:absolute after:inset-x-2 after:-bottom-[11px] after:h-[2px] after:rounded-full after:bg-brand"
+                    : "text-ink-secondary hover:text-ink"
                 }`}
               >
                 {t.label}
@@ -580,141 +656,7 @@ export function NewsPage() {
             ))}
           </div>
 
-          <div className="flex w-full items-center justify-between gap-2 sm:w-auto sm:justify-end">
-            {/* Live Searchable Multi-Market Symbol Picker (Crypto, Gold, Shares, ETFs, Indices, Forex) */}
-            <div ref={symbolPickerRef} className="relative">
-              <button
-                type="button"
-                onClick={() => setSymbolPickerOpen((o) => !o)}
-                className="inline-flex items-center gap-2 rounded-lg border border-subtle bg-surface px-3 py-1.5 text-xs font-semibold text-ink transition hover:border-brand/60 focus:border-brand focus:outline-none"
-              >
-                <span>{symbol}</span>
-                <span className="rounded bg-surface-muted px-1.5 py-0.5 text-[9px] font-bold uppercase text-ink-muted">
-                  {selectedMarket}
-                </span>
-                <span className="text-[10px] text-ink-muted">▾</span>
-              </button>
-
-              {symbolPickerOpen && (
-                <div className="absolute left-0 top-full z-40 mt-2 w-80 max-w-[calc(100vw-24px)] rounded-xl border border-subtle bg-surface p-2.5 shadow-2xl sm:left-auto sm:right-0">
-                  <input
-                    type="text"
-                    autoFocus
-                    value={symbolPickerSearch}
-                    onChange={(e) => setSymbolPickerSearch(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && symbolPickerSearch.trim()) {
-                        const raw = symbolPickerSearch.trim().toUpperCase();
-                        const exact = pickerSymbolList[0];
-                        if (exact) {
-                          selectMarketAsset(exact, true);
-                        } else {
-                          const inferredMarket: MarketCategory = raw.includes("/")
-                            ? "spot"
-                            : raw.endsWith("=F")
-                              ? "commodities"
-                              : raw.endsWith("=X")
-                                ? "forex"
-                                : "stocks";
-                          selectMarketAsset(
-                            {
-                              symbol: raw,
-                              market: inferredMarket,
-                              exchange: "Custom",
-                              base: raw.split("/")[0],
-                              quote: raw.split("/")[1] ?? "USD",
-                              name: raw,
-                              price: null,
-                              change_24h_percent: null,
-                              volume_24h: null,
-                            },
-                            true
-                          );
-                        }
-                      }
-                    }}
-                    placeholder="Search coins, shares, gold (GC=F), forex..."
-                    className="mb-2 w-full rounded-lg border border-subtle bg-surface-muted px-2.5 py-1.5 text-xs text-ink placeholder:text-ink-muted focus:border-brand focus:outline-none"
-                  />
-
-                  <div className="no-scrollbar mb-2 flex flex-nowrap gap-1 overflow-x-auto pb-0.5">
-                    {PICKER_CATEGORIES.map((cat) => (
-                      <button
-                        key={cat.id}
-                        type="button"
-                        onClick={() => setSymbolPickerCat(cat.id)}
-                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold transition ${
-                          symbolPickerCat === cat.id
-                            ? "bg-brand/20 text-brand-text"
-                            : "bg-surface-muted text-ink-muted hover:text-ink"
-                        }`}
-                      >
-                        {cat.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="max-h-72 space-y-0.5 overflow-y-auto pr-0.5">
-                    {symbolSearching ? (
-                      <div className="py-4 text-center text-xs text-ink-muted">
-                        Searching live markets...
-                      </div>
-                    ) : pickerSymbolList.length === 0 ? (
-                      <div className="py-3 text-center text-xs text-ink-muted">
-                        No live match. Press{" "}
-                        <span className="font-semibold text-ink">Enter</span> to
-                        add{" "}
-                        <span className="font-mono font-semibold text-brand-text">
-                          {symbolPickerSearch.trim().toUpperCase()}
-                        </span>
-                      </div>
-                    ) : (
-                      pickerSymbolList.map((item) => {
-                        const active =
-                          item.symbol === symbol &&
-                          item.market === selectedMarket;
-                        return (
-                          <button
-                            key={`${item.market}-${item.symbol}`}
-                            type="button"
-                            onClick={() =>
-                              selectMarketAsset(
-                                item,
-                                Boolean(symbolPickerSearch.trim())
-                              )
-                            }
-                            className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-xs transition ${
-                              active
-                                ? "bg-brand/15 font-semibold text-brand-text"
-                                : "text-ink-secondary hover:bg-surface-muted hover:text-ink"
-                            }`}
-                          >
-                            <div className="min-w-0 pr-2">
-                              <div className="flex items-center gap-1.5">
-                                <span className="font-mono font-semibold text-ink">
-                                  {item.symbol}
-                                </span>
-                                <span className="rounded bg-surface-muted px-1 py-0.2 text-[9px] uppercase text-ink-muted">
-                                  {item.market}
-                                </span>
-                              </div>
-                              <p className="truncate text-[10px] text-ink-muted">
-                                {item.name} · {item.exchange}
-                              </p>
-                            </div>
-                            {item.price && (
-                              <span className="shrink-0 font-mono text-[11px] text-ink-secondary">
-                                ${Number(item.price).toLocaleString()}
-                              </span>
-                            )}
-                          </button>
-                        );
-                      })
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
+          <div className="flex w-full items-center justify-end gap-2 sm:w-auto">
 
             <button
               type="button"
@@ -1117,11 +1059,12 @@ export function NewsPage() {
               </div>
             </div>
 
-            {/* News Cards Grid (3-Column Desktop, Exact Mockup Polish) */}
+            {/* Editorial News Layout (Hero + 2 Feature Cards + Right Market Intelligence Feed + Overflow Grid) */}
+            {loading && visibleArticles.length > 0 && (
+              <div className="screener-scan-bar h-1 w-full rounded-full" />
+            )}
             {loading && visibleArticles.length === 0 ? (
-              <div className="rounded-xl border border-subtle bg-surface p-10 text-center text-sm text-ink-muted">
-                Loading live market &amp; crypto news from all active sources...
-              </div>
+              <NewsFeedSkeleton count={4} />
             ) : visibleArticles.length === 0 ? (
               <div className="rounded-xl border border-subtle bg-surface p-10 text-center text-sm text-ink-muted">
                 No matching headlines for{" "}
@@ -1143,60 +1086,279 @@ export function NewsPage() {
                 </button>
               </div>
             ) : (
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-                {visibleArticles.map((a) => (
-                  <button
-                    key={a.id}
-                    type="button"
-                    onClick={() => setSelectedArticle(a)}
-                    className="group flex flex-col justify-between rounded-xl border border-subtle bg-surface p-5 text-left shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition hover:border-brand/60 dark:shadow-none"
-                  >
-                    <div>
-                      <div className="mb-3 flex items-center justify-between gap-2 text-[11px]">
-                        <span className="truncate font-semibold uppercase tracking-wide text-ink-muted">
-                          {a.publisher} · {timeAgo(a.published_at)}
-                        </span>
-                        <span
-                          className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${sentimentPill(a.sentiment_label)}`}
-                        >
-                          {a.sentiment_label}
-                        </span>
+              (() => {
+                const heroArticle = visibleArticles[0];
+                const featureArticles = visibleArticles.slice(1, 3);
+                const sidebarArticles = visibleArticles.slice(3, 10);
+                const remainingArticles = visibleArticles.slice(10);
+
+                return (
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-1 gap-4 xl:grid-cols-12 xl:items-stretch">
+                      {/* Left 8 Columns: Hero Breaking Story + 2 Feature Image Cards */}
+                      <div className="space-y-4 xl:col-span-8">
+                        {/* Featured Hero Breaking News Card */}
+                        {heroArticle && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedArticle(heroArticle)}
+                            className="group relative flex min-h-[290px] w-full flex-col justify-between overflow-hidden rounded-2xl border border-subtle bg-slate-950 text-left shadow-sm transition hover:border-brand/60 sm:min-h-[360px]"
+                          >
+                            {/* Full-Bleed Background Visual */}
+                            <div className="absolute inset-0">
+                              <NewsArticleVisual article={heroArticle} />
+                              <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/75 to-slate-950/25" />
+                            </div>
+
+                            {/* Top-Left Breaking Pill */}
+                            <div className="relative z-10 p-4 sm:p-5">
+                              <span className="inline-flex items-center gap-1.5 rounded-full bg-brand px-3 py-1 text-[10px] font-extrabold uppercase tracking-wider text-brand-fg shadow">
+                                <svg
+                                  className="h-3 w-3"
+                                  viewBox="0 0 24 24"
+                                  fill="currentColor"
+                                  aria-hidden="true"
+                                >
+                                  <path d="M12 2l2.6 6.2L21 9l-4.8 4.2L17.6 20 12 16.5 6.4 20l1.4-6.8L3 9l6.4-.8L12 2z" />
+                                </svg>
+                                Latest News ·{" "}
+                                {timeAgo(heroArticle.published_at)}
+                              </span>
+                            </div>
+
+                            {/* Bottom Editorial Content Overlay */}
+                            <div className="relative z-10 space-y-2.5 p-4 pt-12 sm:p-6 sm:pt-16">
+                              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                                <span className="font-bold uppercase tracking-wider text-white/80">
+                                  {heroArticle.publisher}
+                                </span>
+                                <span
+                                  className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${sentimentPill(heroArticle.sentiment_label)}`}
+                                >
+                                  {heroArticle.sentiment_label}
+                                </span>
+                              </div>
+
+                              <h2 className="max-w-2xl text-lg font-extrabold leading-snug text-white transition group-hover:text-amber-300 sm:text-2xl">
+                                {heroArticle.title}
+                              </h2>
+
+                              {heroArticle.summary && (
+                                <p className="line-clamp-2 max-w-2xl text-xs leading-relaxed text-slate-200/90 sm:text-sm">
+                                  {heroArticle.summary}
+                                </p>
+                              )}
+
+                              <div className="flex flex-wrap items-center justify-between gap-3 pt-1.5">
+                                <div className="flex flex-wrap gap-1.5">
+                                  {heroArticle.is_listing_event && (
+                                    <span className="rounded bg-brand/25 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-300">
+                                      {heroArticle.listing_type ?? "Listing"}
+                                    </span>
+                                  )}
+                                  {heroArticle.related_symbols
+                                    .slice(0, 4)
+                                    .map((sym) => (
+                                      <span
+                                        key={sym}
+                                        className="rounded border border-amber-400/30 bg-black/45 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-300 backdrop-blur-sm"
+                                      >
+                                        #{sym}
+                                      </span>
+                                    ))}
+                                </div>
+                                <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-brand px-3.5 py-2 text-xs font-bold text-brand-fg shadow transition group-hover:bg-brand-hover">
+                                  Read full story →
+                                </span>
+                              </div>
+                            </div>
+                          </button>
+                        )}
+
+                        {/* 2-Column Feature Story Cards */}
+                        {featureArticles.length > 0 && (
+                          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                            {featureArticles.map((a) => (
+                              <button
+                                key={a.id}
+                                type="button"
+                                onClick={() => setSelectedArticle(a)}
+                                className="group flex flex-col overflow-hidden rounded-xl border border-subtle bg-surface text-left shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition hover:border-brand/60 dark:shadow-none"
+                              >
+                                <div className="h-40 w-full overflow-hidden bg-surface-muted sm:h-44">
+                                  <NewsArticleVisual article={a} />
+                                </div>
+
+                                <div className="flex flex-1 flex-col justify-between p-4">
+                                  <div>
+                                    <div className="mb-2 flex items-center justify-between gap-2 text-[10px]">
+                                      <span className="truncate font-semibold uppercase tracking-wide text-ink-muted">
+                                        {a.publisher} · {timeAgo(a.published_at)}
+                                      </span>
+                                      <span
+                                        className={`shrink-0 rounded-full px-2 py-0.5 text-[9px] font-bold uppercase ${sentimentPill(a.sentiment_label)}`}
+                                      >
+                                        {a.sentiment_label}
+                                      </span>
+                                    </div>
+                                    <h3 className="line-clamp-2 text-sm font-bold leading-snug text-ink transition group-hover:text-brand-text sm:text-[15px]">
+                                      {a.title}
+                                    </h3>
+                                    {a.summary && (
+                                      <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-ink-secondary">
+                                        {a.summary}
+                                      </p>
+                                    )}
+                                  </div>
+
+                                  <div className="mt-3.5 flex items-center justify-between gap-2 pt-1">
+                                    <div className="flex flex-wrap gap-1">
+                                      {a.related_symbols.slice(0, 2).map((sym) => (
+                                        <span
+                                          key={sym}
+                                          className="rounded bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-600 dark:text-amber-400"
+                                        >
+                                          #{sym}
+                                        </span>
+                                      ))}
+                                    </div>
+                                    <span className="shrink-0 text-xs font-semibold text-brand-text">
+                                      Read details →
+                                    </span>
+                                  </div>
+                                </div>
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </div>
 
-                      <h3 className="text-[15px] font-semibold leading-snug text-ink transition group-hover:text-brand-text">
-                        {a.title}
-                      </h3>
+                      {/* Right 4 Columns: Latest Market Intelligence Feed */}
+                      {sidebarArticles.length > 0 && (
+                        <aside className="flex flex-col rounded-xl border border-subtle bg-surface p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] xl:col-span-4 dark:shadow-none">
+                          <div className="shrink-0 border-b border-subtle pb-3">
+                            <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                              Latest Market Intelligence Feed
+                            </p>
+                            <h3 className="mt-1 flex items-center gap-1.5 text-sm font-bold text-ink">
+                              <svg
+                                className="h-4 w-4 text-brand-text"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="2"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                aria-hidden="true"
+                              >
+                                <circle cx="12" cy="12" r="10" />
+                                <polyline points="12 6 12 12 16 14" />
+                              </svg>
+                              Market Intelligence &amp; Field Updates
+                            </h3>
+                          </div>
 
-                      {a.summary && (
-                        <p className="mt-2 line-clamp-3 text-xs leading-relaxed text-ink-secondary">
-                          {a.summary}
-                        </p>
+                          <div className="flex flex-1 flex-col justify-between divide-y divide-subtle/70">
+                            {sidebarArticles.map((a) => (
+                              <button
+                                key={a.id}
+                                type="button"
+                                onClick={() => setSelectedArticle(a)}
+                                className="group flex w-full items-start gap-3 py-3 text-left transition hover:opacity-90"
+                              >
+                                <div className="h-16 w-24 shrink-0 overflow-hidden rounded-lg border border-subtle/60 bg-surface-muted">
+                                  <NewsArticleVisual article={a} />
+                                </div>
+                                <div className="flex min-w-0 flex-1 flex-col justify-between">
+                                  <p className="truncate text-[10px] font-semibold uppercase tracking-wide text-ink-muted">
+                                    {a.publisher} · {timeAgo(a.published_at)}
+                                  </p>
+                                  <h4 className="mt-0.5 line-clamp-2 text-xs font-bold leading-snug text-ink transition group-hover:text-brand-text">
+                                    {a.title}
+                                  </h4>
+                                  <div className="mt-1.5 flex items-center justify-between gap-2">
+                                    <span className="truncate rounded bg-amber-500/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-amber-600 dark:text-amber-400">
+                                      #
+                                      {a.related_symbols[0] ??
+                                        a.sentiment_label.toUpperCase()}
+                                    </span>
+                                    <span className="shrink-0 text-[11px] font-semibold text-brand-text">
+                                      Read details →
+                                    </span>
+                                  </div>
+                                </div>
+                              </button>
+                            ))}
+                          </div>
+                        </aside>
                       )}
                     </div>
 
-                    <div className="mt-4 flex items-center justify-between gap-2 pt-2">
-                      <div className="flex flex-wrap gap-1.5">
-                        {a.is_listing_event && (
-                          <span className="rounded bg-brand/15 px-2 py-0.5 text-[10px] font-bold uppercase text-brand-text">
-                            {a.listing_type ?? "Listing"}
-                          </span>
-                        )}
-                        {a.related_symbols.slice(0, 3).map((sym) => (
-                          <span
-                            key={sym}
-                            className="rounded bg-surface-muted px-2 py-0.5 font-mono text-[10px] font-semibold text-ink-secondary"
+                    {/* Remaining Stories Grid (All Additional Headlines with Images) */}
+                    {remainingArticles.length > 0 && (
+                      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+                        {remainingArticles.map((a) => (
+                          <button
+                            key={a.id}
+                            type="button"
+                            onClick={() => setSelectedArticle(a)}
+                            className="group flex flex-col overflow-hidden rounded-xl border border-subtle bg-surface text-left shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition hover:border-brand/60 dark:shadow-none"
                           >
-                            {sym}
-                          </span>
+                            <div className="h-40 w-full overflow-hidden bg-surface-muted">
+                              <NewsArticleVisual article={a} />
+                            </div>
+                            <div className="flex flex-1 flex-col justify-between p-4">
+                              <div>
+                                <div className="mb-2 flex items-center justify-between gap-2 text-[11px]">
+                                  <span className="truncate font-semibold uppercase tracking-wide text-ink-muted">
+                                    {a.publisher} · {timeAgo(a.published_at)}
+                                  </span>
+                                  <span
+                                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${sentimentPill(a.sentiment_label)}`}
+                                  >
+                                    {a.sentiment_label}
+                                  </span>
+                                </div>
+
+                                <h3 className="line-clamp-2 text-sm font-bold leading-snug text-ink transition group-hover:text-brand-text">
+                                  {a.title}
+                                </h3>
+
+                                {a.summary && (
+                                  <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-ink-secondary">
+                                    {a.summary}
+                                  </p>
+                                )}
+                              </div>
+
+                              <div className="mt-3.5 flex items-center justify-between gap-2 pt-1">
+                                <div className="flex flex-wrap gap-1.5">
+                                  {a.is_listing_event && (
+                                    <span className="rounded bg-brand/15 px-2 py-0.5 text-[10px] font-bold uppercase text-brand-text">
+                                      {a.listing_type ?? "Listing"}
+                                    </span>
+                                  )}
+                                  {a.related_symbols.slice(0, 3).map((sym) => (
+                                    <span
+                                      key={sym}
+                                      className="rounded bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-600 dark:text-amber-400"
+                                    >
+                                      #{sym}
+                                    </span>
+                                  ))}
+                                </div>
+                                <span className="shrink-0 text-xs font-semibold text-brand-text">
+                                  Read details →
+                                </span>
+                              </div>
+                            </div>
+                          </button>
                         ))}
                       </div>
-                      <span className="shrink-0 text-xs font-semibold text-brand-text">
-                        Read details →
-                      </span>
-                    </div>
-                  </button>
-                ))}
-              </div>
+                    )}
+                  </div>
+                );
+              })()
             )}
           </section>
         )}
@@ -1216,221 +1378,40 @@ export function NewsPage() {
                     key={a.id}
                     type="button"
                     onClick={() => setSelectedArticle(a)}
-                    className="flex flex-col justify-between rounded-xl border border-subtle bg-surface p-5 text-left transition hover:border-brand/60"
+                    className="group flex flex-col overflow-hidden rounded-xl border border-subtle bg-surface text-left transition hover:border-brand/60"
                   >
-                    <div>
-                      <div className="mb-2 flex items-center justify-between text-[11px] text-ink-muted">
-                        <span className="font-semibold uppercase">
-                          {a.publisher} · {timeAgo(a.published_at)}
-                        </span>
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
-                            a.listing_type === "delisting"
-                              ? "bg-rose-500/15 text-rose-500"
-                              : "bg-emerald-500/15 text-emerald-500"
-                          }`}
-                        >
-                          {a.listing_type ?? "Listing"}
-                        </span>
+                    <ListingBannerTemplate article={a} />
+                    <div className="flex flex-1 flex-col justify-between p-4">
+                      <div>
+                        <div className="mb-2 flex items-center justify-between text-[11px] text-ink-muted">
+                          <span className="font-semibold uppercase">
+                            {a.publisher} · {timeAgo(a.published_at)}
+                          </span>
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
+                              a.listing_type === "delisting"
+                                ? "bg-rose-500/15 text-rose-500"
+                                : "bg-emerald-500/15 text-emerald-500"
+                            }`}
+                          >
+                            {a.listing_type ?? "Listing"}
+                          </span>
+                        </div>
+                        <p className="text-[15px] font-semibold text-ink transition group-hover:text-brand-text">
+                          {a.title}
+                        </p>
+                        <p className="mt-2 line-clamp-3 text-xs text-ink-secondary">
+                          {a.summary}
+                        </p>
                       </div>
-                      <p className="text-[15px] font-semibold text-ink">
-                        {a.title}
-                      </p>
-                      <p className="mt-2 line-clamp-3 text-xs text-ink-secondary">
-                        {a.summary}
-                      </p>
+                      <span className="mt-4 text-xs font-semibold text-brand-text">
+                        Read details →
+                      </span>
                     </div>
-                    <span className="mt-4 text-xs font-semibold text-brand-text">
-                      Read details →
-                    </span>
                   </button>
                 ))}
               </div>
             )}
-          </section>
-        )}
-
-        {/* ─── TAB 3: Real 2D Thermal Liquidation Heat Map (FR-35) ─── */}
-        {tab === "heatmap" && (
-          <LiquidationHeatmapCanvas
-            symbol={symbol}
-            market={selectedMarket}
-            heatmap={heatmap}
-          />
-        )}
-
-        {/* ─── TAB 4: Market Intel (Order Book, Funding, OI, On-Chain, Community Opinion) ─── */}
-        {tab === "intel" && (
-          <section className="grid gap-4 md:grid-cols-2">
-            <div className="rounded-xl border border-subtle bg-surface p-5">
-              <div className="mb-3 flex items-center justify-between">
-                <h3 className="text-sm font-bold text-ink">
-                  Order Book Imbalance ({symbol})
-                </h3>
-                <span className="text-[11px] text-ink-muted">
-                  {supporting?.orderBook?.exchange ?? "—"}
-                </span>
-              </div>
-              {supporting?.orderBook ? (
-                <div className="space-y-3 text-xs">
-                  <div className="flex justify-between font-mono">
-                    <span className="text-emerald-500">
-                      Bids: {supporting.orderBook.bidRatioPercent}% (
-                      {fmtUsd(supporting.orderBook.bidVolumeUsd)})
-                    </span>
-                    <span className="text-rose-500">
-                      Asks:{" "}
-                      {(100 - supporting.orderBook.bidRatioPercent).toFixed(1)}%
-                      ({fmtUsd(supporting.orderBook.askVolumeUsd)})
-                    </span>
-                  </div>
-                  <div className="flex h-3 overflow-hidden rounded-full bg-rose-500/70">
-                    <div
-                      style={{
-                        width: `${supporting.orderBook.bidRatioPercent}%`,
-                      }}
-                      className="h-full bg-emerald-500"
-                    />
-                  </div>
-                  <div className="grid grid-cols-2 gap-2 pt-1 font-mono text-[11px]">
-                    <div className="rounded-lg bg-surface-muted/60 p-2.5">
-                      <div className="font-sans text-[10px] text-ink-muted">
-                        Top Bid Wall
-                      </div>
-                      <div className="font-bold text-emerald-500">
-                        $
-                        {supporting.orderBook.topBidWall?.price.toLocaleString()}{" "}
-                        ({fmtUsd(supporting.orderBook.topBidWall?.sizeUsd ?? null)})
-                      </div>
-                    </div>
-                    <div className="rounded-lg bg-surface-muted/60 p-2.5">
-                      <div className="font-sans text-[10px] text-ink-muted">
-                        Top Ask Wall
-                      </div>
-                      <div className="font-bold text-rose-500">
-                        $
-                        {supporting.orderBook.topAskWall?.price.toLocaleString()}{" "}
-                        ({fmtUsd(supporting.orderBook.topAskWall?.sizeUsd ?? null)})
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <p className="text-xs text-ink-muted">
-                  Order book snapshot unavailable.
-                </p>
-              )}
-            </div>
-
-            <div className="rounded-xl border border-subtle bg-surface p-5">
-              <div className="mb-3 flex items-center justify-between">
-                <h3 className="text-sm font-bold text-ink">
-                  Derivatives — Funding &amp; Open Interest
-                </h3>
-                <span className="text-[11px] text-ink-muted">
-                  {supporting?.derivatives?.exchange ?? "Perp"}
-                </span>
-              </div>
-              <div className="grid grid-cols-2 gap-3 text-xs">
-                <div className="rounded-lg border border-subtle bg-surface-muted/40 p-3">
-                  <div className="text-[10px] uppercase text-ink-muted">
-                    Funding Rate (8h)
-                  </div>
-                  <div className="mt-1 font-mono text-lg font-bold text-ink">
-                    {supporting?.derivatives?.fundingRatePercent !== null &&
-                    supporting?.derivatives?.fundingRatePercent !== undefined
-                      ? `${supporting.derivatives.fundingRatePercent >= 0 ? "+" : ""}${supporting.derivatives.fundingRatePercent}%`
-                      : "—"}
-                  </div>
-                  <div className="mt-0.5 text-[11px] capitalize text-ink-muted">
-                    {(supporting?.derivatives?.fundingBias ?? "neutral").replace(
-                      "_",
-                      " "
-                    )}
-                  </div>
-                </div>
-                <div className="rounded-lg border border-subtle bg-surface-muted/40 p-3">
-                  <div className="text-[10px] uppercase text-ink-muted">
-                    Open Interest
-                  </div>
-                  <div className="mt-1 font-mono text-lg font-bold text-ink">
-                    {fmtUsd(supporting?.derivatives?.openInterestUsd ?? null)}
-                  </div>
-                  <div className="mt-0.5 text-[11px] text-ink-muted">
-                    Mark: $
-                    {supporting?.derivatives?.markPrice?.toLocaleString() ?? "—"}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-subtle bg-surface p-5">
-              <h3 className="mb-3 text-sm font-bold text-ink">
-                Bitcoin On-Chain Activity (
-                {macro?.onChainBtc.source ?? "Mempool"})
-              </h3>
-              <div className="grid grid-cols-3 gap-2 text-xs">
-                <div className="rounded-lg bg-surface-muted/50 p-3">
-                  <div className="text-[10px] text-ink-muted">Block Height</div>
-                  <div className="mt-1 font-mono font-bold text-ink">
-                    {macro?.onChainBtc.blockHeight?.toLocaleString() ?? "—"}
-                  </div>
-                </div>
-                <div className="rounded-lg bg-surface-muted/50 p-3">
-                  <div className="text-[10px] text-ink-muted">Mempool Txs</div>
-                  <div className="mt-1 font-mono font-bold text-ink">
-                    {macro?.onChainBtc.mempoolTxCount?.toLocaleString() ?? "—"}
-                  </div>
-                </div>
-                <div className="rounded-lg bg-surface-muted/50 p-3">
-                  <div className="text-[10px] text-ink-muted">Fastest Fee</div>
-                  <div className="mt-1 font-mono font-bold text-brand-text">
-                    {macro?.onChainBtc.fastestFeeSatVb !== null &&
-                    macro?.onChainBtc.fastestFeeSatVb !== undefined
-                      ? `${macro.onChainBtc.fastestFeeSatVb} sat/vB`
-                      : "—"}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-subtle bg-surface p-5">
-              <h3 className="mb-2 text-sm font-bold text-ink">
-                Community Opinion ({symbol})
-              </h3>
-              {opinion ? (
-                <div className="space-y-3 text-xs">
-                  <p className="text-ink-secondary">{opinion.summary}</p>
-                  <div className="flex h-3 overflow-hidden rounded-full bg-surface-muted">
-                    <div
-                      style={{ width: `${opinion.bullishPercent}%` }}
-                      className="bg-emerald-500"
-                    />
-                    <div
-                      style={{ width: `${opinion.neutralPercent}%` }}
-                      className="bg-amber-400"
-                    />
-                    <div
-                      style={{ width: `${opinion.bearishPercent}%` }}
-                      className="bg-rose-500"
-                    />
-                  </div>
-                  <div className="flex justify-between text-[11px] font-semibold">
-                    <span className="text-emerald-500">
-                      Bullish {opinion.bullishPercent}%
-                    </span>
-                    <span className="text-amber-500">
-                      Neutral {opinion.neutralPercent}%
-                    </span>
-                    <span className="text-rose-500">
-                      Bearish {opinion.bearishPercent}%
-                    </span>
-                  </div>
-                </div>
-              ) : (
-                <p className="text-xs text-ink-muted">Loading opinion...</p>
-              )}
-            </div>
           </section>
         )}
 

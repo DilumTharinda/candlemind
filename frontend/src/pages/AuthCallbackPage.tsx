@@ -49,9 +49,13 @@ export function AuthCallbackPage() {
           </button>
         </div>
       ) : (
-        <p className="text-sm text-ink-secondary">
-          Completing Google sign-in...
-        </p>
+        <div className="w-full max-w-sm rounded-2xl border border-subtle bg-surface p-5 text-left shadow-sm">
+          <div className="mb-2 flex items-center gap-2 text-xs font-medium text-ink">
+            <span className="h-2 w-2 animate-pulse rounded-full bg-brand" />
+            Completing Google sign-in...
+          </div>
+          <div className="screener-scan-bar h-1.5 w-full rounded-full" />
+        </div>
       )}
     </main>
   );

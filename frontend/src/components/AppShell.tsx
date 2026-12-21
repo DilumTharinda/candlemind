@@ -122,7 +122,7 @@ const NAV_ITEMS: NavItem[] = [
   },
   {
     label: "Learn",
-    phaseHint: "Phase 12",
+    phaseHint: "Soon",
     icon: (
       <svg
         width="18"
@@ -368,7 +368,7 @@ export function AppShell({
               return (
                 <div
                   key={item.label}
-                  title={`${item.label} — Coming in ${item.phaseHint}`}
+                  title={`${item.label} — Coming soon`}
                   className="flex h-10 w-10 cursor-not-allowed items-center justify-center rounded-lg text-ink-muted/60"
                 >
                   {item.icon}

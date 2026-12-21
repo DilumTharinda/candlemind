@@ -684,6 +684,28 @@ export interface PredictionDto {
   } | null;
   mtf_agreement?: MtfAgreementSummary | null;
   agent_steps?: AgentStepDto[];
+  engine_version?: string;
+  calibrated_confidence?: number;
+  scoring_mode?: "trend_following" | "mean_reversion" | "neutral_chop" | null;
+  entry_zone?: {
+    low: number;
+    high: number;
+    mode: "market" | "wait_for_retest";
+    basis: string;
+  } | null;
+  time_horizon_hours?: number | null;
+  scenario?: {
+    baseCase: string;
+    invalidationCase: string;
+  } | null;
+  why_this_might_fail?: string[];
+  model_health?: {
+    status: "warm" | "neutral" | "cold";
+    recentSampleCount: number;
+    recentWinRatePercent: number | null;
+    recentAvgR: number | null;
+    warning: string | null;
+  } | null;
   cached?: boolean;
   precheck_reason?: string | null;
   technical_summary: {
@@ -698,6 +720,7 @@ export interface PredictionDto {
     category: "market_data" | "indicators" | "news" | "fundamentals";
     detail: string;
     url?: string | null;
+    dataQuality?: "measured" | "modeled";
   }>;
   chart_tools?: {
     orderBlocks: Array<{
@@ -853,21 +876,35 @@ export interface ScreenerCandidateDto {
   market: MarketCategory;
   timeframe: string;
   selected: boolean;
+  tier?: "top_pick" | "watchlist" | "avoid";
   direction: "long" | "short" | "no_trade";
   price: number;
   composite_score: number;
+  setup_quality?: number;
   confidence: number;
   technical_score: number;
   technical_rating: string;
+  scoring_mode?: "trend_following" | "mean_reversion" | "neutral_chop";
   market_structure: string;
   wyckoff_phase: string;
   regime: string;
+  relative_strength_pct?: number | null;
+  volume_ratio?: number;
+  trend_efficiency?: number;
   entry_price: number;
+  entry_zone?: {
+    low: number;
+    high: number;
+    mode: "market" | "wait_for_retest";
+    basis: string;
+  } | null;
+  time_horizon_hours?: number | null;
   stop_loss: number | null;
   target1: number | null;
   target2: number | null;
   risk_reward_1: number | null;
   risk_reward_2: number | null;
+  trigger_condition?: string | null;
   mtf_agreement: MtfAgreementSummary | null;
   risk_warnings: string[];
   why_not_reasons: string[];
@@ -877,8 +914,10 @@ export interface ScreenerResponseDto {
   market: MarketCategory;
   timeframe: string;
   min_risk_reward: number;
+  benchmark_symbol?: string | null;
   scanned_at: string;
   scanned_count: number;
+  cached?: boolean;
   macro_summary: {
     score: number;
     war_geopolitical_risk: "high" | "moderate" | "low";
@@ -887,6 +926,7 @@ export interface ScreenerResponseDto {
     stock_market_bias: "bullish" | "bearish" | "neutral";
   };
   top_picks: ScreenerCandidateDto[];
+  watchlist?: ScreenerCandidateDto[];
   not_selected: ScreenerCandidateDto[];
   disclaimer: string;
 }
@@ -911,7 +951,12 @@ export interface WhyNotResponseDto {
 
 export function fetchBestCoinsScreener(
   accessToken: string,
-  options: { market: MarketCategory; timeframe: string; minRiskReward?: number }
+  options: {
+    market: MarketCategory;
+    timeframe: string;
+    minRiskReward?: number;
+    forceRefresh?: boolean;
+  }
 ): Promise<ScreenerResponseDto> {
   const params = new URLSearchParams({
     market: options.market,
@@ -919,6 +964,9 @@ export function fetchBestCoinsScreener(
   });
   if (options.minRiskReward) {
     params.set("minRiskReward", String(options.minRiskReward));
+  }
+  if (options.forceRefresh) {
+    params.set("forceRefresh", "1");
   }
   return request<ScreenerResponseDto>(
     `/api/v1/predictions/best-coins?${params.toString()}`,
@@ -1085,4 +1133,76 @@ export function checkAlerts(accessToken: string): Promise<{
     method: "POST",
     headers: { Authorization: `Bearer ${accessToken}` },
   });
+}
+
+// --- Phase A Accuracy Lab: Historical Replay Backtest & Calibration ---
+
+export interface BacktestStatsBucket {
+  label: string;
+  trades: number;
+  wins: number;
+  losses: number;
+  expired: number;
+  winRatePercent: number;
+  avgRealizedR: number;
+  expectancyR: number;
+}
+
+export interface BacktestReportDto {
+  symbol: string;
+  market: MarketCategory;
+  timeframe: string;
+  barsTested: number;
+  signalsEvaluated: number;
+  skippedNoTrade: number;
+  overall: {
+    trades: number;
+    wins: number;
+    losses: number;
+    expired: number;
+    winRatePercent: number;
+    avgRealizedR: number;
+    expectancyR: number;
+    profitFactor: number;
+    maxDrawdownR: number;
+  };
+  baselineEmaTrend: {
+    trades: number;
+    winRatePercent: number;
+    avgRealizedR: number;
+    expectancyR: number;
+  };
+  byRegime: BacktestStatsBucket[];
+  calibrationBands: Array<{
+    band: string;
+    trades: number;
+    avgPredictedConfidence: number;
+    actualWinRatePercent: number;
+    calibrationGap: number;
+  }>;
+  disclaimer: string;
+}
+
+export function fetchBacktestReport(
+  accessToken: string,
+  options: {
+    symbol: string;
+    market: MarketCategory;
+    timeframe: string;
+    minRiskReward?: number;
+  }
+): Promise<BacktestReportDto> {
+  const params = new URLSearchParams({
+    symbol: options.symbol,
+    market: options.market,
+    timeframe: options.timeframe,
+    minRiskReward: String(options.minRiskReward ?? 1.5),
+  });
+  return request<BacktestReportDto>(
+    `/api/v1/predictions/backtest?${params.toString()}`,
+    {
+      method: "GET",
+      headers: { Authorization: `Bearer ${accessToken}` },
+    }
+  );
 }

@@ -108,7 +108,7 @@ export function HomePage() {
           </div>
           <div className="rounded-xl border border-subtle bg-surface p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-none">
             <p className="text-xs font-semibold uppercase tracking-wider text-sky-600 dark:text-sky-400">
-              Plain English
+              Clear Market Insights
             </p>
             <p className="mt-1.5 text-sm text-ink-secondary">
               Clear explanations and built-in lessons designed for everyday

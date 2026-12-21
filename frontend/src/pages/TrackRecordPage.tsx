@@ -10,10 +10,12 @@ import {
   deleteAlert,
   evaluatePredictions,
   fetchAlerts,
+  fetchBacktestReport,
   fetchTrackRecord,
   requestPredictionReview,
   type AlertCondition,
   type AlertDto,
+  type BacktestReportDto,
   type MarketCategory,
   type TrackRecordEntryDto,
   type TrackRecordResponseDto,
@@ -102,6 +104,38 @@ export function TrackRecordPage() {
   const [newProximity, setNewProximity] = useState("1.0");
   const [alertSubmitting, setAlertSubmitting] = useState(false);
 
+  // Phase A: Historical Replay Backtest & Confidence Calibration
+  const [btSymbol, setBtSymbol] = useState("BTC/USDT");
+  const [btMarket, setBtMarket] = useState<MarketCategory>("spot");
+  const [btTimeframe, setBtTimeframe] = useState("1h");
+  const [btLoading, setBtLoading] = useState(false);
+  const [btReport, setBtReport] = useState<BacktestReportDto | null>(null);
+  const [btError, setBtError] = useState<string | null>(null);
+
+  async function handleRunBacktest(e: FormEvent) {
+    e.preventDefault();
+    if (!accessToken || !btSymbol.trim()) return;
+    setBtLoading(true);
+    setBtError(null);
+    try {
+      const report = await fetchBacktestReport(accessToken, {
+        symbol: btSymbol.trim().toUpperCase(),
+        market: btMarket,
+        timeframe: btTimeframe,
+        minRiskReward: 1.5,
+      });
+      setBtReport(report);
+    } catch (err) {
+      setBtError(
+        err instanceof ApiError
+          ? err.message
+          : "Unable to run historical backtest right now."
+      );
+    } finally {
+      setBtLoading(false);
+    }
+  }
+
   const loadHistory = useCallback(async () => {
     if (!accessToken) return;
     setLoading(true);
@@ -170,7 +204,7 @@ export function TrackRecordPage() {
     setError(null);
     try {
       await requestPredictionReview(accessToken, predictionId);
-      setNotice("AI Post-Outcome Review (FR-24) generated and saved.");
+      setNotice("Post-outcome analysis generated and saved.");
       await loadHistory();
     } catch (err) {
       setError(
@@ -306,9 +340,6 @@ export function TrackRecordPage() {
                 <h1 className="text-xl font-bold text-ink sm:text-2xl">
                   Prediction Track Record
                 </h1>
-                <span className="rounded-full border border-brand/40 bg-brand/10 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-brand-text">
-                  FR-41 · FR-43 · FR-24
-                </span>
               </div>
               <p className="mt-1 text-xs text-ink-secondary sm:text-sm">
                 Permanent log of every AI prediction, real market outcomes,
@@ -556,7 +587,7 @@ export function TrackRecordPage() {
                     <div className="mt-3 rounded-xl border border-rose-500/30 bg-rose-500/5 p-3.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <p className="text-[10px] font-bold uppercase tracking-wider text-rose-500">
-                          AI Post-Outcome Review (FR-24)
+                          Post-Outcome Analysis
                         </p>
                         <button
                           type="button"
@@ -601,9 +632,6 @@ export function TrackRecordPage() {
                 <h2 className="text-base font-bold text-ink">
                   SL &amp; Target Proximity Alerts
                 </h2>
-                <span className="rounded bg-brand/15 px-1.5 py-0.5 text-[10px] font-bold text-brand-text">
-                  FR-44
-                </span>
               </div>
               <p className="mt-0.5 text-xs text-ink-secondary">
                 Checked automatically every 15 minutes via Cloudflare Cron — or
@@ -728,6 +756,160 @@ export function TrackRecordPage() {
                   </button>
                 </div>
               ))}
+            </div>
+          )}
+        </section>
+
+        {/* Phase A: Historical Replay Backtest & Calibration Report */}
+        <section className="rounded-xl border border-subtle bg-surface p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-none">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-base font-bold text-ink">
+                  Backtest &amp; Confidence Calibration Lab
+                </h2>
+              </div>
+              <p className="mt-0.5 text-xs text-ink-secondary">
+                Zero-look-ahead replay comparing the CandleMind v2 regime engine
+                against a simple EMA20/50 trend-following baseline.
+              </p>
+            </div>
+          </div>
+
+          <form
+            onSubmit={handleRunBacktest}
+            className="mt-4 flex flex-wrap items-center gap-2"
+          >
+            <input
+              type="text"
+              value={btSymbol}
+              onChange={(e) => setBtSymbol(e.target.value)}
+              placeholder="BTC/USDT"
+              className="w-36 rounded-lg border border-subtle bg-surface-muted/50 px-3 py-1.5 font-mono text-xs text-ink focus:border-brand focus:outline-none"
+            />
+            <select
+              value={btMarket}
+              onChange={(e) => setBtMarket(e.target.value as MarketCategory)}
+              className="rounded-lg border border-subtle bg-surface-muted/50 px-3 py-1.5 text-xs text-ink focus:border-brand focus:outline-none"
+            >
+              <option value="spot">Spot</option>
+              <option value="futures">Futures</option>
+              <option value="stocks">Stocks</option>
+            </select>
+            <select
+              value={btTimeframe}
+              onChange={(e) => setBtTimeframe(e.target.value)}
+              className="rounded-lg border border-subtle bg-surface-muted/50 px-3 py-1.5 font-mono text-xs text-ink focus:border-brand focus:outline-none"
+            >
+              <option value="15m">15m</option>
+              <option value="1h">1h</option>
+              <option value="4h">4h</option>
+              <option value="1d">1d</option>
+            </select>
+            <button
+              type="submit"
+              disabled={btLoading}
+              className="rounded-lg bg-brand px-4 py-1.5 text-xs font-bold text-brand-fg hover:bg-brand-hover disabled:opacity-60"
+            >
+              {btLoading ? "Replaying..." : "Run Backtest"}
+            </button>
+          </form>
+
+          {btError && (
+            <p className="mt-3 text-xs text-rose-500">{btError}</p>
+          )}
+
+          {btReport && (
+            <div className="mt-4 space-y-4">
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                <div className="rounded-lg bg-surface-muted/40 p-3">
+                  <p className="text-[10px] font-semibold uppercase text-ink-muted">
+                    Engine Win Rate
+                  </p>
+                  <p className="mt-0.5 font-mono text-lg font-bold text-ink">
+                    {btReport.overall.winRatePercent}%
+                  </p>
+                  <p className="text-[10px] text-ink-secondary">
+                    vs {btReport.baselineEmaTrend.winRatePercent}% baseline
+                  </p>
+                </div>
+                <div className="rounded-lg bg-surface-muted/40 p-3">
+                  <p className="text-[10px] font-semibold uppercase text-ink-muted">
+                    Expectancy
+                  </p>
+                  <p
+                    className={`mt-0.5 font-mono text-lg font-bold ${
+                      btReport.overall.expectancyR >= 0
+                        ? "text-emerald-600 dark:text-emerald-400"
+                        : "text-rose-500"
+                    }`}
+                  >
+                    {btReport.overall.expectancyR > 0 ? "+" : ""}
+                    {btReport.overall.expectancyR}R
+                  </p>
+                  <p className="text-[10px] text-ink-secondary">
+                    vs {btReport.baselineEmaTrend.expectancyR > 0 ? "+" : ""}
+                    {btReport.baselineEmaTrend.expectancyR}R baseline
+                  </p>
+                </div>
+                <div className="rounded-lg bg-surface-muted/40 p-3">
+                  <p className="text-[10px] font-semibold uppercase text-ink-muted">
+                    Profit Factor
+                  </p>
+                  <p className="mt-0.5 font-mono text-lg font-bold text-ink">
+                    {btReport.overall.profitFactor}
+                  </p>
+                  <p className="text-[10px] text-ink-secondary">
+                    Max DD: -{btReport.overall.maxDrawdownR}R
+                  </p>
+                </div>
+                <div className="rounded-lg bg-surface-muted/40 p-3">
+                  <p className="text-[10px] font-semibold uppercase text-ink-muted">
+                    No-Trade Discipline
+                  </p>
+                  <p className="mt-0.5 font-mono text-lg font-bold text-brand-text">
+                    {btReport.skippedNoTrade}/{btReport.signalsEvaluated}
+                  </p>
+                  <p className="text-[10px] text-ink-secondary">
+                    {btReport.overall.trades} trades taken
+                  </p>
+                </div>
+              </div>
+
+              {btReport.calibrationBands.length > 0 && (
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                    Confidence Calibration (Predicted vs Actual Hit Rate)
+                  </p>
+                  <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                    {btReport.calibrationBands.map((b) => (
+                      <div
+                        key={b.band}
+                        className="rounded-lg border border-subtle bg-surface-muted/30 p-2.5 text-[11px]"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-mono font-bold text-ink">
+                            {b.band}
+                          </span>
+                          <span className="text-[10px] text-ink-muted">
+                            {b.trades} trades
+                          </span>
+                        </div>
+                        <p className="mt-1 text-ink-secondary">
+                          Pred {b.avgPredictedConfidence}% → Actual{" "}
+                          <span className="font-bold text-ink">
+                            {b.actualWinRatePercent}%
+                          </span>
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <p className="text-[10px] text-ink-muted">
+                {btReport.disclaimer}
+              </p>
             </div>
           )}
         </section>

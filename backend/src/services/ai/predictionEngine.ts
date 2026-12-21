@@ -9,10 +9,20 @@ import { fetchAggregatedNews, type NewsArticleDto } from "../news";
 import {
   analyzeMultiTimeframeAlignment,
   analyzeTechnicalSignals,
+  dropFormingCandle,
   dtoToBars,
+  type EntryZone,
   type MultiTimeframeAlignmentReport,
   type TechnicalSignalsReport,
 } from "../signals";
+import {
+  assessModelHealth,
+  calibrateConfidence,
+  DEFAULT_ENGINE_WEIGHTS,
+  ENGINE_VERSION,
+  type CalibrationOutcomeSample,
+  type ModelHealthStatus,
+} from "./calibration";
 import {
   fetchSupportingMarketData,
   type SupportingMarketDataDto,
@@ -80,6 +90,8 @@ export interface PredictionDto {
     category: "market_data" | "indicators" | "news" | "fundamentals";
     detail: string;
     url?: string | null;
+    /** Phase E: Explicitly mark measured exchange/market data vs modeled estimates */
+    dataQuality?: "measured" | "modeled";
   }>;
   chart_tools?: {
     orderBlocks: Array<{
@@ -102,6 +114,19 @@ export interface PredictionDto {
   } | null;
   agent_steps?: AgentStepDto[];
   mtf_agreement?: MtfAgreementSummary | null;
+  /** Phase C: Retest entry zone, holding horizon & scenario framing */
+  entry_zone?: EntryZone | null;
+  time_horizon_hours?: number | null;
+  scenario?: {
+    baseCase: string;
+    invalidationCase: string;
+  } | null;
+  /** Phase D & F: Versioned engine, honest calibrated confidence & safeguards */
+  engine_version?: string;
+  calibrated_confidence?: number;
+  scoring_mode?: "trend_following" | "mean_reversion" | "neutral_chop" | null;
+  why_this_might_fail?: string[];
+  model_health?: ModelHealthStatus | null;
   cached?: boolean;
   precheck_reason?: string | null;
   disclaimer: string;
@@ -114,18 +139,18 @@ const DISCLAIMER =
 const SYSTEM_PROMPT = `You are CandleMind's Senior Market Analyst writing for everyday traders and beginners.
 CandleMind's deterministic Quantitative Decision Engine has ALREADY calculated the exact direction ("long", "short", or "no_trade"), confidence score, composite score, and verified structural Entry/Stop-Loss/Targets from live market data so predictions are repeatable and never flip randomly.
 
-Your job is to explain THAT EXACT LOCKED VERDICT in clear, detailed, plain English using ONLY the real computed numbers and cited sources in the input JSON.
+Your job is to explain THAT EXACT LOCKED VERDICT in clear, structured, professional analysis using ONLY the real computed numbers and cited sources in the input JSON.
 
 STRICT RULES:
 1. MATCH THE LOCKED VERDICT: Your "direction" MUST equal input.quantitativeVerdict.direction and your "confidence" MUST equal input.quantitativeVerdict.confidence. Never override or contradict the deterministic verdict.
 2. NEVER invent prices, indicator values, or news events. Cite ONLY the exact numbers and publishers provided in the input JSON.
-3. PLAIN ENGLISH FIRST: Write "explanation" so anyone — even a beginner — can easily understand it. Avoid unexplained jargon! Whenever you mention a technical metric (like RSI, ADX, EMA, Order Block, or Fear & Greed), immediately explain what it means in simple everyday words (for example: "buyers have strong momentum", "the price is comfortably above its recent average trend lines", or "the wider market is currently fearful").
+3. CLARITY FIRST: Write "explanation" clearly and concisely with objective market terminology. Briefly define any specialized metric when introduced so both active and developing traders can follow every conclusion.
 4. DETAILED & STRUCTURED EXPLANATION: Write 3–4 clear, readable paragraphs separated by blank lines covering:
-   - Paragraph 1 (What's happening now): Plain-English summary of the price trend, buyer vs. seller strength, and whether shorter & longer timeframes agree.
+   - Paragraph 1 (Market context): Concise summary of the price trend, buyer vs. seller strength, and whether shorter & longer timeframes agree.
    - Paragraph 2 (The trade plan & levels — or why No Trade): Explain why the Entry, Stop-Loss, and Profit Targets (TP1 & TP2) were chosen and what the Risk/Reward means in plain terms (e.g., risking $1 to aim for $2), OR if direction is "no_trade", clearly explain which pillars conflicted or fell short.
    - Paragraph 3 (News, market mood & sources): Explicitly mention the relevant data sources and news publishers from the input (e.g., CoinDesk, Cointelegraph, Yahoo Finance, Alternative.me Fear & Greed Index, OKX Perpetuals funding, CoinGecko market cap) and how they support or challenge this idea.
    - Paragraph 4 (Main risks / what to watch): Clearly state what would invalidate the setup and what cautious traders should watch out for.
-5. Keep "key_factors.bullish" and "key_factors.bearish" easy to read (max 4 clear plain-English bullets each, backed by actual numbers).
+5. Keep "key_factors.bullish" and "key_factors.bearish" crisp and objective (max 4 clear bullets each, backed by actual numbers).
 6. Return ONLY valid JSON matching this exact schema:
 {
   "direction": "long" | "short" | "no_trade",
@@ -203,8 +228,26 @@ export function analyzeMacroFundamentals(params: {
   const warnings: string[] = [];
   const highlightedHeadlines: MacroFundamentalReport["highlightedHeadlines"] = [];
 
+  // Phase E: Exponential freshness decay + source reliability + asset relevance weighting
+  const nowMs = Date.now();
+  const baseAsset = symbol.split("/")[0].toUpperCase();
+  const RELIABLE_SOURCE_RX =
+    /\b(reuters|bloomberg|financial times|wsj|wall street journal|coindesk|cointelegraph|yahoo finance|cnbc|ap news|associated press)\b/i;
+
   for (const item of macroNews) {
     const text = `${item.title} ${item.summary}`;
+    const pubMs = new Date(item.published_at).getTime();
+    const ageHours = Number.isFinite(pubMs)
+      ? Math.max(0, (nowMs - pubMs) / 3_600_000)
+      : 24;
+    // Half-life ~18 hours: stale stories decay smoothly instead of skewing today's trade
+    const freshness = Math.exp((-Math.LN2 * ageHours) / 18);
+    const reliability = RELIABLE_SOURCE_RX.test(item.publisher) ? 1.0 : 0.65;
+    const isAssetDirect = item.related_symbols.some(
+      (rs) => rs.toUpperCase() === baseAsset
+    );
+    const relevance = isAssetDirect ? 1.25 : 0.85;
+    const weight = freshness * reliability * relevance;
 
     if (WAR_ESCALATION_RX.test(text)) {
       warHits += 1;
@@ -225,8 +268,8 @@ export function analyzeMacroFundamentals(params: {
       // Rising oil / energy shock is inflationary headwind for risk assets, tailwind for oil/commodities
       const isOilSpike = /\b(surge|spike|jump|soar|rally|higher|crisis|cut supply)\b/i.test(text);
       const isOilDrop = /\b(drop|fall|plunge|slump|ease|lower)\b/i.test(text);
-      if (isOilSpike) oilScore += isSafeHaven ? 25 : -20;
-      else if (isOilDrop) oilScore += isSafeHaven ? -20 : 15;
+      if (isOilSpike) oilScore += (isSafeHaven ? 25 : -20) * weight;
+      else if (isOilDrop) oilScore += (isSafeHaven ? -20 : 15) * weight;
       if (highlightedHeadlines.length < 6 && !highlightedHeadlines.some((h) => h.url === item.url)) {
         highlightedHeadlines.push({
           category: "oil_energy",
@@ -241,9 +284,9 @@ export function analyzeMacroFundamentals(params: {
     if (FINANCE_POLICY_RX.test(text)) {
       const dovish = /\b(rate cut|easing|cooling inflation|lower inflation|stimulus|liquidity)\b/i.test(text);
       const hawkish = /\b(rate hike|hot inflation|higher for longer|recession|default|debt crisis|tightening)\b/i.test(text);
-      if (dovish) financeScore += 25;
-      else if (hawkish) financeScore -= 25;
-      else financeScore += item.sentiment_score * 20;
+      if (dovish) financeScore += 25 * weight;
+      else if (hawkish) financeScore -= 25 * weight;
+      else financeScore += item.sentiment_score * 20 * weight;
       if (highlightedHeadlines.length < 6 && !highlightedHeadlines.some((h) => h.url === item.url)) {
         highlightedHeadlines.push({
           category: "finance_policy",
@@ -256,7 +299,7 @@ export function analyzeMacroFundamentals(params: {
     }
 
     if (STOCK_MARKET_RX.test(text)) {
-      stockScore += item.sentiment_score * 25;
+      stockScore += item.sentiment_score * 25 * weight;
       if (highlightedHeadlines.length < 6 && !highlightedHeadlines.some((h) => h.url === item.url)) {
         highlightedHeadlines.push({
           category: "stock_market",
@@ -271,9 +314,9 @@ export function analyzeMacroFundamentals(params: {
     if (INVESTMENT_FLOW_RX.test(text)) {
       const inflow = /\b(inflow|buys|raises|invests|approved|launches|accumulation|acquires)\b/i.test(text);
       const outflow = /\b(outflow|sells|withdraws|exits|dumps|redemption|halts)\b/i.test(text);
-      if (inflow) investmentScore += 25;
-      else if (outflow) investmentScore -= 25;
-      else investmentScore += item.sentiment_score * 20;
+      if (inflow) investmentScore += 25 * weight;
+      else if (outflow) investmentScore -= 25 * weight;
+      else investmentScore += item.sentiment_score * 20 * weight;
       if (highlightedHeadlines.length < 6 && !highlightedHeadlines.some((h) => h.url === item.url)) {
         highlightedHeadlines.push({
           category: "investment_flows",
@@ -379,6 +422,7 @@ export function computeDeterministicVerdict(params: {
   supporting: SupportingMarketDataDto | null;
   macroFundamentals?: MacroFundamentalReport | null;
   minRiskReward: number;
+  historicalSamples?: CalibrationOutcomeSample[];
 }): DeterministicVerdict {
   const {
     signals,
@@ -387,12 +431,17 @@ export function computeDeterministicVerdict(params: {
     supporting,
     macroFundamentals = null,
     minRiskReward,
+    historicalSamples = [],
   } = params;
 
-  // Pillar 1: Technical Indicators & Rating (-100 to +100, 40% weight)
+  const w = DEFAULT_ENGINE_WEIGHTS;
+
+  // Phase B: De-duplicated orthogonal component scores (-100 to +100)
+  const trendScore = Math.max(-100, Math.min(100, signals.indicators.rating.trendScore));
+  const momentumScore = Math.max(-100, Math.min(100, signals.indicators.rating.momentumScore));
   const techScore = Math.max(-100, Math.min(100, signals.summary.score));
 
-  // Pillar 2: SMC Market Structure & Wyckoff (-100 to +100, 25% weight)
+  // Pillar: SMC Market Structure & Wyckoff (-100 to +100)
   let smcScore = 0;
   if (signals.smc.marketStructure === "bullish") smcScore += 55;
   else if (signals.smc.marketStructure === "bearish") smcScore -= 55;
@@ -413,7 +462,7 @@ export function computeDeterministicVerdict(params: {
   else if (signals.smc.lastEvent?.bias === "bearish") smcScore -= 15;
   smcScore = Math.max(-100, Math.min(100, smcScore));
 
-  // Pillar 3: Multi-Timeframe Alignment (-100 to +100, 20% weight when available)
+  // Pillar: Multi-Timeframe Alignment (-100 to +100)
   let mtfScore = 0;
   let hasMtf = false;
   if (mtf && mtf.timeframes.some((t) => t.score !== 0)) {
@@ -423,7 +472,7 @@ export function computeDeterministicVerdict(params: {
     else mtfScore = 0;
   }
 
-  // Pillar 4: News Sentiment + Order Flow + Funding (-100 to +100, 15% weight when available)
+  // Pillar: Asset News Sentiment + Order Flow + Funding (-100 to +100)
   let flowScore = 0;
   let hasFlow = false;
   if (news.length > 0) {
@@ -448,55 +497,72 @@ export function computeDeterministicVerdict(params: {
   }
   flowScore = Math.max(-100, Math.min(100, Math.round(flowScore)));
 
-  // Pillar 4: Macro, Geopolitical (War), Oil, Finance, Stock & Investment Fundamentals (15% weight)
+  // Pillar: Macro, Geopolitical (War), Oil, Finance, Stock & Investment Fundamentals
   const hasMacroFund =
     macroFundamentals !== null &&
     (macroFundamentals.score !== 0 ||
       macroFundamentals.highlightedHeadlines.length > 0);
   const macroFundScore = macroFundamentals?.score ?? 0;
 
-  // Normalize weights across available pillars so missing optional feeds don't dilute strong signals
+  // Normalize weights across available orthogonal pillars (avoids double-counting trend)
   const weightedTotal =
-    techScore * 0.35 +
-    smcScore * 0.22 +
-    (hasMtf ? mtfScore * 0.18 : 0) +
-    (hasMacroFund ? macroFundScore * 0.15 : 0) +
-    (hasFlow ? flowScore * 0.1 : 0);
+    trendScore * w.trend +
+    momentumScore * w.momentum +
+    smcScore * w.structure +
+    (hasMtf ? mtfScore * w.mtf : 0) +
+    (hasMacroFund ? macroFundScore * w.macroFundamentals : 0) +
+    (hasFlow ? flowScore * w.newsOrderFlow : 0);
   const activeWeight =
-    0.35 +
-    0.22 +
-    (hasMtf ? 0.18 : 0) +
-    (hasMacroFund ? 0.15 : 0) +
-    (hasFlow ? 0.1 : 0);
+    w.trend +
+    w.momentum +
+    w.structure +
+    (hasMtf ? w.mtf : 0) +
+    (hasMacroFund ? w.macroFundamentals : 0) +
+    (hasFlow ? w.newsOrderFlow : 0);
   const compositeScore = Math.round(weightedTotal / activeWeight);
 
-  // Determine deterministic direction with strict conviction, macro-shock, & conflict rules
+  // Determine deterministic direction with stricter "NO TRADE" discipline (Phase B & E)
   let direction: "long" | "short" | "no_trade" = "no_trade";
   let noTradeReason: string | null = null;
 
-  // Require slightly higher conviction (+28 instead of +22) during high war/geopolitical shock
-  const CONVICTION_THRESHOLD =
-    macroFundamentals?.warGeopoliticalRisk === "high" ? 28 : 22;
+  const isMacroShock =
+    macroFundamentals?.warGeopoliticalRisk === "high" ||
+    Boolean(
+      macroFundamentals?.warnings.some((wr) =>
+        /fomc|cpi|rate hike|oil price shock/i.test(wr)
+      )
+    );
+  const CONVICTION_THRESHOLD = isMacroShock
+    ? w.shockConvictionThreshold
+    : w.convictionThreshold;
 
-  if (compositeScore >= CONVICTION_THRESHOLD) {
-    if (mtf && mtf.overallBias === "bearish" && mtf.confluenceScore >= 75) {
+  const volumeRatio = signals.indicators.rating.volumeRatio;
+  const volumeTooThin = volumeRatio < w.minVolumeRatio;
+  const isSqueeze = signals.indicators.regime.squeeze;
+
+  if (volumeTooThin && Math.abs(compositeScore) < CONVICTION_THRESHOLD + 12) {
+    noTradeReason = `Low volume / thin liquidity (${volumeRatio}x average) — waiting for confirmed volume participation before taking a trade.`;
+  } else if (isSqueeze && Math.abs(compositeScore) < CONVICTION_THRESHOLD + 10) {
+    noTradeReason = `Volatility squeeze active (coiled range) — direction is not yet confirmed. Waiting for a clean breakout close.`;
+  } else if (compositeScore >= CONVICTION_THRESHOLD) {
+    if (mtf && mtf.overallBias === "bearish" && mtf.confluenceScore >= 70) {
       noTradeReason = `Short-term technicals lean bullish (score +${compositeScore}), but higher timeframes strongly oppose it (${mtf.confluenceScore}% bearish confluence). Waiting for timeframe alignment.`;
     } else if (
       signals.tradeFraming.long.riskReward1 < minRiskReward &&
       signals.tradeFraming.long.riskReward2 < minRiskReward
     ) {
-      noTradeReason = `Setup rejected by Risk/Reward gate (FR-15): best long R:R (${signals.tradeFraming.long.riskReward2}:1) is below your ${minRiskReward}:1 threshold.`;
+      noTradeReason = `Setup rejected by Risk/Reward gate: best reachable long R:R (${signals.tradeFraming.long.riskReward2}:1) is below your ${minRiskReward}:1 threshold.`;
     } else {
       direction = "long";
     }
   } else if (compositeScore <= -CONVICTION_THRESHOLD) {
-    if (mtf && mtf.overallBias === "bullish" && mtf.confluenceScore >= 75) {
+    if (mtf && mtf.overallBias === "bullish" && mtf.confluenceScore >= 70) {
       noTradeReason = `Short-term technicals lean bearish (score ${compositeScore}), but higher timeframes strongly oppose it (${mtf.confluenceScore}% bullish confluence). Waiting for timeframe alignment.`;
     } else if (
       signals.tradeFraming.short.riskReward1 < minRiskReward &&
       signals.tradeFraming.short.riskReward2 < minRiskReward
     ) {
-      noTradeReason = `Setup rejected by Risk/Reward gate (FR-15): best short R:R (${signals.tradeFraming.short.riskReward2}:1) is below your ${minRiskReward}:1 threshold.`;
+      noTradeReason = `Setup rejected by Risk/Reward gate: best reachable short R:R (${signals.tradeFraming.short.riskReward2}:1) is below your ${minRiskReward}:1 threshold.`;
     } else {
       direction = "short";
     }
@@ -504,33 +570,25 @@ export function computeDeterministicVerdict(params: {
     noTradeReason = `Mixed signals: composite conviction score (${compositeScore > 0 ? "+" : ""}${compositeScore}/100) is inside the neutral zone (-${CONVICTION_THRESHOLD} to +${CONVICTION_THRESHOLD}). Waiting for a clearer trend or breakout.`;
   }
 
-  // Deterministic confidence score (never LLM-randomized)
-  let confidence = Math.round(35 + Math.abs(compositeScore) * 0.55);
-  if (mtf && mtf.overallBias !== "mixed") {
-    if (
-      (direction === "long" && mtf.overallBias === "bullish") ||
-      (direction === "short" && mtf.overallBias === "bearish")
-    ) {
-      confidence += 8;
-    } else if (direction !== "no_trade") {
-      confidence -= 10;
-    }
-  }
-  if ((signals.indicators.oscillators.adx14 ?? 0) >= 25) {
-    confidence += 5;
-  }
-  if (signals.indicators.regime.highVolatilityWarning) {
-    confidence -= 6;
-  }
-  if (direction === "no_trade") {
-    confidence = Math.min(48, Math.max(25, confidence));
-  } else {
-    confidence = Math.min(92, Math.max(52, confidence));
-  }
+  // Phase D: Honest Bayesian-calibrated confidence instead of inflated linear score
+  const mtfAligned =
+    Boolean(mtf) &&
+    ((direction === "long" && mtf?.overallBias === "bullish") ||
+      (direction === "short" && mtf?.overallBias === "bearish"));
+
+  const { calibratedConfidence } = calibrateConfidence({
+    compositeScore,
+    direction,
+    regime: signals.indicators.regime.regime,
+    mtfAligned,
+    hasHighVolatility: signals.indicators.regime.highVolatilityWarning,
+    hasVolumeConfirmation: signals.indicators.rating.volumeConfirmed,
+    historicalSamples,
+  });
 
   return {
     direction,
-    confidence,
+    confidence: calibratedConfidence,
     compositeScore,
     noTradeReason,
     pillars: {
@@ -631,7 +689,7 @@ export function applyRiskRewardGateAndAssemble(params: {
       direction = "no_trade";
       status = "skipped_low_rr";
       confidence = Math.min(confidence, 45);
-      noTradeReason = `Setup rejected by Risk/Reward gate (FR-15): best structural R:R (${setup.riskReward2}:1) is below your minimum ${minRiskReward}:1 threshold.`;
+      noTradeReason = `Setup rejected by Risk/Reward gate: best structural R:R (${setup.riskReward2}:1) is below your minimum ${minRiskReward}:1 threshold.`;
       warnings.add(noTradeReason);
     } else {
       stopLoss = setup.stopLoss;
@@ -705,14 +763,16 @@ export function applyRiskRewardGateAndAssemble(params: {
       {
         name: "Live Exchange & Market OHLCV",
         category: "market_data" as const,
-        detail: `${signals.barsAnalyzed} live ${timeframe} candles for ${symbol} (${market.toUpperCase()})`,
+        detail: `${signals.barsAnalyzed} closed ${timeframe} candles for ${symbol} (${market.toUpperCase()})`,
         url: null,
+        dataQuality: "measured" as const,
       },
       {
         name: "CandleMind Technical & SMC Engine",
         category: "indicators" as const,
-        detail: `Score ${signals.summary.score} (${signals.summary.rating.replace("_", " ")}), ${signals.smc.marketStructure} structure, ${signals.patterns.length} pattern(s)`,
+        detail: `Score ${signals.summary.score} (${signals.indicators.rating.scoringMode.replace("_", " ")}), ${signals.smc.marketStructure} structure, vol ${signals.indicators.rating.volumeRatio}x avg`,
         url: null,
+        dataQuality: "modeled" as const,
       },
       ...(mtf
         ? [
@@ -721,6 +781,7 @@ export function applyRiskRewardGateAndAssemble(params: {
               category: "indicators" as const,
               detail: `Overall ${mtf.overallBias} (${mtf.confluenceScore}% agreement across 4 timeframes)`,
               url: null,
+              dataQuality: "modeled" as const,
             },
           ]
         : []),
@@ -809,6 +870,28 @@ export function applyRiskRewardGateAndAssemble(params: {
         })),
     },
     disclaimer: DISCLAIMER,
+    engine_version: ENGINE_VERSION,
+    calibrated_confidence: confidence,
+    scoring_mode: signals.indicators.rating.scoringMode,
+    entry_zone:
+      direction === "long"
+        ? signals.tradeFraming.long.entryZone
+        : direction === "short"
+          ? signals.tradeFraming.short.entryZone
+          : null,
+    time_horizon_hours:
+      direction === "long"
+        ? signals.tradeFraming.long.timeHorizonHours
+        : direction === "short"
+          ? signals.tradeFraming.short.timeHorizonHours
+          : null,
+    scenario:
+      direction === "long"
+        ? signals.tradeFraming.long.scenario
+        : direction === "short"
+          ? signals.tradeFraming.short.scenario
+          : null,
+    why_this_might_fail: Array.from(warnings).slice(0, 4),
     created_at: params.createdAt ?? new Date().toISOString(),
   };
 }
@@ -948,6 +1031,7 @@ async function persistPrediction(
         chart_tools: prediction.chart_tools ?? null,
         sources_used: prediction.sources_used ?? [],
         agent_steps: prediction.agent_steps ?? [],
+        targets: prediction.targets,
       },
     };
 
@@ -1007,6 +1091,49 @@ async function persistPrediction(
   }
 }
 
+export const UNIFIED_CANDLE_LIMIT = 250;
+export const UNIFIED_MACRO_NEWS_LIMIT = 25;
+export const UNIFIED_ASSET_NEWS_LIMIT = 8;
+
+/**
+ * Single Source of Truth used by BOTH AI Analysis (`generateGroundedPrediction`)
+ * and Market Screener (`screenBestCoins` / `explainWhyNotCoin`).
+ * Guarantees identical coin + market + timeframe + minRiskReward = identical verdict.
+ */
+export function evaluateUnifiedAssetDecision(params: {
+  symbol: string;
+  market: MarketCategory;
+  signals: TechnicalSignalsReport;
+  mtf: MultiTimeframeAlignmentReport | null;
+  assetNews: NewsArticleDto[];
+  macroNews: NewsArticleDto[];
+  supporting: SupportingMarketDataDto | null;
+  minRiskReward: number;
+  historicalSamples?: CalibrationOutcomeSample[];
+}): {
+  macroFundamentals: MacroFundamentalReport;
+  deterministicVerdict: DeterministicVerdict;
+} {
+  const macroFundamentals = analyzeMacroFundamentals({
+    symbol: params.symbol,
+    market: params.market,
+    macroNews: params.macroNews,
+    supporting: params.supporting,
+  });
+
+  const deterministicVerdict = computeDeterministicVerdict({
+    signals: params.signals,
+    mtf: params.mtf,
+    news: params.assetNews,
+    supporting: params.supporting,
+    macroFundamentals,
+    minRiskReward: params.minRiskReward,
+    historicalSamples: params.historicalSamples,
+  });
+
+  return { macroFundamentals, deterministicVerdict };
+}
+
 export async function generateGroundedPrediction(options: {
   userId: string;
   symbol: string;
@@ -1042,10 +1169,10 @@ export async function generateGroundedPrediction(options: {
   // 1. Gather real Phase 5 + Phase 6 inputs (including broad geopolitical, oil, finance, stock & investment news) in parallel
   const [candlesR, mtfR, assetNewsR, macroNewsR, supportingR] =
     await Promise.allSettled([
-      fetchCandlesFromExchange(symbol, timeframe, 250, market),
+      fetchCandlesFromExchange(symbol, timeframe, UNIFIED_CANDLE_LIMIT, market),
       analyzeMultiTimeframeAlignment(symbol, market),
-      fetchAggregatedNews({ env, symbol, limit: 8 }),
-      fetchAggregatedNews({ env, limit: 25 }),
+      fetchAggregatedNews({ env, symbol, limit: UNIFIED_ASSET_NEWS_LIMIT }),
+      fetchAggregatedNews({ env, limit: UNIFIED_MACRO_NEWS_LIMIT }),
       fetchSupportingMarketData(symbol, env),
     ]);
 
@@ -1057,9 +1184,12 @@ export async function generateGroundedPrediction(options: {
     throw err;
   }
 
-  const bars = dtoToBars(candlesR.value);
+  // Phase B: Strip live unclosed candle so indicators, SMC & patterns only evaluate closed bars
+  const rawBars = dtoToBars(candlesR.value);
+  const { closedBars } = dropFormingCandle(rawBars, timeframe);
+  const bars = closedBars.length >= 30 ? closedBars : rawBars;
   const latestCandleTime =
-    candlesR.value[candlesR.value.length - 1]?.time ?? Math.floor(Date.now() / 1000);
+    bars[bars.length - 1]?.time ?? Math.floor(Date.now() / 1000);
   const signals = analyzeTechnicalSignals(symbol, market, timeframe, bars);
   const mtf = mtfR.status === "fulfilled" ? mtfR.value : null;
   const news = assetNewsR.status === "fulfilled" ? assetNewsR.value.articles : [];
@@ -1068,23 +1198,57 @@ export async function generateGroundedPrediction(options: {
   const supporting =
     supportingR.status === "fulfilled" ? supportingR.value : null;
 
-  // 2. Analyze macro & geopolitical fundamentals (war, oil, finance/Fed, stock market, investment flows)
-  const macroFundamentals = analyzeMacroFundamentals({
-    symbol,
-    market,
-    macroNews,
-    supporting,
-  });
+  // Phase D: Load recent closed outcomes (non-blocking) for empirical calibration & model health guard
+  let historicalSamples: CalibrationOutcomeSample[] = [];
+  if (env?.SUPABASE_URL && env?.SUPABASE_SECRET_KEY) {
+    try {
+      const supabase = createSupabaseAdminClient(env);
+      const { data: recentRows } = await supabase
+        .from("predictions")
+        .select("symbol, timeframe, status, confidence, prediction_outcomes(realized_r)")
+        .eq("user_id", userId)
+        .in("status", ["hit_tp", "hit_sl"])
+        .order("created_at", { ascending: false })
+        .limit(20);
+      if (Array.isArray(recentRows)) {
+        historicalSamples = recentRows.map((r) => {
+          const out = Array.isArray(r.prediction_outcomes)
+            ? r.prediction_outcomes[0]
+            : r.prediction_outcomes;
+          return {
+            symbol: String(r.symbol),
+            timeframe: String(r.timeframe),
+            status: String(r.status),
+            confidence: Number(r.confidence ?? 50),
+            realizedR:
+              out && out.realized_r !== null && out.realized_r !== undefined
+                ? Number(out.realized_r)
+                : null,
+          };
+        });
+      }
+    } catch {
+      // non-fatal when migration 0007 isn't applied
+    }
+  }
+  const symbolSamples = historicalSamples.filter(
+    (s) => s.symbol === symbol && s.timeframe === timeframe
+  );
+  const modelHealth = assessModelHealth(historicalSamples);
 
-  // 3. Compute deterministic 5-pillar quantitative verdict FIRST so identical market data never flips randomly
-  const deterministicVerdict = computeDeterministicVerdict({
-    signals,
-    mtf,
-    news,
-    supporting,
-    macroFundamentals,
-    minRiskReward,
-  });
+  // 2 & 3. Unified deterministic decision (shared verbatim with Screener!)
+  const { macroFundamentals, deterministicVerdict } =
+    evaluateUnifiedAssetDecision({
+      symbol,
+      market,
+      signals,
+      mtf,
+      assetNews: news,
+      macroNews,
+      supporting,
+      minRiskReward,
+      historicalSamples: symbolSamples,
+    });
 
   // 4. FR-25 Token/Cost Pre-Check: reuse fresh cached prediction when conditions haven't meaningfully changed
   const inputFingerprint = buildInputFingerprint({
@@ -1137,7 +1301,7 @@ export async function generateGroundedPrediction(options: {
     minRiskReward,
     deterministicVerdict,
     macroFundamentals
-  )}\n\nSPECIALIST AGENT BRIEFS (synthesize all 4 perspectives clearly in plain English):\n${briefs.writerBriefPrompt}`;
+  )}\n\nSPECIALIST AGENT BRIEFS (synthesize all 4 perspectives clearly and objectively):\n${briefs.writerBriefPrompt}`;
 
   const { verdict, modelUsed } = await callGeminiStructuredPrediction({
     apiKey: env.GEMINI_API_KEY,
@@ -1184,6 +1348,10 @@ export async function generateGroundedPrediction(options: {
     ...assembled,
     agent_steps: agentSteps,
     mtf_agreement: briefs.mtfAgreement,
+    model_health: modelHealth,
+    why_this_might_fail: modelHealth.warning
+      ? [modelHealth.warning, ...(assembled.why_this_might_fail ?? [])].slice(0, 5)
+      : assembled.why_this_might_fail,
     cached: false,
     precheck_reason: null,
   };
@@ -1218,6 +1386,7 @@ interface StoredPredictionRow {
     chart_tools?: PredictionDto["chart_tools"];
     sources_used?: PredictionDto["sources_used"];
     agent_steps?: AgentStepDto[];
+    targets?: PredictionTargetDto[];
   } | null;
   agent_steps?: AgentStepDto[] | null;
   created_at: string;
@@ -1230,7 +1399,12 @@ interface StoredPredictionRow {
 }
 
 function mapStoredPrediction(row: StoredPredictionRow): PredictionDto {
-  const targets = (row.prediction_targets ?? [])
+  const entryPrice = Number(row.entry_price);
+  const stopLoss = row.stop_loss !== null ? Number(row.stop_loss) : null;
+  const riskReward = row.risk_reward !== null ? Number(row.risk_reward) : null;
+  const direction = (row.direction as PredictionDto["direction"]) || "no_trade";
+
+  let targets: PredictionTargetDto[] = (row.prediction_targets ?? [])
     .slice()
     .sort((a, b) => a.target_index - b.target_index)
     .map((t) => ({
@@ -1238,17 +1412,54 @@ function mapStoredPrediction(row: StoredPredictionRow): PredictionDto {
       label: t.label,
       price: Number(t.price),
       risk_reward: Number(t.risk_reward),
-    }));
+    }))
+    .filter((t) => Number.isFinite(t.price) && t.price > 0);
+
+  // Fallback 1: recover from signals_snapshot.targets if prediction_targets rows were missing
+  if (targets.length === 0 && Array.isArray(row.signals_snapshot?.targets)) {
+    targets = row.signals_snapshot.targets
+      .slice()
+      .sort((a, b) => a.target_index - b.target_index)
+      .map((t) => ({
+        target_index: t.target_index,
+        label: t.label,
+        price: Number(t.price),
+        risk_reward: Number(t.risk_reward),
+      }))
+      .filter((t) => Number.isFinite(t.price) && t.price > 0);
+  }
+
+  // Fallback 2: reconstruct structural R-multiple targets for active long/short trades
+  if (
+    targets.length === 0 &&
+    (direction === "long" || direction === "short") &&
+    Number.isFinite(entryPrice) &&
+    stopLoss !== null &&
+    Number.isFinite(stopLoss)
+  ) {
+    const risk = Math.abs(entryPrice - stopLoss);
+    if (risk > 0) {
+      const rr1 = riskReward !== null && riskReward > 0 ? riskReward : 2;
+      const rr2 = Math.max(3, Number((rr1 + 1).toFixed(2)));
+      const dir = direction === "long" ? 1 : -1;
+      const p1 = Math.max(0.000001, Number((entryPrice + dir * risk * rr1).toFixed(6)));
+      const p2 = Math.max(0.000001, Number((entryPrice + dir * risk * rr2).toFixed(6)));
+      targets = [
+        { target_index: 1, label: "TP1 (Conservative)", price: p1, risk_reward: Number(rr1.toFixed(2)) },
+        { target_index: 2, label: "TP2 (Extended)", price: p2, risk_reward: rr2 },
+      ];
+    }
+  }
 
   return {
     id: row.id,
     symbol: row.symbol,
     market: (row.market as MarketCategory) || "spot",
     timeframe: (row.timeframe as Timeframe) || "1h",
-    direction: (row.direction as PredictionDto["direction"]) || "no_trade",
-    entry_price: Number(row.entry_price),
-    stop_loss: row.stop_loss !== null ? Number(row.stop_loss) : null,
-    risk_reward: row.risk_reward !== null ? Number(row.risk_reward) : null,
+    direction,
+    entry_price: entryPrice,
+    stop_loss: stopLoss,
+    risk_reward: riskReward,
     confidence: row.confidence,
     status: (row.status as PredictionDto["status"]) || "active",
     model_used: row.model_used,
@@ -1348,7 +1559,7 @@ You have full access to:
 RULES:
 1. Answer questions about ANY coin, stock, gold/commodity, "best coins to trade today", technical indicators, fundamentals, macro, or news — do NOT refuse or restrict yourself only to the active chart!
 2. Ground every price, RSI, score, % change, and fundamental figure strictly in the LIVE CONTEXT JSON provided. NEVER invent numbers.
-3. Answer clearly in plain English (concise bullet points or 3-6 sentences). When ranking best coins to trade today, cite each coin's actual price, 24h change, technical rating/score, and key risk.
+3. Answer clearly and professionally (concise bullet points or 3-6 sentences). When ranking best coins to trade today, cite each coin's actual price, 24h change, technical rating/score, and key risk.
 4. Never suggest auto-trading; remind the user it is decision support, not financial advice.
 5. ONLY set "suggested_direction" (and optional "suggested_confidence", "revised_headline", "revised_explanation") if the user explicitly asks to revise the ACTIVE chart's prediction; otherwise set them to null.
 6. Return ONLY valid JSON:

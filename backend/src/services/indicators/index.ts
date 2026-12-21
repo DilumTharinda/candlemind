@@ -110,6 +110,12 @@ export interface IndicatorSummaryReport {
     sellVotes: number;
     movingAverages: RatingLabel;
     oscillators: RatingLabel;
+    /** Phase B: De-duplicated orthogonal component scores (-100..+100) */
+    trendScore: number;
+    momentumScore: number;
+    volumeRatio: number;
+    volumeConfirmed: boolean;
+    scoringMode: "trend_following" | "mean_reversion" | "neutral_chop";
   };
 }
 
@@ -598,7 +604,8 @@ export function computeIndicatorSummary(bars: OhlcvBar[]): IndicatorSummaryRepor
       "Bollinger Bands inside Keltner Channels — volatility compression often precedes a sharp breakout.",
   };
 
-  // TradingView-style Technical Rating Votes
+  // Phase B: De-duplicated orthogonal scoring & regime-aware voting
+  // Trend bucket: EMAs + SMAs + Ichimoku + MACD (avoids double-counting across separate pillars)
   const maVotes: SignalVote[] = [];
   for (const ma of [ema9, ema20, ema50, ema200, sma20, sma50, sma200, vwap]) {
     if (ma === null) continue;
@@ -606,45 +613,121 @@ export function computeIndicatorSummary(bars: OhlcvBar[]): IndicatorSummaryRepor
     else if (last.close < ma * 0.999) maVotes.push("sell");
     else maVotes.push("neutral");
   }
-
-  const oscVotes: SignalVote[] = [];
-  if (rsi14 !== null) {
-    if (rsi14 < 35) oscVotes.push("buy");
-    else if (rsi14 > 65) oscVotes.push("sell");
-    else oscVotes.push("neutral");
-  }
+  const trendRawVotes = [...maVotes];
   if (macdHist !== null) {
-    if (macdHist > 0) oscVotes.push("buy");
-    else if (macdHist < 0) oscVotes.push("sell");
-    else oscVotes.push("neutral");
-  }
-  if (stochK !== null) {
-    if (stochK < 25) oscVotes.push("buy");
-    else if (stochK > 75) oscVotes.push("sell");
-    else oscVotes.push("neutral");
-  }
-  if (cci20 !== null) {
-    if (cci20 < -100) oscVotes.push("buy");
-    else if (cci20 > 100) oscVotes.push("sell");
-    else oscVotes.push("neutral");
-  }
-  if (williamsR !== null) {
-    if (williamsR < -80) oscVotes.push("buy");
-    else if (williamsR > -20) oscVotes.push("sell");
-    else oscVotes.push("neutral");
+    trendRawVotes.push(macdHist > 0 ? "buy" : macdHist < 0 ? "sell" : "neutral");
   }
   if (ichiBias !== "neutral") {
-    oscVotes.push(ichiBias === "bullish" ? "buy" : "sell");
+    trendRawVotes.push(ichiBias === "bullish" ? "buy" : "sell");
+  }
+  const trendScore =
+    trendRawVotes.length > 0
+      ? Math.round(
+          ((trendRawVotes.filter((v) => v === "buy").length -
+            trendRawVotes.filter((v) => v === "sell").length) /
+            trendRawVotes.length) *
+            100
+        )
+      : 0;
+
+  // Mean-reversion oscillator bucket (RSI, Stoch, CCI, Williams %R)
+  const revVotes: SignalVote[] = [];
+  if (rsi14 !== null) {
+    if (rsi14 < 35) revVotes.push("buy");
+    else if (rsi14 > 65) revVotes.push("sell");
+    else revVotes.push("neutral");
+  }
+  if (stochK !== null) {
+    if (stochK < 25) revVotes.push("buy");
+    else if (stochK > 75) revVotes.push("sell");
+    else revVotes.push("neutral");
+  }
+  if (cci20 !== null) {
+    if (cci20 < -100) revVotes.push("buy");
+    else if (cci20 > 100) revVotes.push("sell");
+    else revVotes.push("neutral");
+  }
+  if (williamsR !== null) {
+    if (williamsR < -80) revVotes.push("buy");
+    else if (williamsR > -20) revVotes.push("sell");
+    else revVotes.push("neutral");
+  }
+  const revScore =
+    revVotes.length > 0
+      ? Math.round(
+          ((revVotes.filter((v) => v === "buy").length -
+            revVotes.filter((v) => v === "sell").length) /
+            revVotes.length) *
+            100
+        )
+      : 0;
+
+  // Momentum direction score (in trends, RSI > 55 & MACD > 0 confirm momentum rather than signaling "sell")
+  let momentumScore = 0;
+  let momParts = 0;
+  if (rsi14 !== null) {
+    momentumScore += Math.max(-100, Math.min(100, (rsi14 - 50) * 3.2));
+    momParts += 1;
+  }
+  if (macdHist !== null) {
+    const normMacd = (macdHist / Math.max(last.close * 0.002, 1e-6)) * 50;
+    momentumScore += Math.max(-100, Math.min(100, normMacd));
+    momParts += 1;
+  }
+  if (obvTrend !== "flat") {
+    momentumScore += obvTrend === "rising" ? 50 : -50;
+    momParts += 1;
+  }
+  momentumScore = momParts > 0 ? Math.round(momentumScore / momParts) : 0;
+
+  // Volume confirmation: latest closed bar vs prior 20-bar average volume
+  const volWindow = bars.slice(Math.max(0, bars.length - 21), bars.length - 1);
+  const avgVol =
+    volWindow.length > 0
+      ? volWindow.reduce((sum, b) => sum + b.volume, 0) / volWindow.length
+      : 0;
+  const volumeRatio =
+    avgVol > 0 ? round(last.volume / avgVol, 2) : 1;
+  const volumeConfirmed = avgVol <= 0 || volumeRatio >= 0.75;
+
+  // Regime-aware combination:
+  // - Trending (ADX >= 22): trend + momentum (suppress counter-trend oversold/overbought flips!)
+  // - Volatility squeeze: dampen conviction until breakout confirms
+  // - Ranging (ADX < 20): fade extremes using mean-reversion oscillators
+  let scoringMode: "trend_following" | "mean_reversion" | "neutral_chop" = "neutral_chop";
+  let score = 0;
+  if (regime === "trending_up" || regime === "trending_down") {
+    scoringMode = "trend_following";
+    score = Math.round(trendScore * 0.65 + momentumScore * 0.35);
+    // Avoid chasing extreme parabolic blow-off (RSI > 82 or < 18)
+    if (rsi14 !== null && score > 0 && rsi14 > 80) score = Math.round(score * 0.6);
+    if (rsi14 !== null && score < 0 && rsi14 < 20) score = Math.round(score * 0.6);
+  } else if (regime === "volatility_squeeze") {
+    scoringMode = "neutral_chop";
+    score = Math.round((trendScore * 0.4 + momentumScore * 0.25) * 0.65);
+  } else {
+    scoringMode = "mean_reversion";
+    score = Math.round(revScore * 0.65 + trendScore * 0.35);
   }
 
+  // Thin-volume dampening reduces false breakouts
+  if (!volumeConfirmed && Math.abs(score) > 10) {
+    score = Math.round(score * 0.75);
+  }
+
+  const oscVotes: SignalVote[] = [
+    ...revVotes,
+    ...(macdHist !== null
+      ? [macdHist > 0 ? "buy" : macdHist < 0 ? "sell" : "neutral"]
+      : []),
+    ...(ichiBias !== "neutral"
+      ? [ichiBias === "bullish" ? "buy" : "sell"]
+      : []),
+  ] as SignalVote[];
   const allVotes = [...maVotes, ...oscVotes];
   const buyVotes = allVotes.filter((v) => v === "buy").length;
   const sellVotes = allVotes.filter((v) => v === "sell").length;
   const neutralVotes = allVotes.filter((v) => v === "neutral").length;
-  const score =
-    allVotes.length > 0
-      ? Math.round(((buyVotes - sellVotes) / allVotes.length) * 100)
-      : 0;
 
   return {
     lastPrice: round(last.close),
@@ -703,6 +786,11 @@ export function computeIndicatorSummary(bars: OhlcvBar[]): IndicatorSummaryRepor
       sellVotes,
       movingAverages: votesToRating(maVotes),
       oscillators: votesToRating(oscVotes),
+      trendScore,
+      momentumScore,
+      volumeRatio,
+      volumeConfirmed,
+      scoringMode,
     },
   };
 }

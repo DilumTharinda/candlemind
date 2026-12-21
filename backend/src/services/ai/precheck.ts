@@ -136,7 +136,7 @@ export async function findFreshCachedPrediction(
     return {
       ...mapped,
       cached: true,
-      precheck_reason: `Reused recent analysis (${ageMinutes}m ago) — market price, candle, verdict, and top news have not materially changed (FR-25 token saver).`,
+      precheck_reason: `Reused recent analysis (${ageMinutes}m ago) — market price, candle, verdict, and top news have not materially changed.`,
     };
   } catch {
     return null;

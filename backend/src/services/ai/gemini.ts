@@ -43,7 +43,7 @@ export const AI_MODEL_CATALOG: AiModelOption[] = [
     tier: "Free-Tier Recommended",
     speed: "Fastest",
     description:
-      "Default model. Low latency and ideal for free-tier quotas with crisp plain-English synthesis.",
+      "Default model. Low latency and ideal for free-tier quotas with clear, structured market synthesis.",
   },
   {
     id: "gemini-3.5-flash",

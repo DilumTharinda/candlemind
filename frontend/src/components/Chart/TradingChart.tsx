@@ -124,6 +124,7 @@ import type { LiveCandleTick } from "../../lib/exchangeWs";
 import {
   AiPredictionOverlay,
   findPredictionAnchorIndex,
+  resolveEffectiveTargets,
   type PredictionOverlayData,
 } from "./AiPredictionOverlay";
 import {
@@ -1108,6 +1109,7 @@ export function TradingChart({
       const volSeries = chart.addSeries(HistogramSeries, {
         priceFormat: { type: "volume" },
         priceScaleId: "volume",
+        priceLineVisible: false,
       });
       chart.priceScale("volume").applyOptions({
         scaleMargins: { top: 0.82, bottom: 0 },
@@ -1318,11 +1320,12 @@ export function TradingChart({
     }
 
     // Invisible 2-point bounds series so Lightweight Charts autoScale ALWAYS fits Entry, SL, TP1, TP2 with generous top & bottom margin (below top-right Manual/AI controls)
+    const effectiveTargets = resolveEffectiveTargets(predictionOverlay);
     if (chart && candles.length >= 2) {
       const prices = [
         predictionOverlay.entry,
         ...(predictionOverlay.stopLoss !== null ? [predictionOverlay.stopLoss] : []),
-        ...predictionOverlay.targets.map((t) => t.price),
+        ...effectiveTargets.map((t) => t.price),
       ];
       const minP = Math.min(...prices);
       const maxP = Math.max(...prices);
@@ -1379,7 +1382,7 @@ export function TradingChart({
       );
     }
 
-    predictionOverlay.targets.forEach((t, idx) => {
+    effectiveTargets.forEach((t, idx) => {
       predictionLinesRef.current.push(
         series.createPriceLine({
           price: t.price,

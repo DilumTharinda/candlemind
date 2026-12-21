@@ -79,7 +79,7 @@ export function DashboardPage() {
             —
           </p>
           <p className="mt-1 truncate text-[11px] text-ink-muted sm:text-xs">
-            Track record in Phase 9
+            View full history in Track Record
           </p>
         </div>
 
@@ -116,7 +116,7 @@ export function DashboardPage() {
             None yet
           </p>
           <p className="mt-1 truncate text-[11px] text-ink-muted sm:text-xs">
-            Read-only linking in Phase 10
+            Coming soon · Read-only linking
           </p>
         </div>
       </section>
@@ -367,7 +367,7 @@ export function DashboardPage() {
             </p>
           </div>
           <span className="rounded-full border border-subtle bg-surface-muted px-2.5 py-1 text-[11px] font-medium text-ink-secondary">
-            Phase 10
+            Coming Soon
           </span>
         </div>
 

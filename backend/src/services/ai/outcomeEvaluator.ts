@@ -345,7 +345,7 @@ export async function generatePostOutcomeAiReview(params: {
     const { chat } = await callGeminiAnalystChat({
       apiKey: params.env.GEMINI_API_KEY,
       model,
-      systemPrompt: `You are CandleMind's Post-Trade Review Coach (FR-24). A prediction hit its stop-loss. Write a short, honest, beginner-friendly plain-English review (2 short paragraphs) explaining what actually happened in price action versus the original prediction, and one practical risk-management takeaway. Cite ONLY the numbers provided. Return ONLY valid JSON: { "reply": string }`,
+      systemPrompt: `You are CandleMind's Post-Trade Review Analyst. A prediction hit its stop-loss. Write a concise, objective post-trade review (2 short paragraphs) explaining what actually happened in price action versus the original prediction, and one practical risk-management takeaway. Cite ONLY the numbers provided. Return ONLY valid JSON: { "reply": string }`,
       history: [],
       userMessage: JSON.stringify({
         symbol: params.symbol,
@@ -396,6 +396,7 @@ interface JoinedPredictionRow {
     chart_tools?: PredictionDto["chart_tools"];
     sources_used?: PredictionDto["sources_used"];
     agent_steps?: PredictionDto["agent_steps"];
+    targets?: PredictionTargetDto[];
   } | null;
   agent_steps?: PredictionDto["agent_steps"] | null;
   created_at: string;
@@ -434,7 +435,12 @@ const DISCLAIMER =
   "AI-assisted technical & market synthesis for decision support only — not financial advice. CandleMind never places trades.";
 
 function mapToTrackRecordEntry(row: JoinedPredictionRow): TrackRecordEntryDto {
-  const targets: TrackRecordTargetDto[] = (row.prediction_targets ?? [])
+  const entryPrice = Number(row.entry_price);
+  const stopLoss = row.stop_loss !== null ? Number(row.stop_loss) : null;
+  const riskReward = row.risk_reward !== null ? Number(row.risk_reward) : null;
+  const direction = (row.direction as PredictionDto["direction"]) || "no_trade";
+
+  let targets: TrackRecordTargetDto[] = (row.prediction_targets ?? [])
     .slice()
     .sort((a, b) => a.target_index - b.target_index)
     .map((t) => ({
@@ -444,7 +450,44 @@ function mapToTrackRecordEntry(row: JoinedPredictionRow): TrackRecordEntryDto {
       risk_reward: Number(t.risk_reward),
       hit: Boolean(t.hit),
       hit_at: t.hit_at ?? null,
-    }));
+    }))
+    .filter((t) => Number.isFinite(t.price) && t.price > 0);
+
+  if (targets.length === 0 && Array.isArray(row.signals_snapshot?.targets)) {
+    targets = row.signals_snapshot.targets
+      .slice()
+      .sort((a, b) => a.target_index - b.target_index)
+      .map((t) => ({
+        target_index: t.target_index,
+        label: t.label,
+        price: Number(t.price),
+        risk_reward: Number(t.risk_reward),
+        hit: false,
+        hit_at: null,
+      }))
+      .filter((t) => Number.isFinite(t.price) && t.price > 0);
+  }
+
+  if (
+    targets.length === 0 &&
+    (direction === "long" || direction === "short") &&
+    Number.isFinite(entryPrice) &&
+    stopLoss !== null &&
+    Number.isFinite(stopLoss)
+  ) {
+    const risk = Math.abs(entryPrice - stopLoss);
+    if (risk > 0) {
+      const rr1 = riskReward !== null && riskReward > 0 ? riskReward : 2;
+      const rr2 = Math.max(3, Number((rr1 + 1).toFixed(2)));
+      const dir = direction === "long" ? 1 : -1;
+      const p1 = Math.max(0.000001, Number((entryPrice + dir * risk * rr1).toFixed(6)));
+      const p2 = Math.max(0.000001, Number((entryPrice + dir * risk * rr2).toFixed(6)));
+      targets = [
+        { target_index: 1, label: "TP1 (Conservative)", price: p1, risk_reward: Number(rr1.toFixed(2)), hit: false, hit_at: null },
+        { target_index: 2, label: "TP2 (Extended)", price: p2, risk_reward: rr2, hit: false, hit_at: null },
+      ];
+    }
+  }
 
   const rawOutcome = Array.isArray(row.prediction_outcomes)
     ? (row.prediction_outcomes[0] ?? null)

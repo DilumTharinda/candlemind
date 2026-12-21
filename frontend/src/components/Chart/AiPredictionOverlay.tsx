@@ -39,6 +39,50 @@ export interface PredictionOverlayData {
 }
 
 /**
+ * Normalizes prediction targets and synthesizes fallback TP1 (2R) / TP2 (3R) levels
+ * when a saved long/short prediction is missing persisted target rows.
+ */
+export function resolveEffectiveTargets(
+  overlay: PredictionOverlayData
+): Array<{ label: string; price: number; risk_reward: number }> {
+  const valid = (overlay.targets ?? [])
+    .map((t) => ({
+      label: t.label,
+      price: Number(t.price),
+      risk_reward: Number(t.risk_reward),
+    }))
+    .filter((t) => Number.isFinite(t.price) && t.price > 0);
+
+  if (valid.length > 0) return valid;
+
+  if (
+    (overlay.direction === "long" || overlay.direction === "short") &&
+    overlay.stopLoss !== null &&
+    Number.isFinite(overlay.stopLoss) &&
+    Number.isFinite(overlay.entry)
+  ) {
+    const risk = Math.abs(overlay.entry - overlay.stopLoss);
+    if (risk > 0) {
+      const dir = overlay.direction === "long" ? 1 : -1;
+      return [
+        {
+          label: "TP1 (Conservative)",
+          price: Math.max(0.000001, overlay.entry + dir * risk * 2),
+          risk_reward: 2,
+        },
+        {
+          label: "TP2 (Extended)",
+          price: Math.max(0.000001, overlay.entry + dir * risk * 3),
+          risk_reward: 3,
+        },
+      ];
+    }
+  }
+
+  return [];
+}
+
+/**
  * Finds the exact candle index where a prediction originated so the prediction
  * footprint stays locked on that bar even as new candles form to the right.
  */
@@ -195,8 +239,9 @@ export function AiPredictionOverlay({
     overlay.stopLoss !== null
       ? series.priceToCoordinate(overlay.stopLoss)
       : null;
-  const tp1 = overlay.targets[0] ?? null;
-  const tp2 = overlay.targets[1] ?? null;
+  const effectiveTargets = resolveEffectiveTargets(overlay);
+  const tp1 = effectiveTargets[0] ?? null;
+  const tp2 = effectiveTargets[1] ?? null;
   const tp1Y = tp1 ? series.priceToCoordinate(tp1.price) : null;
   const tp2Y = tp2 ? series.priceToCoordinate(tp2.price) : null;
 

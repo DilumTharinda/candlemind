@@ -274,7 +274,7 @@ export function PredictionPanel({
             </h2>
             <Link
               to="/settings"
-              title="Switch active AI model in Settings (FR-22)"
+              title="Switch active AI model in Settings"
               className="shrink-0 rounded bg-brand/15 px-1.5 py-0.5 text-[10px] font-semibold text-brand-text hover:bg-brand/25"
             >
               {activeModel ? activeModel.replace(/^gemini-/, "G-") : "Gemini"}
@@ -383,7 +383,7 @@ export function PredictionPanel({
           <div className="border-b border-subtle bg-surface-muted/30 px-4 py-3 space-y-2.5">
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="whitespace-nowrap font-medium text-ink-secondary">
-                Min Risk/Reward (FR-15)
+                Min Risk/Reward
               </span>
               <div className="flex items-center gap-1">
                 {[1.5, 2.0, 2.5, 3.0].map((rr) => (
@@ -436,9 +436,9 @@ export function PredictionPanel({
                   Grounded AI Trade Analysis
                 </p>
                 <p className="mt-1.5 text-xs leading-relaxed text-ink-secondary">
-                  Combines live Phase 5 technical indicators, SMC order blocks,
-                  multi-timeframe alignment, and Phase 6 news sentiment into a
-                  plain-English setup with verified Entry, Stop-Loss, and
+                  Combines live technical indicators, SMC structure,
+                  multi-timeframe alignment, and market news sentiment into a
+                  clear trade thesis with verified Entry, Stop-Loss, and
                   Targets.
                 </p>
               </div>
@@ -450,7 +450,7 @@ export function PredictionPanel({
                   <div className="flex items-start justify-between gap-2 rounded-xl border border-sky-500/35 bg-sky-500/10 px-3 py-2 text-[11px] text-sky-700 dark:text-sky-300">
                     <div className="min-w-0">
                       <p className="font-bold uppercase tracking-wide text-[10px]">
-                        FR-25 Cached · 0 Tokens Used
+                        Cached · Recent Analysis
                       </p>
                       <p className="mt-0.5 leading-snug">
                         {prediction.precheck_reason ??
@@ -498,7 +498,19 @@ export function PredictionPanel({
                   </h3>
 
                   <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
-                    <span>Model: {prediction.model_used}</span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span>Model: {prediction.model_used}</span>
+                      {prediction.engine_version && (
+                        <span className="rounded bg-surface-muted px-1.5 py-0.5 font-mono text-[9px] font-semibold text-ink-secondary">
+                          {prediction.engine_version}
+                        </span>
+                      )}
+                      {prediction.scoring_mode && (
+                        <span className="rounded bg-brand/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-brand-text">
+                          {prediction.scoring_mode.replace("_", " ")}
+                        </span>
+                      )}
+                    </div>
                     <div className="flex items-center gap-1.5">
                       {prediction.direction !== "no_trade" && (
                         <button
@@ -523,7 +535,7 @@ export function PredictionPanel({
                               setWatchSavedId(prediction.id);
                               window.setTimeout(() => setWatchSavedId(null), 2500);
                             }}
-                            title="Create SL & TP1 proximity alerts (FR-44)"
+                            title="Create SL & TP1 proximity alerts"
                             className="rounded-md border border-subtle bg-surface px-2 py-0.5 text-[11px] font-semibold text-ink-secondary hover:border-brand/50 hover:text-ink"
                           >
                             {watchSavedId === prediction.id
@@ -602,9 +614,69 @@ export function PredictionPanel({
                   </p>
                 )}
 
+                {/* Phase D: Model Cold Warning Guard */}
+                {prediction.model_health?.status === "cold" &&
+                  prediction.model_health.warning && (
+                    <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-300">
+                      <p className="text-[10px] font-bold uppercase tracking-wide">
+                        ⚠ Model Health: Cold Streak Guard
+                      </p>
+                      <p className="mt-1 leading-relaxed">
+                        {prediction.model_health.warning}
+                      </p>
+                    </div>
+                  )}
+
+                {/* Phase C: Retest Entry Zone, Time Horizon & Scenario Framing */}
+                {(prediction.entry_zone || prediction.time_horizon_hours || prediction.scenario) && (
+                  <div className="rounded-xl border border-subtle bg-surface p-3 text-[11px] space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                        Trade Plan &amp; Horizon
+                      </p>
+                      {prediction.time_horizon_hours && (
+                        <span className="rounded bg-surface-muted px-2 py-0.5 font-mono text-[10px] font-semibold text-ink-secondary">
+                          Horizon: ~{prediction.time_horizon_hours}h
+                        </span>
+                      )}
+                    </div>
+                    {prediction.entry_zone && (
+                      <div className="flex flex-wrap items-center justify-between gap-1 rounded-lg bg-surface-muted/40 px-2.5 py-1.5">
+                        <span className="font-semibold text-ink">
+                          {prediction.entry_zone.mode === "wait_for_retest"
+                            ? "Wait for Retest Zone"
+                            : "Entry Zone (Near Market)"}
+                        </span>
+                        <span className="font-mono font-bold text-brand-text">
+                          ${fmtPrice(prediction.entry_zone.low)} – ${fmtPrice(prediction.entry_zone.high)}
+                        </span>
+                        <p className="w-full text-[10px] text-ink-muted">
+                          {prediction.entry_zone.basis}
+                        </p>
+                      </div>
+                    )}
+                    {prediction.scenario && (
+                      <div className="space-y-1 text-[11px] text-ink-secondary leading-snug">
+                        <p>
+                          <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                            Base case:
+                          </span>{" "}
+                          {prediction.scenario.baseCase}
+                        </p>
+                        <p>
+                          <span className="font-semibold text-rose-500">
+                            Invalidation:
+                          </span>{" "}
+                          {prediction.scenario.invalidationCase}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <div className="rounded-xl border border-subtle bg-surface p-3.5">
                   <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
-                    Plain-English Analysis
+                    Market Analysis &amp; Rationale
                   </p>
                   <div className="mt-2 space-y-2.5 text-xs leading-relaxed text-ink-secondary">
                     {prediction.explanation
@@ -624,7 +696,7 @@ export function PredictionPanel({
                   <div className="rounded-xl border border-subtle bg-surface p-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
-                        Multi-Timeframe Agreement (FR-18)
+                        Multi-Timeframe Agreement
                       </p>
                       <span
                         className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase ${
@@ -742,6 +814,17 @@ export function PredictionPanel({
                                 <span className="rounded bg-surface px-1.5 py-0.5 text-[9px] font-bold uppercase text-ink-muted">
                                   {src.category.replace("_", " ")}
                                 </span>
+                                {src.dataQuality && (
+                                  <span
+                                    className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${
+                                      src.dataQuality === "measured"
+                                        ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                                        : "bg-sky-500/15 text-sky-600 dark:text-sky-400"
+                                    }`}
+                                  >
+                                    {src.dataQuality}
+                                  </span>
+                                )}
                               </div>
                               <p className="mt-0.5 text-ink-secondary leading-snug">
                                 {src.detail}
@@ -760,6 +843,22 @@ export function PredictionPanel({
                           </div>
                         ))}
                       </div>
+                    </div>
+                  )}
+
+                {prediction.why_this_might_fail &&
+                  prediction.why_this_might_fail.length > 0 && (
+                    <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+                        Why This Might Fail
+                      </p>
+                      <ul className="mt-1.5 space-y-1 text-[11px] text-ink-secondary">
+                        {prediction.why_this_might_fail.map((item, i) => (
+                          <li key={i} className="leading-snug">
+                            • {item}
+                          </li>
+                        ))}
+                      </ul>
                     </div>
                   )}
 

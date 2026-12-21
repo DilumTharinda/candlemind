@@ -116,7 +116,7 @@ describe("Phase 7 — AI Prediction Engine MVP (FR-11 to FR-15, FR-17 to FR-21)"
     expect(result.status).toBe("skipped_low_rr");
     expect(result.stop_loss).toBeNull();
     expect(result.targets).toHaveLength(0);
-    expect(result.no_trade_reason).toContain("FR-15");
+    expect(result.no_trade_reason).toContain("Risk/Reward gate");
   });
 
   it("rejects unauthenticated requests to POST /api/v1/predictions/analyze", async () => {

@@ -84,7 +84,7 @@ export function evaluateMtfAgreement(
     const breakdown = timeframes
       .map((t) => `${t.timeframe}: ${t.bias}`)
       .join(", ");
-    warning = `Multi-timeframe disagreement (${breakdown}) — signals lack full alignment across timeframes (FR-18).`;
+    warning = `Multi-timeframe disagreement (${breakdown}) — signals lack full alignment across timeframes.`;
   }
 
   return {
@@ -265,7 +265,7 @@ export function buildMultiAgentBriefs(params: {
   // 4. Risk Manager (FR-15, FR-18, FR-19)
   if (signals.indicators.regime.highVolatilityWarning) {
     elevatedRiskWarnings.push(
-      `High volatility warning (FR-19): ATR is ${signals.indicators.regime.atrPercent ?? "elevated"}% — wider stop-loss buffers and smaller position sizing recommended.`
+      `High volatility warning: ATR is ${signals.indicators.regime.atrPercent ?? "elevated"}% — wider stop-loss buffers and smaller position sizing recommended.`
     );
   }
   if (signals.indicators.regime.squeeze) {
@@ -296,14 +296,14 @@ export function buildMultiAgentBriefs(params: {
   const isApproved = deterministic.direction !== "no_trade";
   const riskHighlights: string[] = [
     `Composite 5-pillar score: ${deterministic.compositeScore > 0 ? "+" : ""}${deterministic.compositeScore}/100 (Confidence: ${deterministic.confidence}%)`,
-    `Min R:R threshold (FR-15): ${minRiskReward}:1`,
+    `Min R:R threshold: ${minRiskReward}:1`,
     isApproved
       ? `Approved ${deterministic.direction.toUpperCase()} setup · TP1 ${setup.riskReward1}:1 · TP2 ${setup.riskReward2}:1`
       : `Rejected / No Trade: ${deterministic.noTradeReason ?? "Insufficient conviction or R:R"}`,
   ];
   if (elevatedRiskWarnings.length > 0) {
     riskHighlights.push(
-      `${elevatedRiskWarnings.length} elevated-risk flag(s) attached (FR-19).`
+      `${elevatedRiskWarnings.length} elevated-risk flag(s) attached.`
     );
   }
 
@@ -355,11 +355,11 @@ export function appendWriterAgentStep(
           ? "bearish"
           : "neutral",
     score: confidence,
-    summary: `Synthesized all 4 specialist briefs into a plain-English report using ${modelUsed}.`,
+    summary: `Synthesized all 4 specialist briefs into an executive market report using ${modelUsed}.`,
     highlights: [
       `Final headline: ${headline}`,
       `Verdict locked to ${direction.toUpperCase()} (${confidence}% confidence)`,
-      "Included plain-English definitions & NFR-7 disclaimer",
+      "Included clear metric context & risk disclaimer",
     ],
   };
 

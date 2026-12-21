@@ -69,27 +69,31 @@ export function ScreenerPage() {
     null
   );
 
-  const loadScreener = useCallback(async () => {
-    if (!accessToken) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetchBestCoinsScreener(accessToken, {
-        market,
-        timeframe,
-        minRiskReward,
-      });
-      setData(res);
-    } catch (err) {
-      setError(
-        err instanceof ApiError
-          ? err.message
-          : "Unable to screen markets right now. Please try again."
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [accessToken, market, timeframe, minRiskReward]);
+  const loadScreener = useCallback(
+    async (forceRefresh = false) => {
+      if (!accessToken) return;
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await fetchBestCoinsScreener(accessToken, {
+          market,
+          timeframe,
+          minRiskReward,
+          forceRefresh,
+        });
+        setData(res);
+      } catch (err) {
+        setError(
+          err instanceof ApiError
+            ? err.message
+            : "Unable to screen markets right now. Please try again."
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    [accessToken, market, timeframe, minRiskReward]
+  );
 
   useEffect(() => {
     void loadScreener();
@@ -144,8 +148,8 @@ export function ScreenerPage() {
                 <h1 className="text-xl font-bold text-ink sm:text-2xl">
                   Best Coins to Trade Screener
                 </h1>
-                <span className="rounded-full border border-brand/40 bg-brand/10 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-brand-text">
-                  FR-16 · FR-17
+                <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-emerald-600 dark:text-emerald-400">
+                  Synced with AI Engine v2
                 </span>
               </div>
               <p className="mt-1 text-xs text-ink-secondary sm:text-sm">
@@ -238,10 +242,10 @@ export function ScreenerPage() {
             <button
               type="button"
               disabled={loading}
-              onClick={() => void loadScreener()}
+              onClick={() => void loadScreener(true)}
               className="ml-auto rounded-lg bg-brand px-3.5 py-1.5 text-xs font-bold text-brand-fg transition hover:bg-brand-hover disabled:opacity-60"
             >
-              {loading ? "Scanning..." : "↻ Refresh Scan"}
+              {loading ? "Scanning..." : "↻ Force Refresh"}
             </button>
           </div>
         </section>
@@ -330,7 +334,9 @@ export function ScreenerPage() {
                 Top Trade Candidates ({data.top_picks.length})
               </h2>
               <span className="text-[11px] text-ink-muted">
-                Scanned {data.scanned_count} assets ·{" "}
+                Scanned {data.scanned_count} assets
+                {data.benchmark_symbol ? ` vs ${data.benchmark_symbol}` : ""}
+                {data.cached ? " · Cached (3m)" : ""} ·{" "}
                 {new Date(data.scanned_at).toLocaleTimeString()}
               </span>
             </div>
@@ -423,6 +429,56 @@ export function ScreenerPage() {
                         </div>
                       )}
 
+                      {/* v2 Accuracy Metrics: Quality, Relative Strength, Volume & Mode */}
+                      <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[10px]">
+                        {typeof pick.setup_quality === "number" && (
+                          <span className="rounded border border-brand/40 bg-brand/10 px-1.5 py-0.5 font-mono font-bold text-brand-text">
+                            Q {pick.setup_quality}/100
+                          </span>
+                        )}
+                        {pick.scoring_mode && (
+                          <span className="rounded bg-surface-muted px-1.5 py-0.5 font-semibold uppercase text-ink-secondary">
+                            {pick.scoring_mode.replace("_", " ")}
+                          </span>
+                        )}
+                        {typeof pick.relative_strength_pct === "number" && (
+                          <span
+                            className={`rounded px-1.5 py-0.5 font-mono font-semibold ${
+                              pick.relative_strength_pct >= 0
+                                ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                                : "bg-rose-500/10 text-rose-500"
+                            }`}
+                          >
+                            RS {pick.relative_strength_pct >= 0 ? "+" : ""}
+                            {pick.relative_strength_pct}%
+                          </span>
+                        )}
+                        {typeof pick.volume_ratio === "number" && (
+                          <span className="rounded bg-surface-muted px-1.5 py-0.5 font-mono text-ink-muted">
+                            Vol {pick.volume_ratio}x
+                          </span>
+                        )}
+                        {pick.time_horizon_hours && (
+                          <span className="rounded bg-surface-muted px-1.5 py-0.5 font-mono text-ink-muted">
+                            ~{pick.time_horizon_hours}h
+                          </span>
+                        )}
+                      </div>
+
+                      {pick.entry_zone && (
+                        <p className="mt-2 rounded-md bg-surface-muted/40 px-2 py-1 text-[10px] text-ink-secondary">
+                          <span className="font-semibold text-ink">
+                            {pick.entry_zone.mode === "wait_for_retest"
+                              ? "Wait for Retest:"
+                              : "Entry Zone:"}
+                          </span>{" "}
+                          <span className="font-mono">
+                            ${fmtPrice(pick.entry_zone.low)}–$
+                            {fmtPrice(pick.entry_zone.high)}
+                          </span>
+                        </p>
+                      )}
+
                       <div className="mt-3 grid grid-cols-3 gap-2 rounded-lg bg-surface-muted/50 p-2.5 text-[11px]">
                         <div>
                           <p className="text-[9px] font-semibold uppercase text-ink-muted">
@@ -473,11 +529,87 @@ export function ScreenerPage() {
           </section>
         )}
 
-        {/* Filtered / Not Selected Assets (FR-17) */}
+        {/* Tier 2: Watchlist / Breakout Pending */}
+        {data && data.watchlist && data.watchlist.length > 0 && (
+          <section className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-ink">
+                Watchlist · Breakout Pending ({data.watchlist.length})
+              </h2>
+              <span className="text-[11px] text-ink-muted">
+                Strong directional score waiting for trigger confirmation
+              </span>
+            </div>
+            <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+              {data.watchlist.map((item) => (
+                <div
+                  key={item.symbol}
+                  className="flex flex-col justify-between gap-2.5 rounded-xl border border-amber-500/35 bg-amber-500/5 p-4"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-bold text-ink">
+                          {item.symbol}
+                        </span>
+                        <span className="rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-600 dark:text-amber-300">
+                          Watchlist
+                        </span>
+                        <span className="font-mono text-xs text-ink-muted">
+                          ${fmtPrice(item.price)}
+                        </span>
+                        {typeof item.setup_quality === "number" && (
+                          <span className="rounded bg-surface px-1.5 py-0.5 font-mono text-[10px] font-bold text-brand-text">
+                            Q {item.setup_quality}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1 text-[11px] text-ink-secondary">
+                        Score{" "}
+                        <span className="font-mono font-bold text-ink">
+                          {item.composite_score > 0 ? "+" : ""}
+                          {item.composite_score}/100
+                        </span>{" "}
+                        · {item.market_structure} · Vol{" "}
+                        {item.volume_ratio ?? "—"}x
+                        {typeof item.relative_strength_pct === "number"
+                          ? ` · RS ${item.relative_strength_pct >= 0 ? "+" : ""}${item.relative_strength_pct}%`
+                          : ""}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void openWhyNot(item.symbol, item.market)}
+                        className="rounded-lg border border-brand/40 bg-surface px-2.5 py-1 text-[11px] font-semibold text-brand-text hover:bg-brand/10"
+                      >
+                        Why Not?
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openInAiChart(item)}
+                        className="rounded-lg border border-subtle bg-surface px-2.5 py-1 text-[11px] font-semibold text-ink-secondary hover:text-ink"
+                      >
+                        Chart →
+                      </button>
+                    </div>
+                  </div>
+                  {item.trigger_condition && (
+                    <p className="rounded-lg border border-amber-500/30 bg-surface/80 px-2.5 py-1.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                      ⚡ Trigger: {item.trigger_condition}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Tier 3: Filtered / Not Selected Assets (FR-17) */}
         {data && data.not_selected.length > 0 && (
           <section className="space-y-3">
             <h2 className="text-base font-bold text-ink">
-              Filtered / Not Selected ({data.not_selected.length})
+              Avoid / Filtered ({data.not_selected.length})
             </h2>
             <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
               {data.not_selected.map((item) => (
@@ -568,7 +700,7 @@ export function ScreenerPage() {
                   Why Not? Breakdown {whyNotResult ? `· ${whyNotResult.symbol}` : ""}
                 </h3>
                 <p className="text-[11px] text-ink-muted">
-                  FR-17 plain-English explanation grounded in live data
+                  Detailed rationale based on live market data
                 </p>
               </div>
               <button

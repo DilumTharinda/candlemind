@@ -22,7 +22,7 @@ const FALLBACK_AI_MODELS: AiModelOption[] = [
     tier: "Free-Tier Recommended",
     speed: "Fastest",
     description:
-      "Default model. Low latency and ideal for free-tier quotas with crisp plain-English synthesis.",
+      "Default model. Low latency and ideal for free-tier quotas with clear, structured market synthesis.",
   },
   {
     id: "gemini-3.5-flash",
@@ -272,8 +272,8 @@ export function SettingsPage() {
               </h2>
               <p className="mt-1 text-xs text-ink-secondary">
                 Choose the active Gemini model used for predictions, chat
-                follow-ups, and Screener &ldquo;Why Not?&rdquo; explanations
-                (FR-22). Only one model runs per analysis.
+                follow-ups, and Screener &ldquo;Why Not?&rdquo; analysis. Only
+                one model runs per request.
               </p>
             </div>
             <span className="rounded-full border border-brand/40 bg-brand/10 px-2.5 py-0.5 text-[10px] font-semibold text-brand-text">
@@ -317,7 +317,7 @@ export function SettingsPage() {
           <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-subtle pt-4">
             <div>
               <p className="text-xs font-semibold text-ink">
-                Default Minimum Risk/Reward (FR-15)
+                Default Minimum Risk/Reward
               </p>
               <p className="text-[11px] text-ink-secondary">
                 Setups below this ratio are automatically marked as No Trade.

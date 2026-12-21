@@ -8,6 +8,7 @@ import {
   type MarketCategory,
   type Timeframe,
 } from "../schemas/market";
+import { runLiveBacktestForSymbol } from "../services/ai/backtest";
 import {
   evaluateOpenPredictions,
   generateReviewForPrediction,
@@ -239,6 +240,9 @@ predictionsRoute.get("/best-coins", async (c) => {
   const rawMarket = c.req.query("market") || "spot";
   const rawTf = c.req.query("timeframe") || "1h";
   const rawMinRr = c.req.query("minRiskReward") ?? c.req.query("min_rr");
+  const forceRefresh =
+    c.req.query("forceRefresh") === "1" ||
+    c.req.query("forceRefresh") === "true";
 
   const marketParsed = z.enum(MARKET_CATEGORIES).safeParse(rawMarket);
   const tfParsed = z.enum(SUPPORTED_TIMEFRAMES).safeParse(rawTf);
@@ -268,6 +272,7 @@ predictionsRoute.get("/best-coins", async (c) => {
       market: marketParsed.data as MarketCategory,
       timeframe: tfParsed.data as Timeframe,
       minRiskReward,
+      forceRefresh,
       env: c.env,
     });
     return c.json(result, 200);
@@ -343,6 +348,50 @@ predictionsRoute.post("/why-not", async (c) => {
       },
       502
     );
+  }
+});
+
+// Phase A Accuracy Lab: Zero-look-ahead historical replay backtest & calibration (before /:id)
+predictionsRoute.get("/backtest", async (c) => {
+  const symbol = (c.req.query("symbol") || "BTC/USDT").toUpperCase();
+  const rawMarket = c.req.query("market") || "spot";
+  const rawTf = c.req.query("timeframe") || "1h";
+  const rawRr = c.req.query("minRiskReward") || "1.5";
+  const marketParsed = z.enum(MARKET_CATEGORIES).safeParse(rawMarket);
+  const tfParsed = z.enum(SUPPORTED_TIMEFRAMES).safeParse(rawTf);
+
+  if (!marketParsed.success || !tfParsed.success) {
+    return c.json(
+      {
+        error: {
+          code: "VALIDATION_ERROR",
+          message: "Invalid market or timeframe parameter.",
+        },
+      },
+      400
+    );
+  }
+
+  const parsedRr = Number(rawRr);
+  const minRiskReward =
+    Number.isFinite(parsedRr) && parsedRr >= 1 && parsedRr <= 5 ? parsedRr : 1.5;
+
+  try {
+    const report = await runLiveBacktestForSymbol({
+      symbol,
+      market: marketParsed.data as MarketCategory,
+      timeframe: tfParsed.data as Timeframe,
+      minRiskReward,
+    });
+    return c.json(report, 200);
+  } catch (err) {
+    const code = (err as Error & { code?: string }).code;
+    const message =
+      err instanceof Error ? err.message : "Unable to run backtest right now.";
+    if (code === "INSUFFICIENT_DATA") {
+      return c.json({ error: { code, message } }, 422);
+    }
+    return c.json({ error: { code: "BACKTEST_FAILED", message } }, 502);
   }
 });
 

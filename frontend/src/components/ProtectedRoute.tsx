@@ -1,17 +1,14 @@
 import { Navigate } from "react-router-dom";
 import type { ReactNode } from "react";
 
+import { FullScreenSessionSkeleton } from "./LoadingSkeletons";
 import { useAuth } from "../context/AuthContext";
 
 export function ProtectedRoute({ children }: { children: ReactNode }) {
   const { user, isLoading } = useAuth();
 
   if (isLoading) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-canvas text-sm text-ink-secondary">
-        Checking your session...
-      </div>
-    );
+    return <FullScreenSessionSkeleton label="Verifying your session..." />;
   }
 
   if (!user) {

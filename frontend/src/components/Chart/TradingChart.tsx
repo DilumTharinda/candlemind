@@ -20,6 +20,7 @@ import {
   createChart,
 } from "lightweight-charts";
 import {
+  memo,
   useEffect,
   useMemo,
   useRef,
@@ -214,6 +215,7 @@ interface TradingChartProps {
   onLoadMoreHistory?: () => void;
   onContextMenuPrice?: (info: { x: number; y: number; price: number | null }) => void;
   onRegisterScreenshot?: (fn: (() => string | null) | null) => void;
+  onVisibleRangeChange?: (range: { from: number; to: number } | null) => void;
 }
 
 function toHeikinAshi(candles: OhlcvCandle[]): OhlcvCandle[] {
@@ -330,6 +332,43 @@ function formatNum(value: number): string {
   return value.toFixed(6);
 }
 
+function computePriceFormat(referencePrice: number): {
+  type: "price";
+  precision: number;
+  minMove: number;
+} {
+  const abs = Math.abs(referencePrice);
+  if (!Number.isFinite(abs) || abs === 0) {
+    return { type: "price", precision: 2, minMove: 0.01 };
+  }
+  if (abs >= 100) return { type: "price", precision: 2, minMove: 0.01 };
+  if (abs >= 1) return { type: "price", precision: 3, minMove: 0.001 };
+  if (abs >= 0.01) return { type: "price", precision: 4, minMove: 0.0001 };
+  if (abs >= 0.0001) return { type: "price", precision: 6, minMove: 0.000001 };
+  return { type: "price", precision: 8, minMove: 0.00000001 };
+}
+
+function padSeriesWithLeadingWhitespace<T extends { time: number }>(
+  candles: OhlcvCandle[],
+  points: T[],
+  mapPoint: (p: T) => { time: UTCTimestamp; value: number; color?: string }
+): Array<{ time: UTCTimestamp; value?: number; color?: string }> {
+  if (points.length === 0) return [];
+  const firstPointTime = points[0].time;
+  const out: Array<{ time: UTCTimestamp; value?: number; color?: string }> = [];
+  for (const c of candles) {
+    if (c.time < firstPointTime) {
+      out.push({ time: c.time as UTCTimestamp });
+    } else {
+      break;
+    }
+  }
+  for (const p of points) {
+    out.push(mapPoint(p));
+  }
+  return out;
+}
+
 function formatVol(value: number): string {
   if (value >= 1_000_000_000) return `${(value / 1_000_000_000).toFixed(2)}B`;
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(2)}M`;
@@ -434,7 +473,7 @@ interface OscillatorSubPaneProps {
   onRemove?: (id: OscillatorIndicatorId) => void;
 }
 
-function OscillatorSubPane({
+const OscillatorSubPane = memo(function OscillatorSubPane({
   oscId,
   candles,
   settings,
@@ -466,10 +505,16 @@ function OscillatorSubPane({
       },
       rightPriceScale: { borderColor: chartColors.border },
       handleScroll: {
-        mouseWheel: true,
+        mouseWheel: false,
         pressedMouseMove: true,
         horzTouchDrag: true,
-        vertTouchDrag: window.innerWidth >= 1024,
+        vertTouchDrag: false,
+      },
+      handleScale: {
+        axisPressedMouseMove: { time: true, price: true },
+        axisDoubleClickReset: { time: true, price: true },
+        mouseWheel: false,
+        pinch: true,
       },
       localization: {
         timeFormatter: formatLocalCrosshairTime,
@@ -485,15 +530,20 @@ function OscillatorSubPane({
 
     const addSubLine = (
       points: Array<{ time: number; value: number }>,
-      color: string
+      color: string,
+      priceFormat?: { type: "price"; precision: number; minMove: number }
     ) => {
       const s = subChart.addSeries(LineSeries, {
         color,
         lineWidth: 2,
         priceLineVisible: false,
+        ...(priceFormat ? { priceFormat } : {}),
       });
       s.setData(
-        points.map((p) => ({ time: p.time as UTCTimestamp, value: p.value }))
+        padSeriesWithLeadingWhitespace(candles, points, (p) => ({
+          time: p.time as UTCTimestamp,
+          value: p.value,
+        }))
       );
       return s;
     };
@@ -521,16 +571,25 @@ function OscillatorSubPane({
         settings.macdSlow,
         settings.macdSignal
       );
-      const hist = subChart.addSeries(HistogramSeries, {});
+      const maxAbs = Math.max(
+        ...m.macd.map((p) => Math.abs(p.value)),
+        ...m.histogram.map((p) => Math.abs(p.value)),
+        0
+      );
+      const macdFmt = computePriceFormat(maxAbs > 0 ? maxAbs : 0.01);
+      const hist = subChart.addSeries(HistogramSeries, {
+        priceFormat: macdFmt,
+        priceLineVisible: false,
+      });
       hist.setData(
-        m.histogram.map((h) => ({
+        padSeriesWithLeadingWhitespace(candles, m.histogram, (h) => ({
           time: h.time as UTCTimestamp,
           value: h.value,
           color: h.color,
         }))
       );
-      addSubLine(m.macd, settings.macdColor);
-      addSubLine(m.signal, settings.macdSignalColor);
+      addSubLine(m.macd, settings.macdColor, macdFmt);
+      addSubLine(m.signal, settings.macdSignalColor, macdFmt);
     } else if (oscId === "stoch") {
       addSubLine(calcStochastic(candles, settings.stochPeriod), settings.stochColor);
     } else if (oscId === "cci") {
@@ -541,7 +600,13 @@ function OscillatorSubPane({
         settings.williamsColor
       );
     } else if (oscId === "atr") {
-      addSubLine(calcATR(candles, settings.atrPeriod), settings.atrColor);
+      const atrPts = calcATR(candles, settings.atrPeriod);
+      const maxAtr = Math.max(...atrPts.map((p) => Math.abs(p.value)), 0);
+      addSubLine(
+        atrPts,
+        settings.atrColor,
+        computePriceFormat(maxAtr > 0 ? maxAtr : 0.01)
+      );
     } else if (oscId === "adx") {
       addSubLine(calcADX(candles, settings.adxPeriod), settings.adxColor);
     } else if (oscId === "obv") {
@@ -639,7 +704,7 @@ function OscillatorSubPane({
       />
     </div>
   );
-}
+});
 
 /* ───────────────────────── Main TradingChart Component ───────────────────────── */
 
@@ -685,6 +750,7 @@ export function TradingChart({
   onLoadMoreHistory,
   onContextMenuPrice,
   onRegisterScreenshot,
+  onVisibleRangeChange,
 }: TradingChartProps) {
   const { theme } = useTheme();
   const isDark = theme === "dark";
@@ -706,9 +772,13 @@ export function TradingChart({
   predictionOverlayRef.current = predictionOverlay;
   const [hoveredCandle, setHoveredCandle] = useState<OhlcvCandle | null>(null);
   const [syncedRange, setSyncedRange] = useState<LogicalRange | null>(null);
+  const [wheelZoomActive, setWheelZoomActive] = useState(false);
   const [countdownText, setCountdownText] = useState("");
+  const overlayRafRef = useRef(0);
   const loadMoreRef = useRef(onLoadMoreHistory);
   loadMoreRef.current = onLoadMoreHistory;
+  const visibleRangeCbRef = useRef(onVisibleRangeChange);
+  visibleRangeCbRef.current = onVisibleRangeChange;
 
   // Live Countdown to Bar Close
   useEffect(() => {
@@ -769,15 +839,15 @@ export function TradingChart({
           : CrosshairMode.Normal,
       },
       handleScroll: {
-        mouseWheel: true,
+        mouseWheel: false,
         pressedMouseMove: true,
         horzTouchDrag: true,
-        vertTouchDrag: window.innerWidth >= 1024,
+        vertTouchDrag: false,
       },
       handleScale: {
         axisPressedMouseMove: { time: true, price: true },
         axisDoubleClickReset: { time: true, price: true },
-        mouseWheel: true,
+        mouseWheel: false,
         pinch: true,
       },
       rightPriceScale: {
@@ -804,22 +874,33 @@ export function TradingChart({
     mainChartRef.current = chart;
     setChartWidth(container.clientWidth);
 
+    let pendingRange: LogicalRange | null = null;
+    let rangeRafId = 0;
+
     const onVisibleChange = (range: LogicalRange | null) => {
-      setRenderTick((n) => n + 1);
-      setSyncedRange(range);
+      pendingRange = range;
       if (range && range.from < 20) {
         loadMoreRef.current?.();
       }
+      if (rangeRafId) return;
+      rangeRafId = requestAnimationFrame(() => {
+        rangeRafId = 0;
+        const r = pendingRange;
+        setRenderTick((n) => n + 1);
+        setSyncedRange(r);
+        visibleRangeCbRef.current?.(r ? { from: r.from, to: r.to } : null);
+      });
     };
     chart.timeScale().subscribeVisibleLogicalRangeChange(onVisibleChange);
 
     const onCrosshairMove = (param: { time?: unknown }) => {
       if (param.time === undefined || param.time === null) {
-        setHoveredCandle(null);
+        setHoveredCandle((prev) => (prev === null ? prev : null));
         return;
       }
-      const found = candleMapRef.current.get(Number(param.time));
-      setHoveredCandle(found ?? null);
+      const t = Number(param.time);
+      const found = candleMapRef.current.get(t) ?? null;
+      setHoveredCandle((prev) => (prev?.time === found?.time ? prev : found));
     };
     chart.subscribeCrosshairMove(onCrosshairMove);
 
@@ -830,6 +911,30 @@ export function TradingChart({
         return null;
       }
     });
+
+    const onCtrlWheelZoom = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const range = chart.timeScale().getVisibleLogicalRange();
+      if (!range) return;
+      const rect = container.getBoundingClientRect();
+      const frac = Math.max(
+        0,
+        Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width))
+      );
+      const span = Math.max(5, range.to - range.from);
+      const factor = e.deltaY > 0 ? 1.15 : 0.87;
+      const nextSpan = Math.max(10, Math.min(2500, span * factor));
+      const anchor = range.from + frac * span;
+      const nextFrom = anchor - frac * nextSpan;
+      const nextTo = nextFrom + nextSpan;
+      try {
+        chart.timeScale().setVisibleLogicalRange({ from: nextFrom, to: nextTo });
+      } catch {
+        // ignore out-of-range
+      }
+    };
+    container.addEventListener("wheel", onCtrlWheelZoom, { passive: false });
 
     const observer = new ResizeObserver((entries) => {
       for (const entry of entries) {
@@ -843,7 +948,10 @@ export function TradingChart({
     observer.observe(container);
 
     return () => {
+      if (rangeRafId) cancelAnimationFrame(rangeRafId);
+      if (overlayRafRef.current) cancelAnimationFrame(overlayRafRef.current);
       onRegisterScreenshot?.(null);
+      container.removeEventListener("wheel", onCtrlWheelZoom);
       observer.disconnect();
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(onVisibleChange);
       chart.unsubscribeCrosshairMove(onCrosshairMove);
@@ -856,6 +964,24 @@ export function TradingChart({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Toggle native smooth Lightweight Charts mouseWheel zoom when chart is focused/unlocked
+  useEffect(() => {
+    mainChartRef.current?.applyOptions({
+      handleScroll: {
+        mouseWheel: wheelZoomActive,
+        pressedMouseMove: true,
+        horzTouchDrag: true,
+        vertTouchDrag: false,
+      },
+      handleScale: {
+        axisPressedMouseMove: { time: true, price: true },
+        axisDoubleClickReset: { time: true, price: true },
+        mouseWheel: wheelZoomActive,
+        pinch: true,
+      },
+    });
+  }, [wheelZoomActive]);
 
   // Apply resizable main height smoothly
   useEffect(() => {
@@ -981,23 +1107,31 @@ export function TradingChart({
             ? toLineBreak(candles)
             : candles;
     const priceScaleId = appearance.priceScalePosition;
+    const refPrice =
+      displayCandles.length > 0
+        ? displayCandles[displayCandles.length - 1].close
+        : 100;
+    const dynamicPriceFormat = computePriceFormat(refPrice);
 
     let mainSeries: ISeriesApi<SeriesType>;
     if (chartType === "bars") {
       mainSeries = chart.addSeries(BarSeries, {
         priceScaleId,
+        priceFormat: dynamicPriceFormat,
         upColor: appearance.upColor,
         downColor: appearance.downColor,
       });
     } else if (chartType === "line") {
       mainSeries = chart.addSeries(LineSeries, {
         priceScaleId,
+        priceFormat: dynamicPriceFormat,
         color: "#f5a623",
         lineWidth: 2,
       });
     } else if (chartType === "area") {
       mainSeries = chart.addSeries(AreaSeries, {
         priceScaleId,
+        priceFormat: dynamicPriceFormat,
         lineColor: "#f5a623",
         topColor: "rgba(245, 166, 35, 0.32)",
         bottomColor: "rgba(245, 166, 35, 0.02)",
@@ -1008,6 +1142,7 @@ export function TradingChart({
         displayCandles.length > 0 ? displayCandles[0].close : 0;
       mainSeries = chart.addSeries(BaselineSeries, {
         priceScaleId,
+        priceFormat: dynamicPriceFormat,
         baseValue: { type: "price", price: basePrice },
         topLineColor: appearance.upColor,
         topFillColor1: "rgba(16, 185, 129, 0.28)",
@@ -1019,6 +1154,7 @@ export function TradingChart({
     } else if (chartType === "hollow") {
       mainSeries = chart.addSeries(CandlestickSeries, {
         priceScaleId,
+        priceFormat: dynamicPriceFormat,
         upColor: "transparent",
         downColor: appearance.downColor,
         borderUpColor: appearance.upColor,
@@ -1029,6 +1165,7 @@ export function TradingChart({
     } else {
       mainSeries = chart.addSeries(CandlestickSeries, {
         priceScaleId,
+        priceFormat: dynamicPriceFormat,
         upColor: appearance.upColor,
         downColor: appearance.downColor,
         borderUpColor: appearance.upColor,
@@ -1110,6 +1247,7 @@ export function TradingChart({
         priceFormat: { type: "volume" },
         priceScaleId: "volume",
         priceLineVisible: false,
+        lastValueVisible: false,
       });
       chart.priceScale("volume").applyOptions({
         scaleMargins: { top: 0.82, bottom: 0 },
@@ -1604,19 +1742,34 @@ export function TradingChart({
     <div className="space-y-1.5">
       <div
         className="relative overflow-hidden rounded-xl border border-subtle bg-surface"
-        onMouseMove={() => {
-          // Keep SVG overlays synced during vertical price-axis drag/zoom or horizontal pan
-          if (drawings.length > 0 || predictionOverlay || smcOverlay) {
-            requestAnimationFrame(() =>
-              setRenderTick((n) => (n + 1) % 100000)
-            );
+        onMouseDown={() => {
+          if (!wheelZoomActive) setWheelZoomActive(true);
+        }}
+        onMouseLeave={() => {
+          if (wheelZoomActive) setWheelZoomActive(false);
+        }}
+        onMouseMove={(e) => {
+          // Only sync SVG overlays during active mouse-button drag (e.g. price-axis drag), throttled to 1 rAF
+          if (
+            e.buttons !== 0 &&
+            (drawings.length > 0 || predictionOverlay || smcOverlay) &&
+            !overlayRafRef.current
+          ) {
+            overlayRafRef.current = requestAnimationFrame(() => {
+              overlayRafRef.current = 0;
+              setRenderTick((n) => (n + 1) % 100000);
+            });
           }
         }}
         onWheel={() => {
-          if (drawings.length > 0 || predictionOverlay || smcOverlay) {
-            requestAnimationFrame(() =>
-              setRenderTick((n) => (n + 1) % 100000)
-            );
+          if (
+            (drawings.length > 0 || predictionOverlay || smcOverlay) &&
+            !overlayRafRef.current
+          ) {
+            overlayRafRef.current = requestAnimationFrame(() => {
+              overlayRafRef.current = 0;
+              setRenderTick((n) => (n + 1) % 100000);
+            });
           }
         }}
         onContextMenu={(e) => {
@@ -1761,8 +1914,25 @@ export function TradingChart({
           )}
         </div>
 
-        {/* Quick Main Chart Height Controls (desktop/tablet below top-right Manual/AI Mode pill) */}
+        {/* Quick Main Chart Height & Wheel-Zoom Indicator Controls */}
         <div className="absolute right-16 top-11 z-20 hidden items-center gap-1 rounded-md border border-subtle/70 bg-surface/85 px-1.5 py-0.5 text-[10px] text-ink-muted backdrop-blur-sm sm:inline-flex">
+          <button
+            type="button"
+            onClick={() => setWheelZoomActive((v) => !v)}
+            title={
+              wheelZoomActive
+                ? "Mouse wheel zooms chart (move cursor off chart or click to scroll page)"
+                : "Click chart to enable smooth wheel zoom (or hold Ctrl + Scroll)"
+            }
+            className={`rounded px-1.5 py-0.5 font-semibold transition ${
+              wheelZoomActive
+                ? "bg-brand/15 text-brand-text"
+                : "hover:bg-surface-muted hover:text-ink"
+            }`}
+          >
+            {wheelZoomActive ? "Zoom: On" : "Scroll Page"}
+          </button>
+          <span className="text-subtle">|</span>
           <button
             type="button"
             onClick={() => onMainHeightChange(Math.max(240, mainHeight - 50))}

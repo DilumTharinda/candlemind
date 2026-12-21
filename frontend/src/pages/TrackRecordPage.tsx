@@ -2,6 +2,10 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { AppShell } from "../components/AppShell";
+import {
+  BacktestLabSkeleton,
+  TrackRecordSkeleton,
+} from "../components/LoadingSkeletons";
 import { useAuth } from "../context/AuthContext";
 import {
   ApiError,
@@ -452,10 +456,11 @@ export function TrackRecordPage() {
 
         {/* Prediction History Cards */}
         <section className="space-y-3">
+          {loading && data && (
+            <div className="screener-scan-bar h-1 w-full rounded-full" />
+          )}
           {loading && !data ? (
-            <div className="rounded-xl border border-subtle bg-surface py-12 text-center text-xs text-ink-secondary">
-              Loading prediction history...
-            </div>
+            <TrackRecordSkeleton />
           ) : !data || data.entries.length === 0 ? (
             <div className="rounded-xl border border-dashed border-subtle bg-surface p-8 text-center">
               <p className="text-sm font-semibold text-ink">
@@ -817,6 +822,14 @@ export function TrackRecordPage() {
 
           {btError && (
             <p className="mt-3 text-xs text-rose-500">{btError}</p>
+          )}
+
+          {btLoading && !btReport && (
+            <BacktestLabSkeleton symbol={btSymbol} timeframe={btTimeframe} />
+          )}
+
+          {btLoading && btReport && (
+            <div className="screener-scan-bar mt-3 h-1 w-full rounded-full" />
           )}
 
           {btReport && (

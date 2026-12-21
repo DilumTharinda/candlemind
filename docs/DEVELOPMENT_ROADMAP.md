@@ -12,6 +12,12 @@
 
 ---
 
+# Sprint 1 — Prototype Web Delivery
+
+**Sprint goal:** deliver a complete, verified, production-ready prototype web application covering authentication, multi-market charting, deterministic technical/SMC/macro signals, grounded AI predictions, screening, track record, alerts, and prototype hardening.
+
+---
+
 ## Phase 0 — Project & Infrastructure Setup *(Completed)*
 
 **Goal:** a working, empty skeleton that runs, deployed, with nothing built yet.
@@ -193,6 +199,30 @@ Tasks:
 
 Acceptance criteria:
 - [x] A prediction that has run its course shows up on `/track-record` with its real outcome, hit targets, realized R-multiple, FR-24 AI explanation on misses, and Compare on Chart actual-path overlay; users can manage and receive SL/target proximity alerts checked automatically every 15 minutes or on demand; Accuracy Engine v2, Backtest & Calibration Lab, and Screener v2 run in unified decision parity with professional user-facing copy.
+
+---
+
+## Phase 9.5 — Prototype Hardening, QA & Stabilization *(Final Phase of Sprint 1)*
+
+**Depends on:** Phases 0–9.
+**Goal:** stabilize and polish the prototype web application before Sprint 1 delivery.
+
+**Target areas:**
+- UI & responsive error fixes
+- Security audit & fixes
+- Performance optimization
+- QA testing (end-to-end & regression)
+- Codebase cleanup (unused, duplicate, and dead code removal)
+- Architecture fixes
+
+**Completed fixes & verification:**
+- _Reserved — to be updated with actual fixes and verification results after this phase is completed._
+
+---
+
+# Sprint 2 — Post-Prototype Features & Launch Readiness
+
+**Sprint goal:** expand the delivered prototype with read-only exchange monitoring, interactive AI automation checkpoints, the trading education center, and full launch readiness.
 
 ---
 

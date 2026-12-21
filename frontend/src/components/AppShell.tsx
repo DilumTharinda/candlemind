@@ -355,9 +355,9 @@ export function AppShell({
         </nav>
       )}
 
-      {/* Body: Left Icon Rail + Main Content */}
+      {/* Body: Locked Left Icon Rail + Main Content */}
       <div className="flex flex-1">
-        <aside className="hidden w-16 shrink-0 flex-col items-center gap-2 border-r border-subtle bg-rail py-4 md:flex">
+        <aside className="sticky top-14 hidden h-[calc(100vh-3.5rem)] w-16 shrink-0 flex-col items-center gap-2 overflow-y-auto border-r border-subtle bg-rail py-4 md:flex">
           {NAV_ITEMS.map((item) => {
             const isActive =
               item.to &&

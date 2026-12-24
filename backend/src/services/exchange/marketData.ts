@@ -181,6 +181,7 @@ async function fetchJsonWithFallback<T>(
           Accept: "application/json",
           "User-Agent": BROWSER_USER_AGENT,
         },
+        signal: AbortSignal.timeout(8000),
       });
       if (res.ok) {
         return (await res.json()) as T;
@@ -387,6 +388,70 @@ async function fetchGateCandles(
     .slice(-limit);
 }
 
+function mapTimeframeToMexc(tf: Timeframe): string {
+  switch (tf) {
+    case "1m":
+      return "1m";
+    case "3m":
+    case "5m":
+      return "5m";
+    case "15m":
+      return "15m";
+    case "30m":
+      return "30m";
+    case "1h":
+    case "2h":
+      return "60m";
+    case "4h":
+    case "6h":
+    case "8h":
+    case "12h":
+      return "4h";
+    case "1d":
+    case "3d":
+      return "1d";
+    case "1w":
+      return "1W";
+    case "1M":
+      return "1M";
+  }
+}
+
+async function fetchMexcCandles(
+  symbol: string,
+  timeframe: Timeframe,
+  limit: number,
+  endTime?: number
+): Promise<CandleDto[]> {
+  const mexcSym = toBinanceSymbol(symbol);
+  const interval = mapTimeframeToMexc(timeframe);
+  const mexcLimit = Math.min(limit, 1000);
+  const endParam = endTime ? `&endTime=${endTime * 1000}` : "";
+
+  const raw = await fetchJsonWithFallback<BinanceKline[]>(
+    ["https://api.mexc.com"],
+    `/api/v3/klines?symbol=${encodeURIComponent(mexcSym)}&interval=${encodeURIComponent(interval)}&limit=${mexcLimit}${endParam}`
+  );
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw new Error("MEXC returned no candles");
+  }
+  return raw
+    .map((k) => {
+      const openTimeMs = Number(k[0]);
+      return {
+        timestamp: new Date(openTimeMs).toISOString(),
+        time: Math.floor(openTimeMs / 1000),
+        open: k[1],
+        high: k[2],
+        low: k[3],
+        close: k[4],
+        volume: k[5],
+      };
+    })
+    .sort((a, b) => a.time - b.time)
+    .slice(-limit);
+}
+
 function mapTimeframeToOkx(tf: Timeframe): string {
   switch (tf) {
     case "1m":
@@ -486,7 +551,14 @@ async function fetchCryptoCandles(
   try {
     return await fetchGateCandles(symbol, timeframe, limit, endTime);
   } catch (err) {
-    console.warn("Gate.io klines failed, falling back to OKX/Binance:", err);
+    console.warn("Gate.io klines failed, falling back to MEXC/OKX/Binance:", err);
+  }
+
+  // 3. Fallback: MEXC global public API (not US/Cloudflare geo-blocked, deep liquidity, Binance-compatible)
+  try {
+    return await fetchMexcCandles(symbol, timeframe, limit, endTime);
+  } catch (err) {
+    console.warn("MEXC klines failed, falling back to OKX/Binance:", err);
   }
 
   // 3. Fallback: OKX global public API (UTC-aligned bars, Spot & Futures SWAP)

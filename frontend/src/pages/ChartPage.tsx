@@ -805,14 +805,28 @@ export function ChartPage() {
         setLoading(false);
       }
 
-      // 2. Fetch fresh 1,000 candles (e.g. 42+ days on 1h) and merge into IndexedDB
+      // 2. Fetch fresh 1,000 candles (with 1 automatic retry on transient 502/429) and merge into IndexedDB
+      const fetchWithRetry = async () => {
+        try {
+          return await fetchMarketCandles(
+            activeSymbol,
+            timeframe,
+            1000,
+            activeMarket
+          );
+        } catch {
+          await new Promise((r) => setTimeout(r, 700));
+          return await fetchMarketCandles(
+            activeSymbol,
+            timeframe,
+            500,
+            activeMarket
+          );
+        }
+      };
+
       try {
-        const res = await fetchMarketCandles(
-          activeSymbol,
-          timeframe,
-          1000,
-          activeMarket
-        );
+        const res = await fetchWithRetry();
         if (!active) return;
         const incoming: OhlcvCandle[] = res.candles.map((c) => ({
           time: c.time,
@@ -824,6 +838,7 @@ export function ChartPage() {
         }));
         const merged = mergeCandles(cached?.candles ?? [], incoming);
         setCandles(merged);
+        setError(null);
         void saveCachedCandles(cacheKey, merged);
       } catch (err) {
         if (!active) return;

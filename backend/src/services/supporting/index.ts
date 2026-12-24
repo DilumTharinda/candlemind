@@ -129,10 +129,36 @@ function toDash(symbol: string): string {
   return `${clean}-USDT`;
 }
 
+// Short-lived in-memory caches so Screener and AI Analysis read the exact same live snapshot
+// and avoid burning Cloudflare Workers' 50-subrequest budget on duplicate calls.
+const ORDER_BOOK_CACHE_TTL_MS = 60_000;
+const DERIVATIVES_CACHE_TTL_MS = 60_000;
+const NULL_SUPPORTING_CACHE_TTL_MS = 20_000;
+const FEAR_GREED_CACHE_TTL_MS = 5 * 60_000;
+const MACRO_ONCHAIN_CACHE_TTL_MS = 2 * 60_000;
+
+const orderBookCache = new Map<
+  string,
+  { expiresAt: number; value: OrderBookSummaryDto | null }
+>();
+const derivativesCache = new Map<
+  string,
+  { expiresAt: number; value: DerivativesMetricsDto | null }
+>();
+let fearGreedCache: { expiresAt: number; value: FearGreedDto | null } | null =
+  null;
+let macroOnChainCache: { expiresAt: number; value: MacroOnChainDto } | null =
+  null;
+
 export async function fetchOrderBookSummary(
   symbol: string
 ): Promise<OrderBookSummaryDto | null> {
   const dash = toDash(symbol);
+  const now = Date.now();
+  const cached = orderBookCache.get(dash);
+  if (cached && cached.expiresAt > now) {
+    return cached.value;
+  }
 
   // 1. KuCoin public order book (no Cloudflare geo-block)
   try {
@@ -147,7 +173,12 @@ export async function fetchOrderBookSummary(
       const bids = json.data?.bids ?? [];
       const asks = json.data?.asks ?? [];
       if (bids.length > 0 && asks.length > 0) {
-        return summarizeBook(symbol, "KuCoin", bids, asks);
+        const result = summarizeBook(symbol, "KuCoin", bids, asks);
+        orderBookCache.set(dash, {
+          expiresAt: Date.now() + ORDER_BOOK_CACHE_TTL_MS,
+          value: result,
+        });
+        return result;
       }
     }
   } catch {
@@ -169,13 +200,22 @@ export async function fetchOrderBookSummary(
       };
       const book = json.data?.[0];
       if (book?.bids?.length && book?.asks?.length) {
-        return summarizeBook(symbol, "OKX", book.bids, book.asks);
+        const result = summarizeBook(symbol, "OKX", book.bids, book.asks);
+        orderBookCache.set(dash, {
+          expiresAt: Date.now() + ORDER_BOOK_CACHE_TTL_MS,
+          value: result,
+        });
+        return result;
       }
     }
   } catch {
     // ignore
   }
 
+  orderBookCache.set(dash, {
+    expiresAt: Date.now() + NULL_SUPPORTING_CACHE_TTL_MS,
+    value: null,
+  });
   return null;
 }
 
@@ -333,6 +373,12 @@ export async function fetchDerivativesMetrics(
   symbol: string
 ): Promise<DerivativesMetricsDto | null> {
   const dash = toDash(symbol);
+  const now = Date.now();
+  const cached = derivativesCache.get(dash);
+  if (cached && cached.expiresAt > now) {
+    return cached.value;
+  }
+
   const baseCcy = dash.split("-")[0] || "BTC";
   const swapInst = `${dash}-SWAP`;
 
@@ -453,7 +499,7 @@ export async function fetchDerivativesMetrics(
       openInterestUsd !== null ||
       markPrice !== null
     ) {
-      return {
+      const result: DerivativesMetricsDto = {
         symbol,
         exchange: "OKX Perp",
         fundingRatePercent,
@@ -468,15 +514,27 @@ export async function fetchDerivativesMetrics(
         markPrice,
         dataQuality: "measured",
       };
+      derivativesCache.set(dash, {
+        expiresAt: Date.now() + DERIVATIVES_CACHE_TTL_MS,
+        value: result,
+      });
+      return result;
     }
   } catch {
     // ignore
   }
 
+  derivativesCache.set(dash, {
+    expiresAt: Date.now() + NULL_SUPPORTING_CACHE_TTL_MS,
+    value: null,
+  });
   return null;
 }
 
 export async function fetchFearAndGreedIndex(): Promise<FearGreedDto | null> {
+  if (fearGreedCache && fearGreedCache.expiresAt > Date.now()) {
+    return fearGreedCache.value;
+  }
   try {
     const res = await fetch("https://api.alternative.me/fng/?limit=7", {
       headers: { Accept: "application/json", "User-Agent": BROWSER_UA },
@@ -492,7 +550,7 @@ export async function fetchFearAndGreedIndex(): Promise<FearGreedDto | null> {
     const items = json.data ?? [];
     if (items.length === 0) return null;
     const latest = items[0];
-    return {
+    const result: FearGreedDto = {
       value: Number(latest.value),
       classification: latest.value_classification,
       updatedAt: new Date(Number(latest.timestamp) * 1000).toISOString(),
@@ -502,6 +560,11 @@ export async function fetchFearAndGreedIndex(): Promise<FearGreedDto | null> {
         date: new Date(Number(i.timestamp) * 1000).toISOString().slice(0, 10),
       })),
     };
+    fearGreedCache = {
+      expiresAt: Date.now() + FEAR_GREED_CACHE_TTL_MS,
+      value: result,
+    };
+    return result;
   } catch {
     return null;
   }
@@ -540,6 +603,9 @@ async function fetchYahooQuote(
 export async function fetchMacroAndOnChain(
   env?: Env
 ): Promise<MacroOnChainDto> {
+  if (macroOnChainCache && macroOnChainCache.expiresAt > Date.now()) {
+    return macroOnChainCache.value;
+  }
   const cgHeaders: Record<string, string> = {
     Accept: "application/json",
     "User-Agent": BROWSER_UA,
@@ -625,7 +691,7 @@ export async function fetchMacroAndOnChain(
     }
   }
 
-  return {
+  const result: MacroOnChainDto = {
     btcDominance,
     ethDominance,
     totalMarketCapUsd,
@@ -640,6 +706,11 @@ export async function fetchMacroAndOnChain(
       blockHeight,
     },
   };
+  macroOnChainCache = {
+    expiresAt: Date.now() + MACRO_ONCHAIN_CACHE_TTL_MS,
+    value: result,
+  };
+  return result;
 }
 
 export async function fetchSupportingMarketData(

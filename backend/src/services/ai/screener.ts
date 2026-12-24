@@ -30,6 +30,7 @@ import {
 } from "./multiAgentPipeline";
 import {
   analyzeMacroFundamentals,
+  evaluateAssetWithFullParity,
   evaluateUnifiedAssetDecision,
   UNIFIED_ASSET_NEWS_LIMIT,
   UNIFIED_CANDLE_LIMIT,
@@ -126,8 +127,9 @@ export interface WhyNotResponseDto {
 const DISCLAIMER =
   "Quantitative multi-factor screening & AI explanations for decision support only — not financial advice. CandleMind never places trades.";
 
-// 3-minute in-memory scan cache per (market, timeframe, minRiskReward) to avoid flicker & wasted subrequests
-const SCREENER_CACHE_TTL_MS = 3 * 60 * 1000;
+// 60-second in-memory scan cache per (market, timeframe, minRiskReward) aligned with
+// the 45-60s candle/supporting caches so Screener picks stay in lockstep with AI Analysis.
+const SCREENER_CACHE_TTL_MS = 60 * 1000;
 const screenerCache = new Map<
   string,
   { expiresAt: number; data: ScreenerResponseDto }
@@ -916,20 +918,50 @@ export async function screenBestCoins(options: {
       const latestCandleTime =
         bars[bars.length - 1]?.time ?? Math.floor(Date.now() / 1000);
 
-      // Use the EXACT same unified decision function + raw unweighted MTF + BTC leader context as AI Analysis!
-      const { macroFundamentals: assetMacro, deterministicVerdict: verdict } =
+      // Preliminary unified decision using shared macro context
+      let finalSupporting: SupportingMarketDataDto | null = supportingForAsset;
+      let finalAssetNews = assetNews;
+      let { macroFundamentals: assetMacro, deterministicVerdict: verdict } =
         evaluateUnifiedAssetDecision({
           symbol,
           market,
           signals,
           mtf,
-          assetNews,
+          assetNews: finalAssetNews,
           macroNews,
-          supporting: supportingForAsset,
+          supporting: finalSupporting,
           minRiskReward,
           decisionTimeMs: latestCandleTime * 1000,
-          btcContext: btcLeaderContext,
+          btcContext:
+            market === effectiveMarket ? btcLeaderContext : null,
         });
+
+      // STRICT PARITY GATE: Before ANY finalist can be promoted as a qualified LONG/SHORT
+      // top pick, re-evaluate it through `evaluateAssetWithFullParity` with its REAL per-asset
+      // order book, derivatives (OI/funding), asset-specific news, and exact-market BTC leader
+      // context — identical to `generateGroundedPrediction` (AI Analysis).
+      if (isFinalist && mtf !== null && verdict.direction !== "no_trade") {
+        const parity = await evaluateAssetWithFullParity({
+          symbol,
+          market,
+          timeframe,
+          signals,
+          mtf,
+          minRiskReward,
+          decisionTimeMs: latestCandleTime * 1000,
+          exchange: itemExchange,
+          env,
+          sharedMacroNews: macroNews,
+          sharedGlobalMacroSupporting: globalMacroOnlySupporting,
+          sharedBtcContext: btcLeaderContext,
+          sharedBtcMarket:
+            benchmarkSymbol === "BTC/USDT" ? effectiveMarket : null,
+        });
+        finalSupporting = parity.supporting;
+        finalAssetNews = parity.assetNews;
+        assetMacro = parity.macroFundamentals;
+        verdict = parity.deterministicVerdict;
+      }
 
       // Keep horizon-weighted MTF strictly as a secondary ranking / watchlist tie-breaker
       const horizonMtf = computeHorizonWeightedMtf(mtf, timeframe);
@@ -941,8 +973,8 @@ export async function screenBestCoins(options: {
         timeframe,
         signals,
         mtf,
-        news: assetNews,
-        supporting: supportingForAsset,
+        news: finalAssetNews,
+        supporting: finalSupporting,
         macro: assetMacro,
         deterministic: verdict,
         minRiskReward,
@@ -1045,7 +1077,7 @@ export async function screenBestCoins(options: {
         expected_r: expectedR,
         correlation_with_leader: null,
         execution_plan: selected ? setup.executionPlan : null,
-        oi_price_regime: supportingForAsset?.derivatives?.oiPriceRegime ?? null,
+        oi_price_regime: finalSupporting?.derivatives?.oiPriceRegime ?? null,
         trigger_condition: triggerCondition,
         mtf_agreement: mtfAgreement,
         risk_warnings: briefs.elevatedRiskWarnings.slice(0, 3),
@@ -1118,10 +1150,6 @@ export async function explainWhyNotCoin(options: {
     env,
   } = options;
 
-  const isAltCrypto =
-    (market === "spot" || market === "futures" || market === "margin") &&
-    !symbol.toUpperCase().startsWith("BTC/");
-
   let primaryCandles: Awaited<ReturnType<typeof fetchCandlesFromExchange>> = [];
   try {
     primaryCandles = await fetchCandlesFromExchange(
@@ -1147,57 +1175,33 @@ export async function explainWhyNotCoin(options: {
   const rawBars = dtoToBars(primaryCandles);
   const { closedBars } = dropFormingCandle(rawBars, timeframe);
   const bars = closedBars.length >= 30 ? closedBars : rawBars;
-
-  const [mtfR, assetNewsR, macroNewsR, supportingR, btcCandlesR] =
-    await Promise.allSettled([
-      analyzeMultiTimeframeAlignment(symbol, market, { timeframe, bars }, exchange),
-      fetchAggregatedNews({ env, symbol, limit: UNIFIED_ASSET_NEWS_LIMIT }),
-      fetchAggregatedNews({ env, limit: UNIFIED_MACRO_NEWS_LIMIT }),
-      fetchSupportingMarketData(symbol, env),
-      isAltCrypto
-        ? fetchCandlesFromExchange(
-            "BTC/USDT",
-            timeframe,
-            UNIFIED_CANDLE_LIMIT,
-            market,
-            undefined,
-            exchange
-          )
-        : Promise.resolve([]),
-    ]);
-
-  const signals = analyzeTechnicalSignals(symbol, market, timeframe, bars);
-  const mtf = mtfR.status === "fulfilled" ? mtfR.value : null;
-  const news = assetNewsR.status === "fulfilled" ? assetNewsR.value.articles : [];
-  const macroNews =
-    macroNewsR.status === "fulfilled" ? macroNewsR.value.articles : [];
-  const supporting =
-    supportingR.status === "fulfilled" ? supportingR.value : null;
-  const btcContext =
-    isAltCrypto && btcCandlesR.status === "fulfilled" && btcCandlesR.value.length >= 30
-      ? buildBtcLeaderContext(
-          dropFormingCandle(dtoToBars(btcCandlesR.value), timeframe).closedBars,
-          timeframe
-        )
-      : null;
-
   const latestCandleTime =
     bars[bars.length - 1]?.time ?? Math.floor(Date.now() / 1000);
+  const signals = analyzeTechnicalSignals(symbol, market, timeframe, bars);
+  const mtf = await analyzeMultiTimeframeAlignment(
+    symbol,
+    market,
+    { timeframe, bars },
+    exchange
+  ).catch(() => null);
 
-  // Use the EXACT same unified decision function + raw unweighted MTF + BTC leader context as AI Analysis
-  const { macroFundamentals: macro, deterministicVerdict: deterministic } =
-    evaluateUnifiedAssetDecision({
-      symbol,
-      market,
-      signals,
-      mtf,
-      assetNews: news,
-      macroNews,
-      supporting,
-      minRiskReward,
-      decisionTimeMs: latestCandleTime * 1000,
-      btcContext,
-    });
+  // Use the EXACT same full-parity resolver as AI Analysis & Screener Stage 2
+  const {
+    assetNews: news,
+    supporting,
+    macroFundamentals: macro,
+    deterministicVerdict: deterministic,
+  } = await evaluateAssetWithFullParity({
+    symbol,
+    market,
+    timeframe,
+    signals,
+    mtf,
+    minRiskReward,
+    decisionTimeMs: latestCandleTime * 1000,
+    exchange,
+    env,
+  });
 
   const briefs = buildMultiAgentBriefs({
     symbol,

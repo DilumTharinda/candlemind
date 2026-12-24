@@ -27,6 +27,8 @@ import {
   type PositionSizingPlanDto,
 } from "./calibration";
 import {
+  fetchDerivativesMetrics,
+  fetchOrderBookSummary,
   fetchSupportingMarketData,
   type SupportingMarketDataDto,
 } from "../supporting";
@@ -1603,6 +1605,157 @@ export function evaluateUnifiedAssetDecision(params: {
   return { macroFundamentals, deterministicVerdict };
 }
 
+/**
+ * Shared Full-Parity Data + Decision Resolver.
+ * Fetches the EXACT per-asset order book, derivatives (OI/funding), asset-specific news,
+ * and BTC leader context that AI Analysis uses, then runs `evaluateUnifiedAssetDecision`.
+ * Calling this in BOTH `screenBestCoins` (for qualified finalists) and `generateGroundedPrediction`
+ * guarantees the Screener can NEVER display a coin as LONG/SHORT when AI Analysis says NO TRADE.
+ */
+export async function evaluateAssetWithFullParity(params: {
+  symbol: string;
+  market: MarketCategory;
+  timeframe: Timeframe;
+  signals: TechnicalSignalsReport;
+  mtf: MultiTimeframeAlignmentReport | null;
+  minRiskReward: number;
+  decisionTimeMs: number;
+  exchange?: string;
+  env?: Env;
+  sharedMacroNews?: NewsArticleDto[];
+  sharedGlobalMacroSupporting?: SupportingMarketDataDto | null;
+  sharedBtcContext?: BtcLeaderContext | null;
+  sharedBtcMarket?: MarketCategory | null;
+  historicalSamples?: CalibrationOutcomeSample[];
+}): Promise<{
+  assetNews: NewsArticleDto[];
+  macroNews: NewsArticleDto[];
+  supporting: SupportingMarketDataDto | null;
+  btcContext: BtcLeaderContext | null;
+  macroFundamentals: MacroFundamentalReport;
+  deterministicVerdict: DeterministicVerdict;
+}> {
+  const {
+    symbol,
+    market,
+    timeframe,
+    signals,
+    mtf,
+    minRiskReward,
+    decisionTimeMs,
+    exchange,
+    env,
+    sharedMacroNews,
+    sharedGlobalMacroSupporting,
+    sharedBtcContext,
+    sharedBtcMarket,
+    historicalSamples,
+  } = params;
+
+  const isCrypto =
+    market === "spot" || market === "futures" || market === "margin";
+  const isAltCrypto = isCrypto && !symbol.toUpperCase().startsWith("BTC/");
+  const canReuseBtcContext =
+    isAltCrypto &&
+    sharedBtcContext !== undefined &&
+    sharedBtcMarket === market;
+
+  const [assetNewsR, macroNewsR, supportingR, btcCandlesR] =
+    await Promise.allSettled([
+      fetchAggregatedNews({ env, symbol, limit: UNIFIED_ASSET_NEWS_LIMIT }),
+      sharedMacroNews !== undefined
+        ? Promise.resolve({ articles: sharedMacroNews })
+        : fetchAggregatedNews({ env, limit: UNIFIED_MACRO_NEWS_LIMIT }),
+      sharedGlobalMacroSupporting !== undefined
+        ? (async (): Promise<SupportingMarketDataDto | null> => {
+            const [ownBook, ownDeriv] = isCrypto
+              ? await Promise.all([
+                  fetchOrderBookSummary(symbol).catch(() => null),
+                  fetchDerivativesMetrics(symbol).catch(() => null),
+                ])
+              : [null, null];
+            if (!sharedGlobalMacroSupporting && !ownBook && !ownDeriv) {
+              return null;
+            }
+            return {
+              symbol,
+              updatedAt: new Date().toISOString(),
+              orderBook: ownBook,
+              derivatives: ownDeriv,
+              fearGreed: sharedGlobalMacroSupporting?.fearGreed ?? null,
+              macro: sharedGlobalMacroSupporting?.macro ?? {
+                btcDominance: null,
+                ethDominance: null,
+                totalMarketCapUsd: null,
+                marketCapChange24h: null,
+                dxy: null,
+                sp500: null,
+                oil: null,
+                onChainBtc: {
+                  source: "Mempool.space",
+                  mempoolTxCount: null,
+                  fastestFeeSatVb: null,
+                  blockHeight: null,
+                },
+              },
+            };
+          })()
+        : fetchSupportingMarketData(symbol, env),
+      !isAltCrypto || canReuseBtcContext
+        ? Promise.resolve([])
+        : fetchCandlesFromExchange(
+            "BTC/USDT",
+            timeframe,
+            UNIFIED_CANDLE_LIMIT,
+            market,
+            undefined,
+            exchange
+          ),
+    ]);
+
+  const assetNews =
+    assetNewsR.status === "fulfilled" ? assetNewsR.value.articles : [];
+  const macroNews =
+    macroNewsR.status === "fulfilled" ? macroNewsR.value.articles : [];
+  const supporting =
+    supportingR.status === "fulfilled" ? supportingR.value : null;
+  const btcContext = !isAltCrypto
+    ? null
+    : canReuseBtcContext
+      ? (sharedBtcContext ?? null)
+      : btcCandlesR.status === "fulfilled" && btcCandlesR.value.length >= 30
+        ? buildBtcLeaderContext(
+            dropFormingCandle(dtoToBars(btcCandlesR.value), timeframe)
+              .closedBars,
+            timeframe
+          )
+        : null;
+
+  const { macroFundamentals, deterministicVerdict } =
+    evaluateUnifiedAssetDecision({
+      symbol,
+      market,
+      signals,
+      mtf,
+      assetNews,
+      macroNews,
+      supporting,
+      minRiskReward,
+      historicalSamples,
+      decisionTimeMs,
+      btcContext,
+    });
+
+  return {
+    assetNews,
+    macroNews,
+    supporting,
+    btcContext,
+    macroFundamentals,
+    deterministicVerdict,
+  };
+}
+
 export async function generateGroundedPrediction(options: {
   userId: string;
   symbol: string;
@@ -1637,10 +1790,6 @@ export async function generateGroundedPrediction(options: {
   const activeModel =
     preferredModel?.trim() || env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
 
-  const isAltCrypto =
-    (market === "spot" || market === "futures" || market === "margin") &&
-    !symbol.toUpperCase().startsWith("BTC/");
-
   // 1a. Fetch primary candles first so any geo-blocked exchange host is muted BEFORE
   // fanning out MTF + BTC + supporting calls (prevents blowing Cloudflare's 50-subrequest limit).
   let primaryCandles: Awaited<ReturnType<typeof fetchCandlesFromExchange>> = [];
@@ -1670,57 +1819,28 @@ export async function generateGroundedPrediction(options: {
   const rawBars = dtoToBars(primaryCandles);
   const { closedBars } = dropFormingCandle(rawBars, timeframe);
   const bars = closedBars.length >= 30 ? closedBars : rawBars;
-
-  // 1b. Gather MTF (reusing primary bars!), news, supporting data & BTC leader in parallel
-  const [mtfR, assetNewsR, macroNewsR, supportingR, btcCandlesR] =
-    await Promise.allSettled([
-      analyzeMultiTimeframeAlignment(symbol, market, { timeframe, bars }, exchange),
-      fetchAggregatedNews({ env, symbol, limit: UNIFIED_ASSET_NEWS_LIMIT }),
-      fetchAggregatedNews({ env, limit: UNIFIED_MACRO_NEWS_LIMIT }),
-      fetchSupportingMarketData(symbol, env),
-      isAltCrypto
-        ? fetchCandlesFromExchange(
-            "BTC/USDT",
-            timeframe,
-            UNIFIED_CANDLE_LIMIT,
-            market,
-            undefined,
-            exchange
-          )
-        : Promise.resolve([]),
-    ]);
-
   const latestCandleTime =
     bars[bars.length - 1]?.time ?? Math.floor(Date.now() / 1000);
   const signals = analyzeTechnicalSignals(symbol, market, timeframe, bars);
-  const mtf = mtfR.status === "fulfilled" ? mtfR.value : null;
-  const news = assetNewsR.status === "fulfilled" ? assetNewsR.value.articles : [];
-  const macroNews =
-    macroNewsR.status === "fulfilled" ? macroNewsR.value.articles : [];
-  const supporting =
-    supportingR.status === "fulfilled" ? supportingR.value : null;
-  const btcContext =
-    isAltCrypto && btcCandlesR.status === "fulfilled" && btcCandlesR.value.length >= 30
-      ? buildBtcLeaderContext(
-          dropFormingCandle(dtoToBars(btcCandlesR.value), timeframe).closedBars,
-          timeframe
-        )
-      : null;
 
-  // Phase D: Load recent closed outcomes (non-blocking) for empirical calibration & model health guard
-  let historicalSamples: CalibrationOutcomeSample[] = [];
-  if (env?.SUPABASE_URL && env?.SUPABASE_SECRET_KEY) {
-    try {
-      const supabase = createSupabaseAdminClient(env);
-      const { data: recentRows } = await supabase
-        .from("predictions")
-        .select("symbol, timeframe, status, confidence, signals_snapshot, prediction_outcomes(realized_r)")
-        .eq("user_id", userId)
-        .in("status", ["hit_tp", "hit_sl"])
-        .order("created_at", { ascending: false })
-        .limit(24);
-      if (Array.isArray(recentRows)) {
-        historicalSamples = recentRows.map((r) => {
+  // 1b. Fetch MTF (reusing primary bars!) + historical calibration samples in parallel
+  const [mtfR, historicalSamples] = await Promise.all([
+    analyzeMultiTimeframeAlignment(symbol, market, { timeframe, bars }, exchange)
+      .then((value) => ({ status: "fulfilled" as const, value }))
+      .catch(() => ({ status: "rejected" as const, value: null })),
+    (async (): Promise<CalibrationOutcomeSample[]> => {
+      if (!env?.SUPABASE_URL || !env?.SUPABASE_SECRET_KEY) return [];
+      try {
+        const supabase = createSupabaseAdminClient(env);
+        const { data: recentRows } = await supabase
+          .from("predictions")
+          .select("symbol, timeframe, status, confidence, signals_snapshot, prediction_outcomes(realized_r)")
+          .eq("user_id", userId)
+          .in("status", ["hit_tp", "hit_sl"])
+          .order("created_at", { ascending: false })
+          .limit(24);
+        if (!Array.isArray(recentRows)) return [];
+        return recentRows.map((r) => {
           const out = Array.isArray(r.prediction_outcomes)
             ? r.prediction_outcomes[0]
             : r.prediction_outcomes;
@@ -1740,31 +1860,38 @@ export async function generateGroundedPrediction(options: {
                 : null,
           };
         });
+      } catch {
+        // non-fatal when migration 0007 isn't applied
+        return [];
       }
-    } catch {
-      // non-fatal when migration 0007 isn't applied
-    }
-  }
+    })(),
+  ]);
+
+  const mtf = mtfR.status === "fulfilled" ? mtfR.value : null;
   const symbolSamples = historicalSamples.filter(
     (s) => s.symbol === symbol && s.timeframe === timeframe
   );
   const modelHealth = assessModelHealth(historicalSamples);
 
-  // 2 & 3. Unified deterministic decision (shared verbatim with Screener!)
-  const { macroFundamentals, deterministicVerdict } =
-    evaluateUnifiedAssetDecision({
-      symbol,
-      market,
-      signals,
-      mtf,
-      assetNews: news,
-      macroNews,
-      supporting,
-      minRiskReward,
-      historicalSamples: symbolSamples,
-      decisionTimeMs: latestCandleTime * 1000,
-      btcContext,
-    });
+  // 2 & 3. Full-parity data + deterministic decision (shared verbatim with Screener!)
+  const {
+    assetNews: news,
+    macroNews,
+    supporting,
+    macroFundamentals,
+    deterministicVerdict,
+  } = await evaluateAssetWithFullParity({
+    symbol,
+    market,
+    timeframe,
+    signals,
+    mtf,
+    minRiskReward,
+    decisionTimeMs: latestCandleTime * 1000,
+    exchange,
+    env,
+    historicalSamples: symbolSamples,
+  });
 
   // 4. FR-25 Token/Cost Pre-Check: reuse fresh cached prediction when conditions haven't meaningfully changed
   const inputFingerprint = buildInputFingerprint({

@@ -310,19 +310,19 @@ function mapTimeframeToOkx(tf: Timeframe): string {
     case "4h":
       return "4H";
     case "6h":
-      return "6H";
+      return "6Hutc";
     case "8h":
-      return "6H";
+      return "6Hutc";
     case "12h":
-      return "12H";
+      return "12Hutc";
     case "1d":
-      return "1D";
+      return "1Dutc";
     case "3d":
-      return "3D";
+      return "3Dutc";
     case "1w":
-      return "1W";
+      return "1Wutc";
     case "1M":
-      return "1M";
+      return "1Mutc";
   }
 }
 
@@ -378,13 +378,21 @@ async function fetchCryptoCandles(
   limit: number,
   endTime?: number
 ): Promise<CandleDto[]> {
+  // 1. Primary: OKX global public API (UTC-aligned bars, deep Spot & Futures SWAP liquidity,
+  // zero geo-blocks on Cloudflare Workers — guarantees 100% identical data on localhost & deployed).
+  try {
+    return await fetchOkxCandles(symbol, market, timeframe, limit, endTime);
+  } catch (err) {
+    console.warn("OKX klines failed, falling back to Binance/KuCoin:", err);
+  }
+
+  // 2. Fallback: Binance (for pairs not listed on OKX; 0 subrequests once muted via 451)
   const binanceSymbol = toBinanceSymbol(symbol);
   const endpoints =
     market === "futures" ? BINANCE_FUTURES_ENDPOINTS : BINANCE_SPOT_ENDPOINTS;
   const apiPrefix = market === "futures" ? "/fapi/v1/klines" : "/api/v3/klines";
   const endParam = endTime ? `&endTime=${endTime * 1000}` : "";
 
-  // 1. Try Binance endpoints first (fast when not geo-blocked; 0 subrequests once muted via 451)
   try {
     const raw = await fetchJsonWithFallback<BinanceKline[]>(
       endpoints,
@@ -418,21 +426,14 @@ async function fetchCryptoCandles(
         return mapped;
       }
       console.warn(
-        `Binance klines returned flat zero-volume tail for ${symbol}; falling back to OKX/KuCoin`
+        `Binance klines returned flat zero-volume tail for ${symbol}; falling back to KuCoin`
       );
     }
   } catch (err) {
-    console.warn("Binance klines failed, falling back to OKX/KuCoin:", err);
+    console.warn("Binance klines failed, falling back to KuCoin:", err);
   }
 
-  // 2. Fallback to OKX first (global public API, deep Spot & Futures SWAP liquidity matching Binance)
-  try {
-    return await fetchOkxCandles(symbol, market, timeframe, limit, endTime);
-  } catch (err) {
-    console.warn("OKX klines failed, falling back to KuCoin:", err);
-  }
-
-  // 3. Final fallback to KuCoin (never US/Cloudflare geo-blocked, up to 1,500 candles)
+  // 3. Final fallback: KuCoin (never US/Cloudflare geo-blocked, up to 1,500 candles)
   return fetchKucoinCandles(symbol, timeframe, limit, endTime);
 }
 
@@ -959,35 +960,61 @@ export async function fetchSupportedSymbolsWithTickers(
         )
       );
       if (uniqueCrypto.length > 0) {
+        // 1. Primary: OKX Spot tickers (works identically on localhost & Cloudflare Workers)
         try {
-          const qParam = encodeURIComponent(JSON.stringify(uniqueCrypto));
-          const tickers = await fetchJsonWithFallback<BinanceTicker24h[]>(
-            BINANCE_SPOT_ENDPOINTS,
-            `/api/v3/ticker/24hr?symbols=${qParam}`
-          );
-          for (const t of tickers) {
-            tickerMap.set(t.symbol, t);
-          }
-        } catch {
-          // Fallback to KuCoin allTickers when Binance is geo-blocked on Cloudflare
-          const kc = await fetchJsonWithFallback<{
-            data?: {
-              ticker?: Array<{
-                symbol: string;
-                last: string;
-                changeRate: string;
-                volValue: string;
-              }>;
-            };
-          }>(["https://api.kucoin.com"], "/api/v1/market/allTickers");
-          for (const t of kc.data?.ticker ?? []) {
-            const flat = t.symbol.replace("-", "").toUpperCase();
+          const okx = await fetchJsonWithFallback<{
+            data?: Array<{
+              instId: string;
+              last: string;
+              open24h: string;
+              volCcy24h: string;
+            }>;
+          }>(["https://www.okx.com"], "/api/v5/market/tickers?instType=SPOT");
+          for (const t of okx.data ?? []) {
+            if (!t.instId.endsWith("-USDT")) continue;
+            const flat = t.instId.replace("-", "").toUpperCase();
+            const last = Number(t.last);
+            const open24h = Number(t.open24h);
+            const pct =
+              open24h > 0 ? (((last - open24h) / open24h) * 100).toFixed(2) : "0";
             tickerMap.set(flat, {
               symbol: flat,
               lastPrice: t.last,
-              priceChangePercent: (Number(t.changeRate) * 100).toFixed(2),
-              quoteVolume: t.volValue,
+              priceChangePercent: pct,
+              quoteVolume: t.volCcy24h,
             });
+          }
+        } catch {
+          // 2. Fallback to Binance / KuCoin
+          try {
+            const qParam = encodeURIComponent(JSON.stringify(uniqueCrypto));
+            const tickers = await fetchJsonWithFallback<BinanceTicker24h[]>(
+              BINANCE_SPOT_ENDPOINTS,
+              `/api/v3/ticker/24hr?symbols=${qParam}`
+            );
+            for (const t of tickers) {
+              tickerMap.set(t.symbol, t);
+            }
+          } catch {
+            const kc = await fetchJsonWithFallback<{
+              data?: {
+                ticker?: Array<{
+                  symbol: string;
+                  last: string;
+                  changeRate: string;
+                  volValue: string;
+                }>;
+              };
+            }>(["https://api.kucoin.com"], "/api/v1/market/allTickers");
+            for (const t of kc.data?.ticker ?? []) {
+              const flat = t.symbol.replace("-", "").toUpperCase();
+              tickerMap.set(flat, {
+                symbol: flat,
+                lastPrice: t.last,
+                priceChangePercent: (Number(t.changeRate) * 100).toFixed(2),
+                quoteVolume: t.volValue,
+              });
+            }
           }
         }
       }

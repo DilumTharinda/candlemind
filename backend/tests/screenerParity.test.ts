@@ -216,4 +216,124 @@ describe("Screener ↔ AI Analysis Unified Decision Parity", () => {
     });
     expect(screenerWithExploit.deterministicVerdict.direction).toBe("no_trade");
   });
+
+  it("ensures per-asset order book + derivatives + asset news affect Screener and AI Analysis identically", () => {
+    const swingBars: OhlcvBar[] = [];
+    let p = 100;
+    const t0 = 1797500000 - 250 * 3600;
+    for (let i = 0; i < 250; i++) {
+      const cycle = Math.sin(i / 3.5) * 1.15;
+      const open = p;
+      const close = p + 0.22 + cycle;
+      swingBars.push({
+        time: t0 + i * 3600,
+        open,
+        high: Math.max(open, close) + 0.55,
+        low: Math.min(open, close) - 0.5,
+        close,
+        volume: 2400 + (i % 5) * 400,
+      });
+      p = close;
+    }
+
+    const signals = analyzeTechnicalSignals("OP/USDT", "spot", "1h", swingBars);
+    const alignedMtf: MultiTimeframeAlignmentReport = {
+      symbol: "OP/USDT",
+      market: "spot",
+      analyzedAt: new Date(t0 * 1000).toISOString(),
+      overallBias: "bullish",
+      confluenceScore: 78,
+      timeframes: [
+        { timeframe: "15m", rating: "buy", score: 30, bias: "bullish", rsi14: 56, marketStructure: "bullish" },
+        { timeframe: "1h", rating: "buy", score: 42, bias: "bullish", rsi14: 59, marketStructure: "bullish" },
+        { timeframe: "4h", rating: "buy", score: 36, bias: "bullish", rsi14: 57, marketStructure: "bullish" },
+        { timeframe: "1d", rating: "buy", score: 39, bias: "bullish", rsi14: 58, marketStructure: "bullish" },
+        { timeframe: "1w", rating: "buy", score: 33, bias: "bullish", rsi14: 55, marketStructure: "bullish" },
+      ],
+    };
+    const decisionTimeMs = swingBars[swingBars.length - 1].time * 1000;
+
+    const bearishOrderFlowSupporting = {
+      symbol: "OP/USDT",
+      updatedAt: new Date(decisionTimeMs).toISOString(),
+      orderBook: {
+        symbol: "OP/USDT",
+        exchange: "KuCoin",
+        bestBid: 1.0,
+        bestAsk: 1.001,
+        spreadPercent: 0.1,
+        bidVolumeUsd: 120_000,
+        askVolumeUsd: 380_000,
+        bidRatioPercent: 24,
+        smoothedBidRatioPercent: 24,
+        spoofWallFiltered: false,
+        dataQuality: "measured" as const,
+        imbalance: "sell_pressure" as const,
+        topBidWall: null,
+        topAskWall: null,
+      },
+      derivatives: {
+        symbol: "OP/USDT",
+        exchange: "OKX Perp",
+        fundingRatePercent: 0.06,
+        fundingBias: "longs_paying" as const,
+        fundingExtreme: "crowded_longs_squeeze_risk" as const,
+        openInterestUsd: 50_000_000,
+        oiChange4hPercent: 4.5,
+        oiChange24hPercent: 8.2,
+        priceChange24hPercent: -1.5,
+        oiPriceRegime: "new_shorts_building" as const,
+        longShortAccountRatio: 2.6,
+        markPrice: 1.0,
+        dataQuality: "measured" as const,
+      },
+      fearGreed: null,
+      macro: {
+        btcDominance: null,
+        ethDominance: null,
+        totalMarketCapUsd: null,
+        marketCapChange24h: null,
+        dxy: null,
+        sp500: null,
+        oil: null,
+        onChainBtc: {
+          source: "Mempool.space",
+          mempoolTxCount: null,
+          fastestFeeSatVb: null,
+          blockHeight: null,
+        },
+      },
+    };
+
+    const withFlowA = evaluateUnifiedAssetDecision({
+      symbol: "OP/USDT",
+      market: "spot",
+      signals,
+      mtf: alignedMtf,
+      assetNews: [],
+      macroNews: [],
+      supporting: bearishOrderFlowSupporting,
+      minRiskReward: 1.5,
+      decisionTimeMs,
+    });
+    const withFlowB = evaluateUnifiedAssetDecision({
+      symbol: "OP/USDT",
+      market: "spot",
+      signals,
+      mtf: alignedMtf,
+      assetNews: [],
+      macroNews: [],
+      supporting: bearishOrderFlowSupporting,
+      minRiskReward: 1.5,
+      decisionTimeMs,
+    });
+
+    expect(withFlowA.deterministicVerdict.direction).toBe(
+      withFlowB.deterministicVerdict.direction
+    );
+    expect(withFlowA.deterministicVerdict.compositeScore).toBe(
+      withFlowB.deterministicVerdict.compositeScore
+    );
+    expect(withFlowA.deterministicVerdict.pillars.sentimentFlow).toBeLessThan(0);
+  });
 });

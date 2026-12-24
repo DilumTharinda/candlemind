@@ -150,8 +150,19 @@ export interface CleanupNewsResultDto {
   cutoff_iso: string;
 }
 
-// In-memory fallback for unit tests / local dev without Supabase
+// Bounded in-memory fallback for unit tests / local dev without Supabase
+const MAX_MEMORY_PREFS = 500;
 const memoryPreferences = new Map<string, UserPreferencesDto>();
+
+function setMemoryPreference(userId: string, prefs: UserPreferencesDto): void {
+  if (memoryPreferences.has(userId)) {
+    memoryPreferences.delete(userId);
+  } else if (memoryPreferences.size >= MAX_MEMORY_PREFS) {
+    const oldest = memoryPreferences.keys().next().value;
+    if (oldest !== undefined) memoryPreferences.delete(oldest);
+  }
+  memoryPreferences.set(userId, prefs);
+}
 
 export function buildDefaultPreferences(
   userId: string,
@@ -254,7 +265,7 @@ export async function getUserPreferencesWithStats(
   if (!env?.SUPABASE_URL || !env?.SUPABASE_SECRET_KEY) {
     const existing =
       memoryPreferences.get(userId) ?? buildDefaultPreferences(userId);
-    memoryPreferences.set(userId, existing);
+    setMemoryPreference(userId, existing);
     return { preferences: existing, storage: defaultStorage };
   }
 
@@ -389,7 +400,7 @@ export async function updateUserPreferencesRecord(
         : current.dashboard_config,
       updated_at: nowIso,
     };
-    memoryPreferences.set(userId, merged);
+    setMemoryPreference(userId, merged);
     return merged;
   }
 
@@ -458,11 +469,11 @@ export async function updateUserPreferencesRecord(
 
   if (error) {
     console.warn("user_preferences upsert warning:", error.message);
-    memoryPreferences.set(userId, next);
+    setMemoryPreference(userId, next);
     return next;
   }
 
-  memoryPreferences.set(userId, next);
+  setMemoryPreference(userId, next);
   return data ? mapRowToDto(userId, data as Record<string, unknown>) : next;
 }
 

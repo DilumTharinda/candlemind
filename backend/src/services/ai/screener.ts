@@ -1,4 +1,5 @@
 import { createSupabaseAdminClient } from "../../db/supabase";
+import { TtlCache } from "../../lib/ttlCache";
 import type { MarketCategory, Timeframe } from "../../schemas/market";
 import type { Env } from "../../types/env";
 import {
@@ -130,10 +131,7 @@ const DISCLAIMER =
 // 60-second in-memory scan cache per (market, timeframe, minRiskReward) aligned with
 // the 45-60s candle/supporting caches so Screener picks stay in lockstep with AI Analysis.
 const SCREENER_CACHE_TTL_MS = 60 * 1000;
-const screenerCache = new Map<
-  string,
-  { expiresAt: number; data: ScreenerResponseDto }
->();
+const screenerCache = new TtlCache<string, ScreenerResponseDto>(60);
 
 function getDefaultUniverseForMarket(market: MarketCategory): string[] {
   if (market === "stocks") {
@@ -650,8 +648,8 @@ export async function screenBestCoins(options: {
     : `${effectiveMarket}|${exchange ?? "auto"}|${timeframe}|${minRiskReward.toFixed(2)}`;
   if (!forceRefresh) {
     const hit = screenerCache.get(cacheKey);
-    if (hit && hit.expiresAt > Date.now()) {
-      return { ...hit.data, cached: true };
+    if (hit) {
+      return { ...hit, cached: true };
     }
   }
 
@@ -1118,10 +1116,7 @@ export async function screenBestCoins(options: {
   };
 
   if (evaluated.length > 0) {
-    screenerCache.set(cacheKey, {
-      expiresAt: Date.now() + SCREENER_CACHE_TTL_MS,
-      data: response,
-    });
+    screenerCache.set(cacheKey, response, SCREENER_CACHE_TTL_MS);
   }
 
   return response;

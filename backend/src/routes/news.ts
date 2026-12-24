@@ -1,6 +1,8 @@
 import { Hono } from "hono";
 import { z } from "zod";
 
+import { createRateLimiter } from "../middleware/rateLimit";
+
 import {
   fetchAggregatedNews,
   fetchListingAnnouncements,
@@ -17,6 +19,15 @@ const NewsQuerySchema = z.object({
 });
 
 export const newsRoute = new Hono<{ Bindings: Env }>();
+
+newsRoute.use(
+  "*",
+  createRateLimiter({
+    keyPrefix: "news-public",
+    maxRequests: 120,
+    windowMs: 60_000,
+  })
+);
 
 newsRoute.get("/", async (c) => {
   const parsed = NewsQuerySchema.safeParse({

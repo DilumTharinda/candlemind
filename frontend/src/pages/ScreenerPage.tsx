@@ -425,7 +425,7 @@ export function ScreenerPage() {
   function openInAiChart(cand: Pick<ScreenerCandidateDto, "symbol" | "market" | "timeframe">) {
     const param = symbolToRouteParam(cand.symbol);
     navigate(
-      `/chart/${param}?market=${encodeURIComponent(cand.market)}&tf=${encodeURIComponent(cand.timeframe)}&ai=1`
+      `/chart/${param}?market=${encodeURIComponent(cand.market)}&tf=${encodeURIComponent(cand.timeframe)}&rr=${encodeURIComponent(String(minRiskReward))}&ai=1`
     );
   }
 
@@ -801,17 +801,22 @@ export function ScreenerPage() {
 
                             {/* Col 4: Quality, Regime, RS & Volume */}
                             <div className="space-y-1 text-[11px]">
-                              <div className="flex items-center gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
                                 <span className="text-ink-muted">Quality:</span>
                                 <span className="font-mono font-bold text-ink">
                                   {pick.setup_quality ?? "—"}/100
                                 </span>
-                                {typeof pick.setup_quality === "number" && (
-                                  <span className="h-1.5 w-8 overflow-hidden rounded-full bg-surface-muted">
-                                    <span
-                                      style={{ width: `${pick.setup_quality}%` }}
-                                      className="block h-full rounded-full bg-amber-400"
-                                    />
+                                {typeof pick.expected_r === "number" && (
+                                  <span
+                                    className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                                      pick.expected_r >= 0.35
+                                        ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                                        : "bg-amber-500/15 text-amber-600 dark:text-amber-300"
+                                    }`}
+                                    title="Estimated Net Expectancy after fees & slippage"
+                                  >
+                                    {pick.expected_r >= 0 ? "+" : ""}
+                                    {pick.expected_r}R
                                   </span>
                                 )}
                               </div>
@@ -845,6 +850,19 @@ export function ScreenerPage() {
                                 {pick.time_horizon_hours && (
                                   <span className="text-ink-muted">
                                     ~{pick.time_horizon_hours}h
+                                  </span>
+                                )}
+                                {pick.correlation_with_leader && (
+                                  <span
+                                    className={
+                                      pick.correlation_with_leader
+                                        .is_high_correlation_clone
+                                        ? "text-amber-600 dark:text-amber-400"
+                                        : "text-emerald-600 dark:text-emerald-400"
+                                    }
+                                  >
+                                    Corr {pick.correlation_with_leader.correlation} w/{" "}
+                                    {pick.correlation_with_leader.symbol.split("/")[0]}
                                   </span>
                                 )}
                               </div>
@@ -985,19 +1003,24 @@ export function ScreenerPage() {
                         )}
                       </div>
 
-                      {/* Col 4: Quality, RS, Vol & Horizon */}
+                      {/* Col 4: Quality, Expectancy, RS, Vol & Correlation */}
                       <div className="space-y-1 text-[11px]">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className="text-ink-muted">Quality:</span>
                           <span className="font-mono font-bold text-ink">
                             {pick.setup_quality ?? "—"}/100
                           </span>
-                          {typeof pick.setup_quality === "number" && (
-                            <span className="h-1.5 w-8 overflow-hidden rounded-full bg-surface-muted">
-                              <span
-                                style={{ width: `${pick.setup_quality}%` }}
-                                className="block h-full rounded-full bg-sky-400"
-                              />
+                          {typeof pick.expected_r === "number" && (
+                            <span
+                              className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                                pick.expected_r >= 0.35
+                                  ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                                  : "bg-sky-500/15 text-sky-600 dark:text-sky-400"
+                              }`}
+                              title="Estimated Net Expectancy after fees & slippage"
+                            >
+                              {pick.expected_r >= 0 ? "+" : ""}
+                              {pick.expected_r}R
                             </span>
                           )}
                         </div>
@@ -1022,10 +1045,25 @@ export function ScreenerPage() {
                               </strong>
                             </span>
                           )}
-                          {pick.time_horizon_hours && (
-                            <span className="text-ink-muted">
-                              ~{pick.time_horizon_hours}h
+                          {pick.correlation_with_leader ? (
+                            <span
+                              className={
+                                pick.correlation_with_leader
+                                  .is_high_correlation_clone
+                                  ? "font-semibold text-amber-600 dark:text-amber-400"
+                                  : "text-emerald-600 dark:text-emerald-400"
+                              }
+                              title={`30-bar Pearson return correlation with ${pick.correlation_with_leader.symbol}`}
+                            >
+                              Corr {pick.correlation_with_leader.correlation} w/{" "}
+                              {pick.correlation_with_leader.symbol.split("/")[0]}
                             </span>
+                          ) : (
+                            pick.time_horizon_hours && (
+                              <span className="text-ink-muted">
+                                ~{pick.time_horizon_hours}h
+                              </span>
+                            )
                           )}
                         </div>
                       </div>

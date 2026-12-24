@@ -1,7 +1,11 @@
 import type { MarketCategory, Timeframe } from "../../schemas/market";
 import { fetchCandlesFromExchange } from "../exchange/marketData";
 import type { OhlcvBar } from "../indicators";
-import { analyzeTechnicalSignals, dtoToBars } from "../signals";
+import {
+  analyzeTechnicalSignals,
+  dtoToBars,
+  timeframeToSeconds,
+} from "../signals";
 import { evaluateCandlesAgainstPrediction } from "./outcomeEvaluator";
 import { computeDeterministicVerdict } from "./predictionEngine";
 
@@ -14,6 +18,24 @@ export interface BacktestStatsBucket {
   winRatePercent: number;
   avgRealizedR: number;
   expectancyR: number;
+  grossExpectancyR?: number;
+}
+
+export interface BacktestCostAssumptions {
+  enabled: boolean;
+  feeBpsPerSide: number;
+  slippageBpsPerSide: number;
+  fundingBpsPer8h: number;
+  avgCostDragR: number;
+}
+
+export interface WalkForwardSplitSummary {
+  splitRatio: string;
+  inSample: BacktestStatsBucket;
+  outOfSample: BacktestStatsBucket;
+  baselineOutOfSampleExpectancyR: number;
+  beatsBaselineOutOfSample: boolean;
+  overfitWarning: boolean;
 }
 
 export interface BacktestReportDto {
@@ -23,6 +45,7 @@ export interface BacktestReportDto {
   barsTested: number;
   signalsEvaluated: number;
   skippedNoTrade: number;
+  costAssumptions: BacktestCostAssumptions;
   overall: {
     trades: number;
     wins: number;
@@ -31,9 +54,11 @@ export interface BacktestReportDto {
     winRatePercent: number;
     avgRealizedR: number;
     expectancyR: number;
+    grossExpectancyR: number;
     profitFactor: number;
     maxDrawdownR: number;
   };
+  walkForward: WalkForwardSplitSummary;
   baselineEmaTrend: {
     trades: number;
     winRatePercent: number;
@@ -41,6 +66,7 @@ export interface BacktestReportDto {
     expectancyR: number;
   };
   byRegime: BacktestStatsBucket[];
+  bySetupType: BacktestStatsBucket[];
   calibrationBands: Array<{
     band: string;
     trades: number;
@@ -51,35 +77,88 @@ export interface BacktestReportDto {
   disclaimer: string;
 }
 
+function defaultCostsForMarket(market: MarketCategory): {
+  feeBpsPerSide: number;
+  slippageBpsPerSide: number;
+  fundingBpsPer8h: number;
+} {
+  if (market === "futures" || market === "margin") {
+    return { feeBpsPerSide: 5, slippageBpsPerSide: 4, fundingBpsPer8h: 1.5 };
+  }
+  if (market === "spot") {
+    return { feeBpsPerSide: 6, slippageBpsPerSide: 4, fundingBpsPer8h: 0 };
+  }
+  return { feeBpsPerSide: 2, slippageBpsPerSide: 2.5, fundingBpsPer8h: 0 };
+}
+
+function computeTradeCostDragR(params: {
+  entryPrice: number;
+  stopLoss: number;
+  holdingHours: number;
+  highVolatility: boolean;
+  feeBpsPerSide: number;
+  slippageBpsPerSide: number;
+  fundingBpsPer8h: number;
+}): number {
+  const riskPct =
+    params.entryPrice > 0
+      ? Math.abs(params.entryPrice - params.stopLoss) / params.entryPrice
+      : 0.01;
+  const safeRiskPct = Math.max(0.002, riskPct);
+  const slipMult = params.highVolatility ? 1.5 : 1.0;
+  const roundTripFeePct = (params.feeBpsPerSide * 2) / 10_000;
+  const roundTripSlipPct = (params.slippageBpsPerSide * 2 * slipMult) / 10_000;
+  const fundingPeriods = Math.max(0, params.holdingHours / 8);
+  const fundingPct = (params.fundingBpsPer8h * fundingPeriods) / 10_000;
+  const totalCostPct = roundTripFeePct + roundTripSlipPct + fundingPct;
+  return Number(Math.min(0.45, totalCostPct / safeRiskPct).toFixed(3));
+}
+
+function classifyBacktestSetupType(
+  signals: ReturnType<typeof analyzeTechnicalSignals>,
+  direction: "long" | "short"
+): string {
+  const hasSweep = signals.smc.liquiditySweeps.some(
+    (s) =>
+      (direction === "long" && s.side === "sell_side") ||
+      (direction === "short" && s.side === "buy_side")
+  );
+  if (hasSweep) return "liquidity_sweep_reversal";
+  if (signals.indicators.rating.scoringMode === "mean_reversion") {
+    return "mean_reversion_extremes";
+  }
+  const setup =
+    direction === "long" ? signals.tradeFraming.long : signals.tradeFraming.short;
+  if (setup.entryZone.mode === "wait_for_retest") {
+    return "smc_ob_ote_retest";
+  }
+  return "trend_continuation";
+}
+
 function summarizeBucket(
   label: string,
-  items: Array<{ status: "hit_tp" | "hit_sl" | "expired"; realizedR: number }>
+  items: Array<{
+    status: "hit_tp" | "hit_sl" | "expired";
+    netR: number;
+    grossR: number;
+  }>
 ): BacktestStatsBucket {
-  const wins = items.filter((i) => i.status === "hit_tp").length;
-  const losses = items.filter((i) => i.status === "hit_sl").length;
+  const wins = items.filter((i) => i.netR > 0).length;
+  const losses = items.filter((i) => i.netR < 0).length;
   const expired = items.filter((i) => i.status === "expired").length;
   const decided = wins + losses;
   const winRatePercent = decided > 0 ? Math.round((wins / decided) * 100) : 0;
   const avgRealizedR =
     items.length > 0
+      ? Number((items.reduce((s, i) => s + i.netR, 0) / items.length).toFixed(2))
+      : 0;
+  const expectancyR = avgRealizedR;
+  const grossExpectancyR =
+    items.length > 0
       ? Number(
-          (items.reduce((s, i) => s + i.realizedR, 0) / items.length).toFixed(2)
+          (items.reduce((s, i) => s + i.grossR, 0) / items.length).toFixed(2)
         )
       : 0;
-  const winAvg =
-    wins > 0
-      ? items
-          .filter((i) => i.status === "hit_tp")
-          .reduce((s, i) => s + Math.max(0, i.realizedR), 0) / wins
-      : 0;
-  const lossAvg =
-    losses > 0
-      ? items
-          .filter((i) => i.status === "hit_sl")
-          .reduce((s, i) => s + Math.abs(Math.min(0, i.realizedR)), 0) / losses
-      : 0;
-  const pWin = decided > 0 ? wins / decided : 0;
-  const expectancyR = Number((pWin * winAvg - (1 - pWin) * lossAvg).toFixed(2));
 
   return {
     label,
@@ -90,16 +169,15 @@ function summarizeBucket(
     winRatePercent,
     avgRealizedR,
     expectancyR,
+    grossExpectancyR,
   };
 }
 
 /**
- * Zero-look-ahead chronological replay backtester (Phase A).
- * Replays stored/historical closed candles bar-by-bar, producing:
- * - Win rate, Avg R, Expectancy, Profit Factor, Max Drawdown (R)
- * - Baseline comparison ("always follow EMA20/EMA50 trend")
- * - Breakdown by market regime
- * - Calibration curve (predicted confidence vs actual hit rate)
+ * Zero-look-ahead chronological replay backtester (Phase A v3).
+ * - Accounts for round-trip fees, volatility-scaled slippage, and perpetual funding drag
+ * - Splits history chronologically into 60% In-Sample and 40% Out-of-Sample walk-forward windows
+ * - Produces per-regime, per-setup-archetype, and confidence-calibration breakdowns vs EMA20/50 baseline
  */
 export function runHistoricalBacktest(params: {
   symbol: string;
@@ -108,6 +186,7 @@ export function runHistoricalBacktest(params: {
   bars: OhlcvBar[];
   minRiskReward?: number;
   stepSize?: number;
+  includeCosts?: boolean;
 }): BacktestReportDto {
   const {
     symbol,
@@ -116,21 +195,32 @@ export function runHistoricalBacktest(params: {
     bars,
     minRiskReward = 1.5,
     stepSize = 3,
+    includeCosts = true,
   } = params;
 
+  const costDefaults = defaultCostsForMarket(market);
+  const tfHours = timeframeToSeconds(timeframe) / 3600;
   const warmup = 80;
   const horizonBars = 24;
   const maxEnd = Math.max(warmup, bars.length - horizonBars);
+  const oosSplitBarIndex =
+    warmup + Math.floor(Math.max(1, maxEnd - warmup) * 0.6);
 
   const engineTrades: Array<{
+    barIndex: number;
     status: "hit_tp" | "hit_sl" | "expired";
-    realizedR: number;
+    grossR: number;
+    netR: number;
+    costDragR: number;
     regime: string;
+    setupType: string;
     confidence: number;
   }> = [];
   const baselineTrades: Array<{
+    barIndex: number;
     status: "hit_tp" | "hit_sl" | "expired";
-    realizedR: number;
+    grossR: number;
+    netR: number;
   }> = [];
 
   let signalsEvaluated = 0;
@@ -153,8 +243,11 @@ export function runHistoricalBacktest(params: {
       minRiskReward,
     });
 
-    const entryTimeIso = new Date(historySlice[historySlice.length - 1].time * 1000).toISOString();
+    const entryTimeIso = new Date(
+      historySlice[historySlice.length - 1].time * 1000
+    ).toISOString();
     const evalEndMs = (futureSlice[futureSlice.length - 1].time + 1) * 1000;
+    const highVol = signals.indicators.regime.highVolatilityWarning;
 
     // 1. Engine trade
     if (verdict.direction === "no_trade") {
@@ -176,27 +269,48 @@ export function runHistoricalBacktest(params: {
         timeframe,
         candles: futureSlice,
         nowMs: evalEndMs,
+        moveStopToBreakEvenAtTp1: true,
       });
 
       if (evalRes.status !== "active") {
+        const grossR = evalRes.realizedR ?? 0;
+        const estHoldingHours = Math.max(tfHours, tfHours * (horizonBars * 0.5));
+        const costDragR = includeCosts
+          ? computeTradeCostDragR({
+              entryPrice: setup.entry,
+              stopLoss: setup.stopLoss,
+              holdingHours: estHoldingHours,
+              highVolatility: highVol,
+              ...costDefaults,
+            })
+          : 0;
+        const netR = Number((grossR - costDragR).toFixed(3));
         engineTrades.push({
+          barIndex: i,
           status: evalRes.status,
-          realizedR: evalRes.realizedR ?? 0,
+          grossR,
+          netR,
+          costDragR,
           regime: signals.indicators.regime.regime,
+          setupType: classifyBacktestSetupType(signals, verdict.direction),
           confidence: verdict.confidence,
         });
       }
     }
 
-    // 2. Simple baseline: always follow EMA20 vs EMA50 trend
+    // 2. Simple baseline: always follow EMA20 vs EMA50 trend (with identical cost model)
     const ema20 = signals.indicators.ema.ema20;
     const ema50 = signals.indicators.ema.ema50;
     if (ema20 !== null && ema50 !== null && ema20 !== ema50) {
       const baseDir: "long" | "short" = ema20 > ema50 ? "long" : "short";
-      const atr = signals.indicators.volatility.atr14 ?? signals.indicators.lastPrice * 0.015;
+      const atr =
+        signals.indicators.volatility.atr14 ?? signals.indicators.lastPrice * 0.015;
       const entry = signals.indicators.lastPrice;
       const sl = baseDir === "long" ? entry - atr * 1.5 : entry + atr * 1.5;
-      const tp = baseDir === "long" ? entry + atr * 3.0 : Math.max(0.000001, entry - atr * 3.0);
+      const tp =
+        baseDir === "long"
+          ? entry + atr * 3.0
+          : Math.max(0.000001, entry - atr * 3.0);
       const baseEval = evaluateCandlesAgainstPrediction({
         direction: baseDir,
         entry_price: entry,
@@ -206,27 +320,40 @@ export function runHistoricalBacktest(params: {
         timeframe,
         candles: futureSlice,
         nowMs: evalEndMs,
+        moveStopToBreakEvenAtTp1: true,
       });
       if (baseEval.status !== "active") {
+        const grossR = baseEval.realizedR ?? 0;
+        const baseCostR = includeCosts
+          ? computeTradeCostDragR({
+              entryPrice: entry,
+              stopLoss: sl,
+              holdingHours: Math.max(tfHours, tfHours * (horizonBars * 0.5)),
+              highVolatility: highVol,
+              ...costDefaults,
+            })
+          : 0;
         baselineTrades.push({
+          barIndex: i,
           status: baseEval.status,
-          realizedR: baseEval.realizedR ?? 0,
+          grossR,
+          netR: Number((grossR - baseCostR).toFixed(3)),
         });
       }
     }
   }
 
   const overallBucket = summarizeBucket("overall", engineTrades);
-  const grossWinR = engineTrades
-    .filter((t) => t.realizedR > 0)
-    .reduce((s, t) => s + t.realizedR, 0);
-  const grossLossR = engineTrades
-    .filter((t) => t.realizedR < 0)
-    .reduce((s, t) => s + Math.abs(t.realizedR), 0);
+  const netWinR = engineTrades
+    .filter((t) => t.netR > 0)
+    .reduce((s, t) => s + t.netR, 0);
+  const netLossR = engineTrades
+    .filter((t) => t.netR < 0)
+    .reduce((s, t) => s + Math.abs(t.netR), 0);
   const profitFactor =
-    grossLossR > 0
-      ? Number((grossWinR / grossLossR).toFixed(2))
-      : grossWinR > 0
+    netLossR > 0
+      ? Number((netWinR / netLossR).toFixed(2))
+      : netWinR > 0
         ? 99
         : 0;
 
@@ -234,18 +361,58 @@ export function runHistoricalBacktest(params: {
   let peak = 0;
   let maxDrawdownR = 0;
   for (const t of engineTrades) {
-    equity += t.realizedR;
+    equity += t.netR;
     if (equity > peak) peak = equity;
     const dd = peak - equity;
     if (dd > maxDrawdownR) maxDrawdownR = dd;
   }
 
-  // Group by market regime
+  const avgCostDragR =
+    engineTrades.length > 0
+      ? Number(
+          (
+            engineTrades.reduce((s, t) => s + t.costDragR, 0) /
+            engineTrades.length
+          ).toFixed(3)
+        )
+      : 0;
+
+  // Walk-forward 60% In-Sample / 40% Out-of-Sample validation split
+  const inSampleTrades = engineTrades.filter(
+    (t) => t.barIndex < oosSplitBarIndex
+  );
+  const outOfSampleTrades = engineTrades.filter(
+    (t) => t.barIndex >= oosSplitBarIndex
+  );
+  const baselineOosTrades = baselineTrades.filter(
+    (t) => t.barIndex >= oosSplitBarIndex
+  );
+  const inSampleSummary = summarizeBucket("in_sample_60pct", inSampleTrades);
+  const outOfSampleSummary = summarizeBucket(
+    "out_of_sample_40pct",
+    outOfSampleTrades
+  );
+  const baselineOosSummary = summarizeBucket("baseline_oos", baselineOosTrades);
+
+  const overfitWarning =
+    inSampleSummary.trades >= 4 &&
+    outOfSampleSummary.trades >= 3 &&
+    inSampleSummary.expectancyR - outOfSampleSummary.expectancyR > 0.45;
+
+  // Group by market regime & by setup archetype
   const regimes = Array.from(new Set(engineTrades.map((t) => t.regime)));
   const byRegime = regimes.map((reg) =>
     summarizeBucket(
       reg,
       engineTrades.filter((t) => t.regime === reg)
+    )
+  );
+
+  const setupTypes = Array.from(new Set(engineTrades.map((t) => t.setupType)));
+  const bySetupType = setupTypes.map((st) =>
+    summarizeBucket(
+      st,
+      engineTrades.filter((t) => t.setupType === st)
     )
   );
 
@@ -265,15 +432,11 @@ export function runHistoricalBacktest(params: {
       const avgConf = Math.round(
         subset.reduce((s, t) => s + t.confidence, 0) / subset.length
       );
-      const decided = subset.filter(
-        (t) => t.status === "hit_tp" || t.status === "hit_sl"
-      );
+      const decided = subset.filter((t) => t.netR !== 0);
       const actualWin =
         decided.length > 0
           ? Math.round(
-              (decided.filter((t) => t.status === "hit_tp").length /
-                decided.length) *
-                100
+              (decided.filter((t) => t.netR > 0).length / decided.length) * 100
             )
           : 0;
       return {
@@ -295,6 +458,13 @@ export function runHistoricalBacktest(params: {
     barsTested: bars.length,
     signalsEvaluated,
     skippedNoTrade,
+    costAssumptions: {
+      enabled: includeCosts,
+      feeBpsPerSide: includeCosts ? costDefaults.feeBpsPerSide : 0,
+      slippageBpsPerSide: includeCosts ? costDefaults.slippageBpsPerSide : 0,
+      fundingBpsPer8h: includeCosts ? costDefaults.fundingBpsPer8h : 0,
+      avgCostDragR,
+    },
     overall: {
       trades: overallBucket.trades,
       wins: overallBucket.wins,
@@ -303,8 +473,18 @@ export function runHistoricalBacktest(params: {
       winRatePercent: overallBucket.winRatePercent,
       avgRealizedR: overallBucket.avgRealizedR,
       expectancyR: overallBucket.expectancyR,
+      grossExpectancyR: overallBucket.grossExpectancyR ?? overallBucket.expectancyR,
       profitFactor,
       maxDrawdownR: Number(maxDrawdownR.toFixed(2)),
+    },
+    walkForward: {
+      splitRatio: "60% In-Sample / 40% Out-of-Sample",
+      inSample: inSampleSummary,
+      outOfSample: outOfSampleSummary,
+      baselineOutOfSampleExpectancyR: baselineOosSummary.expectancyR,
+      beatsBaselineOutOfSample:
+        outOfSampleSummary.expectancyR >= baselineOosSummary.expectancyR,
+      overfitWarning,
     },
     baselineEmaTrend: {
       trades: baselineSummary.trades,
@@ -313,9 +493,10 @@ export function runHistoricalBacktest(params: {
       expectancyR: baselineSummary.expectancyR,
     },
     byRegime,
+    bySetupType,
     calibrationBands,
     disclaimer:
-      "Historical replay backtest for evaluation only — past performance does not guarantee future results.",
+      "Net-of-cost walk-forward historical replay for evaluation only — past performance does not guarantee future results.",
   };
 }
 
@@ -326,7 +507,7 @@ export async function runLiveBacktestForSymbol(options: {
   minRiskReward?: number;
   limit?: number;
 }): Promise<BacktestReportDto> {
-  const { symbol, market, timeframe, minRiskReward = 1.5, limit = 300 } = options;
+  const { symbol, market, timeframe, minRiskReward = 1.5, limit = 320 } = options;
   const raw = await fetchCandlesFromExchange(symbol, timeframe, limit, market);
   if (raw.length < 100) {
     const err = new Error(

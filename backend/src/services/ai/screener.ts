@@ -13,6 +13,7 @@ import {
   dtoToBars,
   type EntryZone,
   type MultiTimeframeAlignmentReport,
+  type TradeExecutionPlan,
 } from "../signals";
 import {
   fetchSupportingMarketData,
@@ -33,6 +34,10 @@ import {
   UNIFIED_CANDLE_LIMIT,
   UNIFIED_MACRO_NEWS_LIMIT,
 } from "./predictionEngine";
+import {
+  buildBtcLeaderContext,
+  computeReturnCorrelation,
+} from "./traderContext";
 
 export type ScreenerTier = "top_pick" | "watchlist" | "avoid";
 
@@ -64,6 +69,14 @@ export interface ScreenerCandidateDto {
   target2: number | null;
   risk_reward_1: number | null;
   risk_reward_2: number | null;
+  expected_r?: number | null;
+  correlation_with_leader?: {
+    symbol: string;
+    correlation: number;
+    is_high_correlation_clone: boolean;
+  } | null;
+  execution_plan?: TradeExecutionPlan | null;
+  oi_price_regime?: string | null;
   trigger_condition: string | null;
   mtf_agreement: MtfAgreementSummary | null;
   risk_warnings: string[];
@@ -110,7 +123,7 @@ export interface WhyNotResponseDto {
 }
 
 const DISCLAIMER =
-  "Deterministic v2 screening & AI explanations for decision support only — not financial advice. CandleMind never places trades.";
+  "Quantitative multi-factor screening & AI explanations for decision support only — not financial advice. CandleMind never places trades.";
 
 // 3-minute in-memory scan cache per (market, timeframe, minRiskReward) to avoid flicker & wasted subrequests
 const SCREENER_CACHE_TTL_MS = 3 * 60 * 1000;
@@ -121,16 +134,31 @@ const screenerCache = new Map<
 
 function getDefaultUniverseForMarket(market: MarketCategory): string[] {
   if (market === "stocks") {
-    return ["AAPL", "NVDA", "TSLA", "MSFT", "AMZN", "META", "GOOGL", "AMD"];
+    return [
+      "AAPL",
+      "NVDA",
+      "TSLA",
+      "MSFT",
+      "AMZN",
+      "META",
+      "GOOGL",
+      "AMD",
+      "NFLX",
+      "AVGO",
+      "JPM",
+      "COIN",
+      "CRM",
+      "PLTR",
+    ];
   }
   if (market === "commodities") {
     return ["GC=F", "SI=F", "CL=F"];
   }
   if (market === "etfs") {
-    return ["SPY", "QQQ", "DIA", "IWM"];
+    return ["SPY", "QQQ", "DIA", "IWM", "GLD", "TLT"];
   }
   if (market === "forex") {
-    return ["EUR/USD", "GBP/USD", "USD/JPY", "AUD/USD"];
+    return ["EUR/USD", "GBP/USD", "USD/JPY", "AUD/USD", "USD/CAD", "USD/CHF"];
   }
   return [
     "BTC/USDT",
@@ -143,6 +171,16 @@ function getDefaultUniverseForMarket(market: MarketCategory): string[] {
     "LINK/USDT",
     "SUI/USDT",
     "ADA/USDT",
+    "NEAR/USDT",
+    "LTC/USDT",
+    "DOT/USDT",
+    "APT/USDT",
+    "ARB/USDT",
+    "INJ/USDT",
+    "OP/USDT",
+    "UNI/USDT",
+    "ATOM/USDT",
+    "TRX/USDT",
   ];
 }
 
@@ -199,10 +237,10 @@ export function computeHorizonWeightedMtf(
 
   const weights: Record<string, number> =
     scanTimeframe === "15m" || scanTimeframe === "5m" || scanTimeframe === "1m"
-      ? { "15m": 0.45, "1h": 0.35, "4h": 0.15, "1d": 0.05 }
-      : scanTimeframe === "4h" || scanTimeframe === "1d"
-        ? { "15m": 0.05, "1h": 0.15, "4h": 0.38, "1d": 0.42 }
-        : { "15m": 0.1, "1h": 0.4, "4h": 0.35, "1d": 0.15 }; // Default 1h swing weighting
+      ? { "15m": 0.4, "1h": 0.32, "4h": 0.16, "1d": 0.08, "1w": 0.04 }
+      : scanTimeframe === "4h" || scanTimeframe === "1d" || scanTimeframe === "1w"
+        ? { "15m": 0.04, "1h": 0.12, "4h": 0.32, "1d": 0.34, "1w": 0.18 }
+        : { "15m": 0.08, "1h": 0.34, "4h": 0.3, "1d": 0.18, "1w": 0.1 }; // Default 1h swing weighting
 
   let sum = 0;
   let wTotal = 0;
@@ -240,12 +278,38 @@ export function toGlobalMacroOnlySupporting(
 }
 
 /**
+ * Estimates conservative net per-trade R-multiple expectancy after round-trip fees,
+ * slippage & partial TP1 execution using shrinkage toward a 48% base rate so
+ * uncalibrated setups never advertise inflated expectancy.
+ */
+export function estimateCandidateExpectancyR(params: {
+  confidence: number;
+  riskReward1: number;
+  riskReward2: number;
+  market: MarketCategory;
+}): number {
+  const rawProb = Math.max(0.25, Math.min(0.7, params.confidence / 100));
+  const winProb = Math.min(0.58, 0.48 * 0.45 + rawProb * 0.55);
+  const blendedRewardR = params.riskReward1 * 0.65 + params.riskReward2 * 0.35;
+  const costDragR =
+    params.market === "futures" || params.market === "margin"
+      ? 0.12
+      : params.market === "spot"
+        ? 0.14
+        : 0.06;
+  const netExp = winProb * blendedRewardR - (1 - winProb) * 1.0 - costDragR;
+  return Number(netExp.toFixed(2));
+}
+
+/**
  * Composite Setup Quality Rank (0..100):
- * - Conviction & confidence (35%)
- * - Horizon-weighted MTF agreement (20%)
- * - Relative strength vs benchmark (15%)
- * - Volume confirmation & trend cleanliness (15%)
- * - Reachable Risk/Reward ratio (15%)
+ * - Pullback value / anti-chase entry location (20%)
+ * - Conviction & calibrated confidence (22%)
+ * - Net R-multiple expectancy (16%)
+ * - Horizon-weighted MTF agreement (18%)
+ * - Relative strength vs benchmark (10%)
+ * - Volume confirmation & trend cleanliness (8%)
+ * - Reachable Risk/Reward ratio (6%)
  */
 export function computeSetupQuality(params: {
   compositeScore: number;
@@ -256,28 +320,130 @@ export function computeSetupQuality(params: {
   volumeRatio: number;
   trendEfficiency: number;
   bestRR: number;
+  expectedR?: number | null;
+  ema20StretchAtr?: number | null;
 }): number {
-  const convScore = Math.min(100, (Math.abs(params.compositeScore) * 0.8 + params.confidence * 0.5));
+  const convScore = Math.min(
+    100,
+    Math.abs(params.compositeScore) * 0.75 + params.confidence * 0.45
+  );
   const mtfScore = Math.min(100, Math.max(0, params.alignedRatio * 100));
+
+  // Pullback value: rewards entries near EMA20 (0..0.85 ATR) and penalizes climax chases (>1.2 ATR)
+  let pullbackScore = 65;
+  if (typeof params.ema20StretchAtr === "number") {
+    const absStretch = Math.abs(params.ema20StretchAtr);
+    if (absStretch <= 0.85) {
+      pullbackScore = 95 - absStretch * 15;
+    } else if (absStretch <= 1.35) {
+      pullbackScore = Math.max(35, 82 - (absStretch - 0.85) * 90);
+    } else {
+      pullbackScore = Math.max(5, 35 - (absStretch - 1.35) * 40);
+    }
+  }
 
   let rsScore = 50;
   if (params.relativeStrengthPct !== null) {
     const dir = params.direction === "short" ? -1 : 1;
-    const orientedRs = params.relativeStrengthPct * dir;
-    rsScore = Math.max(0, Math.min(100, 50 + orientedRs * 5));
+    // Cap oriented RS reward so already-pumped/dumped outliers don't dominate ranking
+    const orientedRs = Math.max(-4, Math.min(4, params.relativeStrengthPct * dir));
+    rsScore = Math.max(0, Math.min(100, 50 + orientedRs * 8));
   }
 
   const volScore = Math.min(100, params.volumeRatio * 65);
-  const effScore = Math.min(100, params.trendEfficiency * 165);
-  const qualityCleanliness = volScore * 0.5 + effScore * 0.5;
-  const rrScore = Math.min(100, (Math.max(0, params.bestRR) / 3.0) * 100);
+  const effScore = Math.min(100, params.trendEfficiency * 150);
+  const qualityCleanliness = volScore * 0.55 + effScore * 0.45;
+  const rrScore = Math.min(100, (Math.max(0, params.bestRR) / 2.6) * 100);
+  const expR = params.expectedR ?? 0.15;
+  const expScore = Math.max(0, Math.min(100, 45 + expR * 60));
 
   return Math.round(
-    convScore * 0.35 +
-      mtfScore * 0.2 +
-      rsScore * 0.15 +
-      qualityCleanliness * 0.15 +
-      rrScore * 0.15
+    pullbackScore * 0.2 +
+      convScore * 0.22 +
+      expScore * 0.16 +
+      mtfScore * 0.18 +
+      rsScore * 0.1 +
+      qualityCleanliness * 0.08 +
+      rrScore * 0.06
+  );
+}
+
+/**
+ * Pearson Return Correlation Diversification Pass (Phase F).
+ * Ranks uncorrelated directional leaders ahead of redundant high-beta clones (>0.85 correlation)
+ * and warns traders not to double-stack full 1R exposure on near-identical setups.
+ */
+export function applyCorrelationDiversification(
+  candidates: ScreenerCandidateDto[],
+  barsBySymbol: Map<string, OhlcvBar[]>
+): ScreenerCandidateDto[] {
+  const sorted = [...candidates].sort(
+    (a, b) =>
+      b.setup_quality - a.setup_quality ||
+      (b.expected_r ?? -9) - (a.expected_r ?? -9) ||
+      Math.abs(b.composite_score) - Math.abs(a.composite_score)
+  );
+
+  const acceptedLeaders: ScreenerCandidateDto[] = [];
+  const adjusted = sorted.map((cand) => {
+    const candBars = barsBySymbol.get(cand.symbol);
+    if (!candBars || cand.direction === "no_trade") {
+      acceptedLeaders.push(cand);
+      return { ...cand, correlation_with_leader: null };
+    }
+
+    let highestCorr: { symbol: string; corr: number } | null = null;
+    let highCorrCloneCount = 0;
+
+    for (const leader of acceptedLeaders) {
+      if (leader.direction !== cand.direction) continue;
+      const leaderBars = barsBySymbol.get(leader.symbol);
+      if (!leaderBars) continue;
+      const corr = computeReturnCorrelation(candBars, leaderBars, 30);
+      if (corr === null) continue;
+      if (!highestCorr || corr > highestCorr.corr) {
+        highestCorr = { symbol: leader.symbol, corr };
+      }
+      if (corr >= 0.85) {
+        highCorrCloneCount += 1;
+      }
+    }
+
+    acceptedLeaders.push(cand);
+
+    if (!highestCorr) {
+      return { ...cand, correlation_with_leader: null };
+    }
+
+    const isClone = highestCorr.corr >= 0.85;
+    const penalty = isClone ? (highCorrCloneCount >= 2 ? 12 : 6) : 0;
+    const updatedWarnings =
+      isClone
+        ? Array.from(
+            new Set([
+              `High return correlation (${highestCorr.corr.toFixed(2)} with ${highestCorr.symbol}) — scale risk if trading both.`,
+              ...cand.risk_warnings,
+            ])
+          ).slice(0, 4)
+        : cand.risk_warnings;
+
+    return {
+      ...cand,
+      setup_quality: Math.max(1, cand.setup_quality - penalty),
+      risk_warnings: updatedWarnings,
+      correlation_with_leader: {
+        symbol: highestCorr.symbol,
+        correlation: highestCorr.corr,
+        is_high_correlation_clone: isClone,
+      },
+    };
+  });
+
+  return adjusted.sort(
+    (a, b) =>
+      b.setup_quality - a.setup_quality ||
+      (b.expected_r ?? -9) - (a.expected_r ?? -9) ||
+      Math.abs(b.composite_score) - Math.abs(a.composite_score)
   );
 }
 
@@ -303,16 +469,18 @@ export function classifyCandidateTier(params: {
 
   const absScore = Math.abs(params.compositeScore);
   const isBull = params.compositeScore >= 0;
-  const watchThreshold = Math.max(18, DEFAULT_ENGINE_WEIGHTS.convictionThreshold - 6);
+  const watchThreshold = Math.max(17, DEFAULT_ENGINE_WEIGHTS.convictionThreshold - 8);
+
+  // Pre-breakout volatility squeeze readiness even when directional score is coiled (absScore >= 12)
+  if (params.squeeze && absScore >= 12 && params.bestRR >= params.minRiskReward * 0.85) {
+    const level = isBull ? params.highPrice : params.lowPrice;
+    return {
+      tier: "watchlist",
+      triggerCondition: `Coiled volatility squeeze (${params.volumeRatio}x vol) — wait for closed candle ${isBull ? "above" : "below"} $${level} with >1.1x volume expansion.`,
+    };
+  }
 
   if (absScore >= watchThreshold && params.bestRR >= params.minRiskReward * 0.85) {
-    if (params.squeeze) {
-      const level = isBull ? params.highPrice : params.lowPrice;
-      return {
-        tier: "watchlist",
-        triggerCondition: `Wait for closed candle ${isBull ? "above" : "below"} $${level} with >1.0x volume to break squeeze.`,
-      };
-    }
     if (params.volumeRatio < DEFAULT_ENGINE_WEIGHTS.minVolumeRatio) {
       return {
         tier: "watchlist",
@@ -441,8 +609,8 @@ export async function screenBestCoins(options: {
     }
   }
 
-  // Build dynamic liquid universe (1 ticker fetch for crypto, fallback to defaults)
-  let universe = getDefaultUniverseForMarket(market);
+  // Build dynamic liquid universe (14 top-volume pairs for crypto to fit cleanly inside Cloudflare Workers' 50-subrequest limit)
+  let universe = getDefaultUniverseForMarket(market).slice(0, 14);
   if (market === "spot" || market === "futures" || market === "margin") {
     try {
       const liveTickers = await fetchSupportedSymbolsWithTickers(market);
@@ -450,10 +618,12 @@ export async function screenBestCoins(options: {
         const sorted = liveTickers
           .filter((t) => Number(t.volume_24h ?? 0) > 0 && !t.symbol.startsWith("USDC/"))
           .sort((a, b) => Number(b.volume_24h ?? 0) - Number(a.volume_24h ?? 0))
-          .slice(0, 10)
+          .slice(0, 14)
           .map((t) => t.symbol);
         if (sorted.length >= 6) {
-          universe = Array.from(new Set(["BTC/USDT", "ETH/USDT", "SOL/USDT", ...sorted])).slice(0, 10);
+          universe = Array.from(
+            new Set(["BTC/USDT", "ETH/USDT", "SOL/USDT", ...sorted])
+          ).slice(0, 14);
         }
       }
     } catch {
@@ -483,6 +653,10 @@ export async function screenBestCoins(options: {
     benchCandlesR.status === "fulfilled" ? dtoToBars(benchCandlesR.value) : [];
   const benchClosedBars = dropFormingCandle(benchRawBars, timeframe).closedBars;
   const benchmarkReturnPct = calcRecentReturnPct(benchClosedBars, 20);
+  const btcLeaderContext =
+    benchmarkSymbol === "BTC/USDT"
+      ? buildBtcLeaderContext(benchClosedBars, timeframe)
+      : null;
 
   const macroFundamentals = analyzeMacroFundamentals({
     symbol: globalAnchor,
@@ -513,6 +687,10 @@ export async function screenBestCoins(options: {
               ? 0
               : null;
 
+        const absStretch = Math.abs(signals.indicators.rating.ema20StretchAtr ?? 0);
+        const stage1RankScore =
+          Math.abs(signals.summary.score) - (absStretch > 1.3 ? (absStretch - 1.3) * 18 : 0);
+
         return {
           symbol,
           bars,
@@ -520,6 +698,7 @@ export async function screenBestCoins(options: {
           trendEfficiency,
           relativeStrengthPct,
           absScore: Math.abs(signals.summary.score),
+          stage1RankScore,
         };
       } catch {
         return null;
@@ -529,47 +708,88 @@ export async function screenBestCoins(options: {
 
   const validStage1 = stage1Results
     .filter((item): item is NonNullable<typeof item> => item !== null)
-    .sort((a, b) => b.absScore - a.absScore);
+    .sort((a, b) => b.stage1RankScore - a.stage1RankScore);
 
-  // Pick top 6 finalists for Stage 2 MTF + per-symbol order-flow enrichment
-  const finalistSet = new Set(validStage1.slice(0, 6).map((c) => c.symbol));
+  const barsBySymbol = new Map<string, OhlcvBar[]>();
+  for (const item of validStage1) {
+    barsBySymbol.set(item.symbol, item.bars);
+  }
 
-  // ── STAGE 2: Full evaluation (MTF + own order book/funding ONLY for finalists, never BTC->alt leakage!) ──
+  // Cap Stage 2 finalists to top 4 pullback-ranked assets (4 × 4 MTF = 16 subrequests)
+  // so total Screener subrequests stay safely below Cloudflare Workers' 50-subrequest limit on cold isolates.
+  const topFinalists = validStage1.slice(0, 4).map((c) => c.symbol);
+  const finalistSet = new Set(topFinalists);
+
+  // ── STAGE 2: Full evaluation (MTF reusing Stage 1 bars + global macro/supporting context) ──
   const evaluated = await Promise.all(
     validStage1.map(async (item): Promise<ScreenerCandidateDto> => {
       const { symbol, bars, signals, trendEfficiency, relativeStrengthPct } = item;
       const isFinalist = finalistSet.has(symbol);
 
-      const [mtf, ownSupporting, dedicatedAssetNews] = isFinalist
-        ? await Promise.all([
-            analyzeMultiTimeframeAlignment(symbol, market).catch(() => null),
-            symbol === globalAnchor
-              ? Promise.resolve(rawAnchorSupporting)
-              : fetchSupportingMarketData(symbol, env).catch(() => globalMacroOnlySupporting),
-            fetchAggregatedNews({ env, symbol, limit: UNIFIED_ASSET_NEWS_LIMIT })
-              .then((r) => r.articles)
-              .catch(() => null),
-          ])
-        : [null, globalMacroOnlySupporting, null];
+      const mtf = isFinalist
+        ? await analyzeMultiTimeframeAlignment(symbol, market, {
+            timeframe,
+            bars,
+          }).catch(() => null)
+        : null;
+      const ownBook =
+        symbol === globalAnchor ? (rawAnchorSupporting?.orderBook ?? null) : null;
+      const ownDeriv =
+        symbol === globalAnchor
+          ? (rawAnchorSupporting?.derivatives ?? null)
+          : null;
+      const dedicatedAssetNews = null;
 
-      // Ensure altcoins NEVER inherit BTC's orderBook/derivatives if their own fetch failed
-      const supportingForAsset =
+      // Merge per-asset orderBook & derivatives onto global macro context (identical to fetchSupportingMarketData!)
+      const supportingForAsset: SupportingMarketDataDto | null =
         symbol === globalAnchor
           ? rawAnchorSupporting
-          : ownSupporting && ownSupporting !== globalMacroOnlySupporting
-            ? ownSupporting
-            : globalMacroOnlySupporting;
+          : globalMacroOnlySupporting
+            ? {
+                ...globalMacroOnlySupporting,
+                symbol,
+                orderBook: ownBook,
+                derivatives: ownDeriv,
+              }
+            : ownBook || ownDeriv
+              ? {
+                  symbol,
+                  updatedAt: new Date().toISOString(),
+                  orderBook: ownBook,
+                  derivatives: ownDeriv,
+                  fearGreed: null,
+                  macro: {
+                    btcDominance: null,
+                    ethDominance: null,
+                    totalMarketCapUsd: null,
+                    marketCapChange24h: null,
+                    dxy: null,
+                    sp500: null,
+                    oil: null,
+                    onChainBtc: {
+                      source: "Mempool.space",
+                      mempoolTxCount: null,
+                      fastestFeeSatVb: null,
+                      blockHeight: null,
+                    },
+                  },
+                }
+              : null;
 
       const assetNews =
         dedicatedAssetNews ??
-        macroNews.filter((n) =>
-          n.related_symbols.some(
-            (rs) => rs.toUpperCase() === symbol.split("/")[0].toUpperCase()
+        macroNews
+          .filter((n) =>
+            n.related_symbols.some(
+              (rs) => rs.toUpperCase() === symbol.split("/")[0].toUpperCase()
+            )
           )
-        );
+          .slice(0, UNIFIED_ASSET_NEWS_LIMIT);
 
-      // Use the EXACT same unified decision function + raw unweighted MTF as AI Analysis!
-      // (So Top Trade Candidates NEVER disagree with clicking Run AI Analysis.)
+      const latestCandleTime =
+        bars[bars.length - 1]?.time ?? Math.floor(Date.now() / 1000);
+
+      // Use the EXACT same unified decision function + raw unweighted MTF + BTC leader context as AI Analysis!
       const { macroFundamentals: assetMacro, deterministicVerdict: verdict } =
         evaluateUnifiedAssetDecision({
           symbol,
@@ -580,6 +800,8 @@ export async function screenBestCoins(options: {
           macroNews,
           supporting: supportingForAsset,
           minRiskReward,
+          decisionTimeMs: latestCandleTime * 1000,
+          btcContext: btcLeaderContext,
         });
 
       // Keep horizon-weighted MTF strictly as a secondary ranking / watchlist tie-breaker
@@ -604,22 +826,37 @@ export async function screenBestCoins(options: {
           ? signals.tradeFraming.short
           : signals.tradeFraming.long;
 
-      const selected = verdict.direction !== "no_trade";
+      // Strict parity: ONLY finalists with verified MTF data can qualify as top_pick
+      const selected =
+        isFinalist && mtf !== null && verdict.direction !== "no_trade";
+      const effectiveDirection = selected ? verdict.direction : "no_trade";
       const bestRR = Math.max(setup.riskReward1, setup.riskReward2);
 
-      const { tier, triggerCondition } = classifyCandidateTier({
-        selected,
-        compositeScore: verdict.compositeScore,
-        warRisk: assetMacro.warGeopoliticalRisk,
-        alignedRatio: horizonMtf.alignedRatio,
-        squeeze: signals.indicators.regime.squeeze,
-        volumeRatio: signals.indicators.rating.volumeRatio,
-        bestRR,
-        minRiskReward,
-        highPrice: Math.max(...bars.slice(-14).map((b) => b.high)),
-        lowPrice: Math.min(...bars.slice(-14).map((b) => b.low)),
-        ema20: signals.indicators.ema.ema20,
-      });
+      const { tier, triggerCondition } = isFinalist
+        ? classifyCandidateTier({
+            selected,
+            compositeScore: verdict.compositeScore,
+            warRisk: assetMacro.warGeopoliticalRisk,
+            alignedRatio: horizonMtf.alignedRatio,
+            squeeze: signals.indicators.regime.squeeze,
+            volumeRatio: signals.indicators.rating.volumeRatio,
+            bestRR,
+            minRiskReward,
+            highPrice: Math.max(...bars.slice(-14).map((b) => b.high)),
+            lowPrice: Math.min(...bars.slice(-14).map((b) => b.low)),
+            ema20: signals.indicators.ema.ema20,
+          })
+        : { tier: "avoid" as ScreenerTier, triggerCondition: null };
+
+      const expectedR =
+        selected || tier === "watchlist"
+          ? estimateCandidateExpectancyR({
+              confidence: verdict.confidence,
+              riskReward1: setup.riskReward1,
+              riskReward2: setup.riskReward2,
+              market,
+            })
+          : null;
 
       const setupQuality = computeSetupQuality({
         compositeScore: verdict.compositeScore,
@@ -630,6 +867,8 @@ export async function screenBestCoins(options: {
         volumeRatio: signals.indicators.rating.volumeRatio,
         trendEfficiency,
         bestRR,
+        expectedR,
+        ema20StretchAtr: signals.indicators.rating.ema20StretchAtr,
       });
 
       const whyNotReasons = collectWhyNotReasons({
@@ -654,7 +893,7 @@ export async function screenBestCoins(options: {
         timeframe,
         selected,
         tier,
-        direction: verdict.direction,
+        direction: effectiveDirection,
         price: signals.indicators.lastPrice,
         composite_score: verdict.compositeScore,
         setup_quality: setupQuality,
@@ -676,6 +915,10 @@ export async function screenBestCoins(options: {
         target2: selected ? setup.target2 : null,
         risk_reward_1: setup.riskReward1,
         risk_reward_2: setup.riskReward2,
+        expected_r: expectedR,
+        correlation_with_leader: null,
+        execution_plan: selected ? setup.executionPlan : null,
+        oi_price_regime: supportingForAsset?.derivatives?.oiPriceRegime ?? null,
         trigger_condition: triggerCondition,
         mtf_agreement: mtfAgreement,
         risk_warnings: briefs.elevatedRiskWarnings.slice(0, 3),
@@ -686,9 +929,11 @@ export async function screenBestCoins(options: {
 
   const byQuality = (a: ScreenerCandidateDto, b: ScreenerCandidateDto) =>
     b.setup_quality - a.setup_quality ||
+    (b.expected_r ?? -9) - (a.expected_r ?? -9) ||
     Math.abs(b.composite_score) - Math.abs(a.composite_score);
 
-  const topPicks = evaluated.filter((c) => c.tier === "top_pick").sort(byQuality);
+  const rawTopPicks = evaluated.filter((c) => c.tier === "top_pick").sort(byQuality);
+  const topPicks = applyCorrelationDiversification(rawTopPicks, barsBySymbol);
   const watchlist = evaluated.filter((c) => c.tier === "watchlist").sort(byQuality);
   const notSelected = evaluated.filter((c) => c.tier === "avoid").sort(byQuality);
 
@@ -713,10 +958,12 @@ export async function screenBestCoins(options: {
     disclaimer: DISCLAIMER,
   };
 
-  screenerCache.set(cacheKey, {
-    expiresAt: Date.now() + SCREENER_CACHE_TTL_MS,
-    data: response,
-  });
+  if (evaluated.length > 0) {
+    screenerCache.set(cacheKey, {
+      expiresAt: Date.now() + SCREENER_CACHE_TTL_MS,
+      data: response,
+    });
+  }
 
   return response;
 }
@@ -742,13 +989,20 @@ export async function explainWhyNotCoin(options: {
     env,
   } = options;
 
-  const [candlesR, mtfR, assetNewsR, macroNewsR, supportingR] =
+  const isAltCrypto =
+    (market === "spot" || market === "futures" || market === "margin") &&
+    !symbol.toUpperCase().startsWith("BTC/");
+
+  const [candlesR, mtfR, assetNewsR, macroNewsR, supportingR, btcCandlesR] =
     await Promise.allSettled([
       fetchCandlesFromExchange(symbol, timeframe, UNIFIED_CANDLE_LIMIT, market),
       analyzeMultiTimeframeAlignment(symbol, market),
       fetchAggregatedNews({ env, symbol, limit: UNIFIED_ASSET_NEWS_LIMIT }),
       fetchAggregatedNews({ env, limit: UNIFIED_MACRO_NEWS_LIMIT }),
       fetchSupportingMarketData(symbol, env),
+      isAltCrypto
+        ? fetchCandlesFromExchange("BTC/USDT", timeframe, UNIFIED_CANDLE_LIMIT, market)
+        : Promise.resolve([]),
     ]);
 
   if (candlesR.status !== "fulfilled" || candlesR.value.length < 30) {
@@ -769,8 +1023,18 @@ export async function explainWhyNotCoin(options: {
     macroNewsR.status === "fulfilled" ? macroNewsR.value.articles : [];
   const supporting =
     supportingR.status === "fulfilled" ? supportingR.value : null;
+  const btcContext =
+    isAltCrypto && btcCandlesR.status === "fulfilled" && btcCandlesR.value.length >= 30
+      ? buildBtcLeaderContext(
+          dropFormingCandle(dtoToBars(btcCandlesR.value), timeframe).closedBars,
+          timeframe
+        )
+      : null;
 
-  // Use the EXACT same unified decision function + raw unweighted MTF as AI Analysis
+  const latestCandleTime =
+    bars[bars.length - 1]?.time ?? Math.floor(Date.now() / 1000);
+
+  // Use the EXACT same unified decision function + raw unweighted MTF + BTC leader context as AI Analysis
   const { macroFundamentals: macro, deterministicVerdict: deterministic } =
     evaluateUnifiedAssetDecision({
       symbol,
@@ -781,6 +1045,8 @@ export async function explainWhyNotCoin(options: {
       macroNews,
       supporting,
       minRiskReward,
+      decisionTimeMs: latestCandleTime * 1000,
+      btcContext,
     });
 
   const briefs = buildMultiAgentBriefs({
@@ -814,10 +1080,10 @@ export async function explainWhyNotCoin(options: {
   });
 
   let plainEnglishSummary = selected
-    ? `${symbol} (${timeframe}) PASSED our v2 screening criteria as a ${deterministic.direction.toUpperCase()} candidate (score ${deterministic.compositeScore > 0 ? "+" : ""}${deterministic.compositeScore}/100, calibrated confidence ${deterministic.confidence}%). You can open it directly on the chart to inspect the trade plan and risk levels.`
-    : `${symbol} (${timeframe}) was NOT selected for a trade right now. ${whyNotReasons.join(" ")} Waiting for stronger trend conviction, clearer timeframe agreement, or confirmed volume helps protect capital.`;
+    ? `${symbol} (${timeframe}) passed quantitative screening criteria as a ${deterministic.direction.toUpperCase()} candidate (score ${deterministic.compositeScore > 0 ? "+" : ""}${deterministic.compositeScore}/100, calibrated confidence ${deterministic.confidence}%). You can open it directly on the chart to inspect the execution plan and risk levels.`
+    : `${symbol} (${timeframe}) was not selected for an active trade right now. ${whyNotReasons.join(" ")} Waiting for stronger trend conviction, clearer higher-timeframe agreement, or confirmed volume helps protect capital.`;
 
-  let modelUsed = "deterministic-screener-v2";
+  let modelUsed = "deterministic-screener-v3";
 
   if (env?.GEMINI_API_KEY) {
     try {

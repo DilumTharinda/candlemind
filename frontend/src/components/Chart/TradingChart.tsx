@@ -1454,10 +1454,19 @@ export function TradingChart({
     }
 
     if (!predictionOverlay || predictionOverlay.direction === "no_trade") {
+      if (chart) {
+        try {
+          chart.priceScale(appearance.priceScalePosition).applyOptions({
+            scaleMargins: { top: 0.1, bottom: 0.2 },
+          });
+        } catch {
+          // ignore
+        }
+      }
       return;
     }
 
-    // Invisible 2-point bounds series so Lightweight Charts autoScale ALWAYS fits Entry, SL, TP1, TP2 with generous top & bottom margin (below top-right Manual/AI controls)
+    // Invisible 2-point bounds series so Lightweight Charts autoScale tightly frames Entry, SL, TP1, TP2 with strong vertical height zoom
     const effectiveTargets = resolveEffectiveTargets(predictionOverlay);
     if (chart && candles.length >= 2) {
       const prices = [
@@ -1467,9 +1476,9 @@ export function TradingChart({
       ];
       const minP = Math.min(...prices);
       const maxP = Math.max(...prices);
-      const span = Math.max(maxP - minP, predictionOverlay.entry * 0.02);
-      const paddedHigh = maxP + span * 0.32; // extra top headroom below top-right controls
-      const paddedLow = Math.max(0.000001, minP - span * 0.16);
+      const span = Math.max(maxP - minP, predictionOverlay.entry * 0.015);
+      const paddedHigh = maxP + span * 0.1;
+      const paddedLow = Math.max(0.000001, minP - span * 0.08);
       const t1 = candles[candles.length - 2].time;
       const t2 = candles[candles.length - 1].time;
       const tfSec = timeframeToSeconds(timeframe);
@@ -1548,10 +1557,11 @@ export function TradingChart({
         try {
           chart.priceScale(appearance.priceScalePosition).applyOptions({
             autoScale: true,
+            scaleMargins: { top: 0.06, bottom: 0.09 },
           });
           chart.timeScale().setVisibleLogicalRange({
-            from: Math.max(0, anchorIdx - 28),
-            to: Math.max(candles.length + 14, anchorIdx + 36),
+            from: Math.max(0, anchorIdx - 18),
+            to: Math.max(candles.length + 12, anchorIdx + 30),
           });
         } catch {
           // ignore if chart unmounting

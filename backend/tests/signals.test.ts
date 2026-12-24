@@ -170,7 +170,7 @@ describe("Phase 5 — Deterministic Indicator, Pattern, SMC & Fibonacci Engine",
       confluenceScore: number;
       timeframes: Array<{ timeframe: string }>;
     };
-    expect(mtfJson.timeframes.length).toBe(4);
+    expect(mtfJson.timeframes.length).toBe(5);
     expect(mtfJson.confluenceScore).toBeGreaterThanOrEqual(0);
   });
 });

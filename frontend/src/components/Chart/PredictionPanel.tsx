@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { PredictionCardSkeleton } from "../LoadingSkeletons";
-import type {
-  ChatMessageDto,
-  MarketCategory,
-  PredictionDto,
+import {
+  DEFAULT_AI_MODELS,
+  type AiModelOption,
+  type ChatMessageDto,
+  type MarketCategory,
+  type PredictionDto,
 } from "../../lib/api";
 
 interface Props {
@@ -16,6 +18,9 @@ interface Props {
   timeframe: string;
   minRiskReward: number;
   activeModel?: string;
+  availableModels?: AiModelOption[];
+  modelSaving?: boolean;
+  onModelChange?: (modelId: string) => void;
   loading: boolean;
   error: string | null;
   prediction: PredictionDto | null;
@@ -283,6 +288,24 @@ function DatabaseMetaIcon({ className = "h-3 w-3" }: { className?: string }) {
   );
 }
 
+function ShieldCheckIcon({ className = "h-3.5 w-3.5" }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+      <path d="m9 12 2 2 4-4" />
+    </svg>
+  );
+}
+
 function SendIcon({ className = "h-3.5 w-3.5" }: { className?: string }) {
   return (
     <svg
@@ -383,6 +406,9 @@ export function PredictionPanel({
   timeframe,
   minRiskReward,
   activeModel,
+  availableModels,
+  modelSaving = false,
+  onModelChange,
   loading,
   error,
   prediction,
@@ -407,6 +433,10 @@ export function PredictionPanel({
   const [draft, setDraft] = useState("");
   const [agentsExpanded, setAgentsExpanded] = useState(false);
   const [watchSavedId, setWatchSavedId] = useState<string | null>(null);
+  const [accountEquityInput, setAccountEquityInput] = useState<string>("10000");
+  const [selectedRiskPct, setSelectedRiskPct] = useState<number>(1.0);
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const modelMenuRef = useRef<HTMLDivElement | null>(null);
   const [panelWidth, setPanelWidth] = useState<number>(readPanelWidth);
   const [isPopup, setIsPopup] = useState(false);
   const [mobileExpanded, setMobileExpanded] = useState(false);
@@ -430,7 +460,31 @@ export function PredictionPanel({
     }
   }, [chatMessages.length, chatLoading, activeTab]);
 
+  useEffect(() => {
+    if (!modelMenuOpen) return;
+    function handleOutside(ev: MouseEvent) {
+      if (
+        modelMenuRef.current &&
+        !modelMenuRef.current.contains(ev.target as Node)
+      ) {
+        setModelMenuOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, [modelMenuOpen]);
+
   if (!open) return null;
+
+  const modelOptions =
+    availableModels && availableModels.length > 0
+      ? availableModels
+      : DEFAULT_AI_MODELS;
+  const currentModelId = activeModel || "gemini-3.5-flash-lite";
+  const currentModelOption = modelOptions.find((m) => m.id === currentModelId);
+  const currentModelLabel =
+    currentModelOption?.name ??
+    currentModelId.replace(/^gemini-/, "Gemini ");
 
   const badge = prediction ? directionBadge(prediction.direction) : null;
 
@@ -596,8 +650,9 @@ export function PredictionPanel({
 
       {/* Header (Draggable handle in Popup Mode) */}
       <div
+        ref={modelMenuRef}
         onMouseDown={startPopupDrag}
-        className={`flex items-center justify-between gap-2 border-b border-subtle px-4 py-3 ${
+        className={`relative flex items-center justify-between gap-2 border-b border-subtle px-4 py-3 ${
           isPopup ? "cursor-move select-none bg-surface-muted/40" : ""
         }`}
       >
@@ -607,13 +662,97 @@ export function PredictionPanel({
             <h2 className="whitespace-nowrap text-sm font-bold text-ink">
               AI Mode Assistant
             </h2>
-            <Link
-              to="/settings"
-              title="Switch active AI model in Settings"
-              className="shrink-0 rounded-full border border-brand/35 bg-brand/10 px-2 py-0.5 text-[10px] font-semibold text-brand-text transition hover:bg-brand/20"
-            >
-              {activeModel ? activeModel.replace(/^gemini-/, "Gemini ") : "Gemini"}
-            </Link>
+            <div className="shrink-0">
+              <button
+                type="button"
+                disabled={modelSaving}
+                onClick={() => setModelMenuOpen((v) => !v)}
+                title="Switch active Gemini AI model"
+                aria-haspopup="listbox"
+                aria-expanded={modelMenuOpen}
+                className="inline-flex items-center gap-1 rounded-full border border-brand/35 bg-brand/10 px-2 py-0.5 text-[10px] font-semibold text-brand-text transition hover:border-brand/60 hover:bg-brand/20 disabled:opacity-60"
+              >
+                <span className="max-w-[125px] truncate">
+                  {modelSaving ? "Switching..." : currentModelLabel}
+                </span>
+                <ChevronIcon rotated={modelMenuOpen} className="h-3 w-3 shrink-0" />
+              </button>
+
+              {modelMenuOpen && (
+                <div
+                  role="listbox"
+                  aria-label="Select Gemini AI model"
+                  className="absolute left-3 right-3 top-full z-50 mt-1 overflow-hidden rounded-xl border border-subtle bg-surface shadow-2xl"
+                >
+                  <div className="border-b border-subtle bg-surface-muted/40 px-3 py-2">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                      Select Gemini Model
+                    </p>
+                  </div>
+                  <div className="max-h-72 divide-y divide-subtle/60 overflow-y-auto">
+                    {modelOptions.map((m) => {
+                      const isSelected = m.id === currentModelId;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          role="option"
+                          aria-selected={isSelected}
+                          onClick={() => {
+                            setModelMenuOpen(false);
+                            if (m.id !== currentModelId) {
+                              onModelChange?.(m.id);
+                            }
+                          }}
+                          className={`flex w-full items-start justify-between gap-2 px-3 py-2.5 text-left transition ${
+                            isSelected
+                              ? "bg-brand/10"
+                              : "hover:bg-surface-muted/50"
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-xs font-bold text-ink">
+                                {m.name}
+                              </span>
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${
+                                  m.tier.toLowerCase().includes("free")
+                                    ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                                    : m.tier === "Flagship"
+                                      ? "bg-brand/15 text-brand-text"
+                                      : "bg-surface-muted text-ink-muted"
+                                }`}
+                              >
+                                {m.tier}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 font-mono text-[10px] text-ink-muted">
+                              {m.id} · {m.speed}
+                            </p>
+                            <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-ink-secondary">
+                              {m.description}
+                            </p>
+                          </div>
+                          {isSelected && (
+                            <CheckIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="border-t border-subtle bg-surface-muted/30 px-3 py-1.5 text-right">
+                    <Link
+                      to="/settings"
+                      onClick={() => setModelMenuOpen(false)}
+                      className="text-[10px] font-semibold text-brand-text hover:underline"
+                    >
+                      All AI Settings →
+                    </Link>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
           <p className="mt-1 flex items-center gap-1.5 truncate text-[11px] text-ink-muted">
             <LinkMetaIcon className="h-3 w-3 shrink-0" />
@@ -921,6 +1060,119 @@ export function PredictionPanel({
                     </div>
                   )}
 
+                {/* Asymmetric AI Risk Reviewer Status */}
+                {prediction.ai_risk_review && (
+                  <div
+                    className={`rounded-xl border p-3 text-[11px] ${
+                      prediction.ai_risk_review.decision === "veto"
+                        ? "border-rose-500/40 bg-rose-500/10"
+                        : prediction.ai_risk_review.decision === "downgrade"
+                          ? "border-amber-500/40 bg-amber-500/10"
+                          : "border-emerald-500/30 bg-emerald-500/[0.06]"
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-ink">
+                        <ShieldCheckIcon
+                          className={`h-3.5 w-3.5 shrink-0 ${
+                            prediction.ai_risk_review.decision === "veto"
+                              ? "text-rose-500"
+                              : prediction.ai_risk_review.decision === "downgrade"
+                                ? "text-amber-500"
+                                : "text-emerald-500"
+                          }`}
+                        />
+                        AI Risk Review
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {prediction.ai_risk_review.priced_in_assessment !==
+                          "no_major_catalyst" && (
+                          <span className="rounded bg-surface px-1.5 py-0.5 text-[9px] font-semibold capitalize text-ink-secondary">
+                            {prediction.ai_risk_review.priced_in_assessment.replace(
+                              /_/g,
+                              " "
+                            )}
+                          </span>
+                        )}
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[9px] font-bold uppercase ${
+                            prediction.ai_risk_review.decision === "veto"
+                              ? "border-rose-500/45 bg-rose-500/15 text-rose-600 dark:text-rose-300"
+                              : prediction.ai_risk_review.decision === "downgrade"
+                                ? "border-amber-500/45 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                                : "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                          }`}
+                        >
+                          {prediction.ai_risk_review.decision === "veto"
+                            ? "Vetoed"
+                            : prediction.ai_risk_review.decision === "downgrade"
+                              ? `Downgraded (${prediction.ai_risk_review.applied_confidence_delta}%)`
+                              : "Approved"}
+                        </span>
+                      </div>
+                    </div>
+                    {prediction.ai_risk_review.rationale && (
+                      <p className="mt-1.5 leading-snug text-ink-secondary">
+                        {prediction.ai_risk_review.rationale}
+                      </p>
+                    )}
+                    {prediction.ai_risk_review.event_flags.length > 0 && (
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        {prediction.ai_risk_review.event_flags.map((flag, idx) => (
+                          <span
+                            key={idx}
+                            className="rounded border border-subtle bg-surface px-1.5 py-0.5 text-[9px] font-medium text-ink-secondary"
+                          >
+                            {flag}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Institutional Context Pills (HTF Bias, Dealing Range, Kill-Zone, OI Regime) */}
+                {prediction.trader_context && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {prediction.trader_context.htfGate && (
+                      <span className="rounded-md border border-subtle bg-surface-muted/45 px-2 py-0.5 text-[10px] font-semibold text-ink-secondary">
+                        1W/1D:{" "}
+                        <strong className="uppercase text-ink">
+                          {prediction.trader_context.htfGate.htfBias}
+                        </strong>
+                      </span>
+                    )}
+                    {prediction.trader_context.dealingRangeZone && (
+                      <span className="rounded-md border border-subtle bg-surface-muted/45 px-2 py-0.5 text-[10px] font-semibold text-ink-secondary">
+                        Zone:{" "}
+                        <strong className="capitalize text-ink">
+                          {prediction.trader_context.dealingRangeZone}
+                        </strong>
+                      </span>
+                    )}
+                    <span className="rounded-md border border-subtle bg-surface-muted/45 px-2 py-0.5 text-[10px] font-semibold text-ink-secondary">
+                      {prediction.trader_context.session.liquidityQuality ===
+                      "prime_killzone"
+                        ? "Kill-Zone Active"
+                        : prediction.trader_context.session.liquidityQuality ===
+                            "thin_liquidity"
+                          ? "Thin Liquidity"
+                          : "Standard Session"}
+                    </span>
+                    {prediction.trader_context.oiPriceRegime &&
+                      prediction.trader_context.oiPriceRegime !==
+                        "neutral_positioning" && (
+                        <span className="rounded-md border border-brand/35 bg-brand/10 px-2 py-0.5 text-[10px] font-semibold capitalize text-brand-text">
+                          OI:{" "}
+                          {prediction.trader_context.oiPriceRegime.replace(
+                            /_/g,
+                            " "
+                          )}
+                        </span>
+                      )}
+                  </div>
+                )}
+
                 {/* Vertical Connected Trade-Level Ladder */}
                 {tradeLadderRows.length > 0 && (
                   <div className="relative space-y-2 pl-5">
@@ -1073,14 +1325,15 @@ export function PredictionPanel({
                   </div>
                 </div>
 
-                {/* Trade Plan & Horizon */}
+                {/* Execution Plan, Entry Zone & Horizon */}
                 {(prediction.entry_zone ||
+                  prediction.execution_plan ||
                   prediction.time_horizon_hours ||
                   prediction.scenario) && (
                   <div className="space-y-2 rounded-xl border border-subtle bg-surface p-3 text-[11px]">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
-                        Trade Plan &amp; Horizon
+                        Execution Plan &amp; Liquidity Targets
                       </p>
                       {prediction.time_horizon_hours && (
                         <span className="rounded bg-surface-muted px-2 py-0.5 font-mono text-[10px] font-semibold text-ink-secondary">
@@ -1104,6 +1357,49 @@ export function PredictionPanel({
                         </p>
                       </div>
                     )}
+                    {prediction.execution_plan && (
+                      <div className="space-y-1.5 rounded-lg border border-subtle/80 bg-surface-muted/25 p-2.5 text-[11px]">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <span className="font-semibold text-ink">
+                            Scale-Out: {prediction.execution_plan.tp1AllocationPercent}% TP1 /{" "}
+                            {prediction.execution_plan.tp2AllocationPercent}% TP2
+                          </span>
+                          {prediction.execution_plan.moveStopToBreakEvenAtTp1 && (
+                            <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-bold uppercase text-emerald-600 dark:text-emerald-400">
+                              SL → Break-Even @ TP1
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[10px] leading-snug text-ink-secondary">
+                          <strong className="text-ink">Trigger:</strong>{" "}
+                          {prediction.execution_plan.entryTrigger}
+                        </p>
+                        <p className="text-[10px] leading-snug text-ink-muted">
+                          TP1 Draw: {prediction.execution_plan.target1Basis} · TP2 Draw:{" "}
+                          {prediction.execution_plan.target2Basis}
+                        </p>
+                        {prediction.execution_plan.entryConfirmation && (
+                          <div className="mt-1.5 border-t border-subtle/70 pt-1.5">
+                            <p className="text-[10px] font-bold text-brand-text">
+                              Entry Confirmation ·{" "}
+                              {prediction.execution_plan.entryConfirmation.label}
+                            </p>
+                            <ol className="mt-1 space-y-0.5 text-[10px] leading-snug text-ink-secondary">
+                              {prediction.execution_plan.entryConfirmation.checklist.map(
+                                (item, idx) => (
+                                  <li key={idx}>
+                                    <span className="font-mono font-bold text-ink">
+                                      {idx + 1}.
+                                    </span>{" "}
+                                    {item}
+                                  </li>
+                                )
+                              )}
+                            </ol>
+                          </div>
+                        )}
+                      </div>
+                    )}
                     {prediction.scenario && (
                       <div className="space-y-1 text-[11px] leading-snug text-ink-secondary">
                         <p>
@@ -1122,6 +1418,132 @@ export function PredictionPanel({
                     )}
                   </div>
                 )}
+
+                {/* Interactive Position Size & Safe Leverage Calculator (Phase G) */}
+                {prediction.direction !== "no_trade" &&
+                  prediction.stop_loss !== null &&
+                  (() => {
+                    const equity = Math.max(
+                      50,
+                      Number(accountEquityInput) ||
+                        prediction.risk_management?.defaultAccountEquityUsd ||
+                        10000
+                    );
+                    const sizeMult =
+                      prediction.risk_management?.sizeMultiplier ??
+                      prediction.model_health?.recommendedSizeMultiplier ??
+                      1.0;
+                    const effRiskPct = Number(
+                      (selectedRiskPct * sizeMult).toFixed(2)
+                    );
+                    const riskUsd = Number(
+                      ((equity * effRiskPct) / 100).toFixed(2)
+                    );
+                    const stopDist = Math.abs(
+                      prediction.entry_price - prediction.stop_loss
+                    );
+                    const stopDistPct =
+                      prediction.entry_price > 0
+                        ? Number(
+                            ((stopDist / prediction.entry_price) * 100).toFixed(2)
+                          )
+                        : 0;
+                    const units = stopDist > 0 ? riskUsd / stopDist : 0;
+                    const notional = Number(
+                      (units * prediction.entry_price).toFixed(2)
+                    );
+                    const isLeveraged =
+                      prediction.market === "futures" ||
+                      prediction.market === "margin" ||
+                      prediction.market === "forex";
+                    const maxLev = isLeveraged
+                      ? Math.min(5, Math.max(1, Math.ceil(notional / equity)))
+                      : 1;
+
+                    return (
+                      <div className="space-y-2.5 rounded-xl border border-subtle bg-surface p-3 text-[11px]">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                            Position Sizing &amp; Risk Guard
+                          </p>
+                          {sizeMult < 1 && (
+                            <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-amber-600 dark:text-amber-300">
+                              Cold-Streak Scale {sizeMult}x
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="flex items-center gap-1.5 text-[11px] text-ink-secondary">
+                            <span>Equity ($):</span>
+                            <input
+                              type="number"
+                              min="50"
+                              step="100"
+                              value={accountEquityInput}
+                              onChange={(e) =>
+                                setAccountEquityInput(e.target.value)
+                              }
+                              className="w-24 rounded-md border border-subtle bg-surface-muted/50 px-2 py-0.5 font-mono text-xs font-semibold text-ink focus:border-brand focus:outline-none"
+                            />
+                          </label>
+                          <div className="flex items-center gap-1">
+                            {[0.5, 1.0, 1.5, 2.0].map((rp) => (
+                              <button
+                                key={rp}
+                                type="button"
+                                onClick={() => setSelectedRiskPct(rp)}
+                                className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold transition ${
+                                  selectedRiskPct === rp
+                                    ? "border-brand bg-brand/15 text-brand-text"
+                                    : "border-subtle bg-surface-muted/30 text-ink-muted hover:text-ink"
+                                }`}
+                              >
+                                {rp}%
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-2 rounded-lg bg-surface-muted/35 p-2">
+                          <div>
+                            <p className="text-[9px] font-semibold uppercase text-ink-muted">
+                              1R Risk ({effRiskPct}%)
+                            </p>
+                            <p className="font-mono text-xs font-bold text-rose-500">
+                              ${riskUsd.toLocaleString()}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-[9px] font-semibold uppercase text-ink-muted">
+                              Size (Units)
+                            </p>
+                            <p className="truncate font-mono text-xs font-bold text-ink">
+                              {units >= 100
+                                ? units.toFixed(2)
+                                : units >= 1
+                                  ? units.toFixed(4)
+                                  : units.toFixed(5)}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-[9px] font-semibold uppercase text-ink-muted">
+                              Notional · Lev
+                            </p>
+                            <p className="truncate font-mono text-xs font-bold text-brand-text">
+                              ${Math.round(notional).toLocaleString()} · ≤{maxLev}x
+                            </p>
+                          </div>
+                        </div>
+
+                        <p className="text-[10px] text-ink-muted">
+                          Stop distance {stopDistPct}% · Daily loss cap:{" "}
+                          {prediction.risk_management?.dailyLossCapR ?? 3}R · Weekly
+                          cap: {prediction.risk_management?.weeklyLossCapR ?? 6}R
+                        </p>
+                      </div>
+                    );
+                  })()}
 
                 {/* Multi-Timeframe Agreement */}
                 {prediction.mtf_agreement && (
@@ -1145,7 +1567,13 @@ export function PredictionPanel({
                         {prediction.mtf_agreement.totalTimeframes})
                       </span>
                     </div>
-                    <div className="mt-2 grid grid-cols-4 gap-1.5">
+                    <div
+                      className={`mt-2 grid gap-1.5 ${
+                        prediction.mtf_agreement.timeframes.length >= 5
+                          ? "grid-cols-5"
+                          : "grid-cols-4"
+                      }`}
+                    >
                       {prediction.mtf_agreement.timeframes.map((tf) => (
                         <div
                           key={tf.timeframe}

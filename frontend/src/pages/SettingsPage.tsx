@@ -6,52 +6,13 @@ import { useAuth } from "../context/AuthContext";
 import { useTheme } from "../context/ThemeContext";
 import {
   ApiError,
-  type AiModelOption,
+  DEFAULT_AI_MODELS,
   type Enable2FAResponse,
   confirmTwoFactor,
   disableTwoFactor,
   enableTwoFactor,
   updateUserPreferences,
 } from "../lib/api";
-
-const FALLBACK_AI_MODELS: AiModelOption[] = [
-  {
-    id: "gemini-3.5-flash-lite",
-    name: "Gemini 3.5 Flash-Lite",
-    provider: "Google Gemini",
-    tier: "Free-Tier Recommended",
-    speed: "Fastest",
-    description:
-      "Default model. Low latency and ideal for free-tier quotas with clear, structured market synthesis.",
-  },
-  {
-    id: "gemini-3.5-flash",
-    name: "Gemini 3.5 Flash",
-    provider: "Google Gemini",
-    tier: "Balanced",
-    speed: "Balanced",
-    description:
-      "Deeper multi-factor reasoning for complex setups and nuanced chat challenges.",
-  },
-  {
-    id: "gemini-2.5-flash-lite",
-    name: "Gemini 2.5 Flash-Lite",
-    provider: "Google Gemini",
-    tier: "Lightweight",
-    speed: "Fastest",
-    description:
-      "Ultra-lightweight fallback model when you prefer minimal token overhead.",
-  },
-  {
-    id: "gemini-2.0-flash",
-    name: "Gemini 2.0 Flash",
-    provider: "Google Gemini",
-    tier: "Legacy",
-    speed: "Fast",
-    description:
-      "Legacy fast model kept available for compatibility and automatic fallback.",
-  },
-];
 
 export function SettingsPage() {
   const { user, accessToken, setUserProfile } = useAuth();
@@ -68,7 +29,7 @@ export function SettingsPage() {
   const availableModels =
     user?.available_models && user.available_models.length > 0
       ? user.available_models
-      : FALLBACK_AI_MODELS;
+      : DEFAULT_AI_MODELS;
   const [selectedModel, setSelectedModel] = useState<string>(
     user?.preferred_ai_model || "gemini-3.5-flash-lite"
   );

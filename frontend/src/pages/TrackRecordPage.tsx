@@ -775,8 +775,9 @@ export function TrackRecordPage() {
                 </h2>
               </div>
               <p className="mt-0.5 text-xs text-ink-secondary">
-                Zero-look-ahead replay comparing the CandleMind v2 regime engine
-                against a simple EMA20/50 trend-following baseline.
+                Zero-look-ahead historical replay with round-trip fees,
+                slippage, funding drag, and 60/40 walk-forward validation
+                against an EMA20/50 trend-following baseline.
               </p>
             </div>
           </div>
@@ -848,7 +849,7 @@ export function TrackRecordPage() {
                 </div>
                 <div className="rounded-lg bg-surface-muted/40 p-3">
                   <p className="text-[10px] font-semibold uppercase text-ink-muted">
-                    Expectancy
+                    Net Expectancy
                   </p>
                   <p
                     className={`mt-0.5 font-mono text-lg font-bold ${
@@ -861,8 +862,9 @@ export function TrackRecordPage() {
                     {btReport.overall.expectancyR}R
                   </p>
                   <p className="text-[10px] text-ink-secondary">
-                    vs {btReport.baselineEmaTrend.expectancyR > 0 ? "+" : ""}
-                    {btReport.baselineEmaTrend.expectancyR}R baseline
+                    {btReport.costAssumptions
+                      ? `Gross ${btReport.overall.grossExpectancyR && btReport.overall.grossExpectancyR > 0 ? "+" : ""}${btReport.overall.grossExpectancyR ?? btReport.overall.expectancyR}R · Cost -${btReport.costAssumptions.avgCostDragR}R`
+                      : `vs ${btReport.baselineEmaTrend.expectancyR > 0 ? "+" : ""}${btReport.baselineEmaTrend.expectancyR}R baseline`}
                   </p>
                 </div>
                 <div className="rounded-lg bg-surface-muted/40 p-3">
@@ -888,6 +890,121 @@ export function TrackRecordPage() {
                   </p>
                 </div>
               </div>
+
+              {/* Walk-Forward 60/40 In-Sample vs Out-of-Sample Validation */}
+              {btReport.walkForward && (
+                <div className="rounded-xl border border-subtle bg-surface-muted/25 p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                      Walk-Forward Validation ({btReport.walkForward.splitRatio})
+                    </p>
+                    <span
+                      className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                        btReport.walkForward.overfitWarning
+                          ? "border-amber-500/40 bg-amber-500/15 text-amber-600 dark:text-amber-300"
+                          : btReport.walkForward.beatsBaselineOutOfSample
+                            ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                            : "border-subtle bg-surface text-ink-secondary"
+                      }`}
+                    >
+                      {btReport.walkForward.overfitWarning
+                        ? "Overfit Caution: OOS Negative"
+                        : btReport.walkForward.beatsBaselineOutOfSample
+                          ? "Beats Baseline Out-of-Sample"
+                          : "Neutral Out-of-Sample"}
+                    </span>
+                  </div>
+                  <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <div className="rounded-lg border border-subtle bg-surface p-2.5 text-[11px]">
+                      <p className="text-[10px] font-semibold text-ink-muted">
+                        In-Sample (First 60%)
+                      </p>
+                      <p className="mt-0.5 font-mono font-bold text-ink">
+                        {btReport.walkForward.inSample.winRatePercent}% Win ·{" "}
+                        {btReport.walkForward.inSample.expectancyR > 0 ? "+" : ""}
+                        {btReport.walkForward.inSample.expectancyR}R
+                      </p>
+                      <p className="text-[10px] text-ink-muted">
+                        {btReport.walkForward.inSample.trades} trades
+                      </p>
+                    </div>
+                    <div className="rounded-lg border border-subtle bg-surface p-2.5 text-[11px]">
+                      <p className="text-[10px] font-semibold text-ink-muted">
+                        Out-of-Sample (Unseen 40%)
+                      </p>
+                      <p
+                        className={`mt-0.5 font-mono font-bold ${
+                          btReport.walkForward.outOfSample.expectancyR >= 0
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : "text-rose-500"
+                        }`}
+                      >
+                        {btReport.walkForward.outOfSample.winRatePercent}% Win ·{" "}
+                        {btReport.walkForward.outOfSample.expectancyR > 0
+                          ? "+"
+                          : ""}
+                        {btReport.walkForward.outOfSample.expectancyR}R
+                      </p>
+                      <p className="text-[10px] text-ink-muted">
+                        {btReport.walkForward.outOfSample.trades} unseen trades
+                      </p>
+                    </div>
+                    <div className="rounded-lg border border-subtle bg-surface p-2.5 text-[11px]">
+                      <p className="text-[10px] font-semibold text-ink-muted">
+                        EMA Baseline (Unseen 40%)
+                      </p>
+                      <p className="mt-0.5 font-mono font-bold text-ink">
+                        {btReport.walkForward.baselineOutOfSampleExpectancyR > 0
+                          ? "+"
+                          : ""}
+                        {btReport.walkForward.baselineOutOfSampleExpectancyR}R
+                      </p>
+                      <p className="text-[10px] text-ink-muted">
+                        Net of fees &amp; slippage
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Per-Setup Archetype Breakdown */}
+              {btReport.bySetupType && btReport.bySetupType.length > 0 && (
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                    Expectancy by Setup Archetype
+                  </p>
+                  <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                    {btReport.bySetupType.map((st) => (
+                      <div
+                        key={st.label}
+                        className="rounded-lg border border-subtle bg-surface-muted/30 p-2.5 text-[11px]"
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="truncate font-semibold capitalize text-ink">
+                            {st.label.replace(/_/g, " ")}
+                          </span>
+                          <span className="shrink-0 text-[10px] text-ink-muted">
+                            {st.trades} trades
+                          </span>
+                        </div>
+                        <p className="mt-1 font-mono text-ink-secondary">
+                          {st.winRatePercent}% Win ·{" "}
+                          <span
+                            className={`font-bold ${
+                              st.expectancyR >= 0
+                                ? "text-emerald-600 dark:text-emerald-400"
+                                : "text-rose-500"
+                            }`}
+                          >
+                            {st.expectancyR > 0 ? "+" : ""}
+                            {st.expectancyR}R
+                          </span>
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {btReport.calibrationBands.length > 0 && (
                 <div>

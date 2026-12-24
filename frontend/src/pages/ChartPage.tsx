@@ -77,6 +77,7 @@ import {
   removeWatchlistSymbol,
   sendPredictionChat,
   sendSavedPredictionChat,
+  updateUserPreferences,
 } from "../lib/api";
 import {
   buildCandleCacheKey,
@@ -143,7 +144,39 @@ export function ChartPage() {
   const { symbol: symbolParam } = useParams();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { accessToken, user } = useAuth();
+  const { accessToken, user, setUserProfile } = useAuth();
+  const normalizeModel = (m?: string | null) =>
+    m === "gemini-neon"
+      ? "gemini-4-neon"
+      : m === "gemini-carbon"
+        ? "gemini-4-carbon"
+        : m || "gemini-3.5-flash-lite";
+  const [selectedAiModel, setSelectedAiModel] = useState<string>(() =>
+    normalizeModel(user?.preferred_ai_model)
+  );
+  const [modelSaving, setModelSaving] = useState(false);
+
+  useEffect(() => {
+    if (user?.preferred_ai_model) {
+      setSelectedAiModel(normalizeModel(user.preferred_ai_model));
+    }
+  }, [user?.preferred_ai_model]);
+
+  async function handleSelectAiModel(modelId: string) {
+    setSelectedAiModel(modelId);
+    if (!accessToken) return;
+    setModelSaving(true);
+    try {
+      const updated = await updateUserPreferences(accessToken, {
+        preferred_ai_model: modelId,
+      });
+      setUserProfile(updated);
+    } catch {
+      // Keep local selection active for immediate requests even if profile save fails
+    } finally {
+      setModelSaving(false);
+    }
+  }
 
   const activeMarket: MarketCategory = useMemo(() => {
     const raw = (searchParams.get("market") ?? "spot").toLowerCase();
@@ -243,9 +276,13 @@ export function ChartPage() {
     "prediction"
   );
   const predictionOpen = chartMode === "ai";
-  const [minRiskReward, setMinRiskReward] = useState(
-    () => user?.default_min_rr ?? 1.5
-  );
+  const [minRiskReward, setMinRiskReward] = useState(() => {
+    const rrParam = Number(searchParams.get("rr"));
+    if (Number.isFinite(rrParam) && rrParam >= 1 && rrParam <= 5) {
+      return rrParam;
+    }
+    return user?.default_min_rr ?? 1.5;
+  });
   const [predictionLoading, setPredictionLoading] = useState(false);
   const [predictionError, setPredictionError] = useState<string | null>(null);
   const [activePrediction, setActivePrediction] =
@@ -673,7 +710,17 @@ export function ChartPage() {
       setPredictionError(null);
       setChatMessages([]);
       setChatError(null);
-      setChartMode("manual");
+      const keepAiOpen =
+        searchParams.get("mode") === "ai" || searchParams.get("ai") === "1";
+      setChartMode(keepAiOpen ? "ai" : "manual");
+      if (keepAiOpen) {
+        const tfParam = searchParams.get("tf");
+        if (tfParam) setTimeframe(tfParam);
+        const rrParam = Number(searchParams.get("rr"));
+        if (Number.isFinite(rrParam) && rrParam >= 1 && rrParam <= 5) {
+          setMinRiskReward(rrParam);
+        }
+      }
       setSignalsOpen(false);
       setShowSmcOverlay(false);
       setActiveTool("cursor");
@@ -758,14 +805,28 @@ export function ChartPage() {
         setLoading(false);
       }
 
-      // 2. Fetch fresh 1,000 candles (e.g. 42+ days on 1h) and merge into IndexedDB
+      // 2. Fetch fresh 1,000 candles (with 1 automatic retry on transient 502/429) and merge into IndexedDB
+      const fetchWithRetry = async () => {
+        try {
+          return await fetchMarketCandles(
+            activeSymbol,
+            timeframe,
+            1000,
+            activeMarket
+          );
+        } catch {
+          await new Promise((r) => setTimeout(r, 700));
+          return await fetchMarketCandles(
+            activeSymbol,
+            timeframe,
+            500,
+            activeMarket
+          );
+        }
+      };
+
       try {
-        const res = await fetchMarketCandles(
-          activeSymbol,
-          timeframe,
-          1000,
-          activeMarket
-        );
+        const res = await fetchWithRetry();
         if (!active) return;
         const incoming: OhlcvCandle[] = res.candles.map((c) => ({
           time: c.time,
@@ -777,6 +838,7 @@ export function ChartPage() {
         }));
         const merged = mergeCandles(cached?.candles ?? [], incoming);
         setCandles(merged);
+        setError(null);
         void saveCachedCandles(cacheKey, merged);
       } catch (err) {
         if (!active) return;
@@ -1894,6 +1956,11 @@ export function ChartPage() {
                           stopLoss: activePrediction.stop_loss,
                           targets: activePrediction.targets,
                           createdAt: activePrediction.created_at,
+                          timeframe: activePrediction.timeframe,
+                          timeHorizonHours:
+                            activePrediction.time_horizon_hours ?? null,
+                          entryZone: activePrediction.entry_zone ?? null,
+                          executionPlan: activePrediction.execution_plan ?? null,
                           compareMode: searchParams.get("compare") === "1",
                           chartTools: activePrediction.chart_tools ?? null,
                         }
@@ -2083,7 +2150,10 @@ export function ChartPage() {
             market={activeMarket}
             timeframe={timeframe}
             minRiskReward={minRiskReward}
-            activeModel={user?.preferred_ai_model}
+            activeModel={selectedAiModel}
+            availableModels={user?.available_models}
+            modelSaving={modelSaving}
+            onModelChange={(modelId) => void handleSelectAiModel(modelId)}
             loading={predictionLoading}
             error={predictionError}
             prediction={activePrediction}
@@ -2106,6 +2176,7 @@ export function ChartPage() {
                 market: activeMarket,
                 timeframe,
                 minRiskReward,
+                model: selectedAiModel,
                 forceRefresh: Boolean(forceRefresh),
               })
                 .then((res) => {
@@ -2144,6 +2215,7 @@ export function ChartPage() {
                 ? sendSavedPredictionChat(accessToken, activePrediction.id, {
                     message,
                     minRiskReward,
+                    model: selectedAiModel,
                   }).then((res) => ({
                     reply: res.reply,
                     revised_prediction: res.revised_prediction,
@@ -2155,6 +2227,7 @@ export function ChartPage() {
                     timeframe,
                     message,
                     minRiskReward,
+                    model: selectedAiModel,
                     history: chatMessages.map((m) => ({
                       role: m.role,
                       content: m.content,

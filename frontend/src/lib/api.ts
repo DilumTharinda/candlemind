@@ -518,6 +518,9 @@ export interface SupportingMarketDataDto {
     bidVolumeUsd: number;
     askVolumeUsd: number;
     bidRatioPercent: number;
+    smoothedBidRatioPercent?: number;
+    spoofWallFiltered?: boolean;
+    dataQuality?: "measured";
     imbalance: "buy_pressure" | "sell_pressure" | "balanced";
     topBidWall: { price: number; sizeUsd: number } | null;
     topAskWall: { price: number; sizeUsd: number } | null;
@@ -527,8 +530,20 @@ export interface SupportingMarketDataDto {
     exchange: string;
     fundingRatePercent: number | null;
     fundingBias: "longs_paying" | "shorts_paying" | "neutral";
+    fundingExtreme?: "crowded_longs_squeeze_risk" | "crowded_shorts_squeeze_fuel" | "normal";
     openInterestUsd: number | null;
+    oiChange4hPercent?: number | null;
+    oiChange24hPercent?: number | null;
+    priceChange24hPercent?: number | null;
+    oiPriceRegime?:
+      | "new_longs_entering"
+      | "new_shorts_building"
+      | "short_covering_squeeze"
+      | "long_liquidation_flush"
+      | "neutral_positioning";
+    longShortAccountRatio?: number | null;
     markPrice: number | null;
+    dataQuality?: "measured";
   } | null;
   fearGreed: {
     value: number;
@@ -704,7 +719,89 @@ export interface PredictionDto {
     recentSampleCount: number;
     recentWinRatePercent: number | null;
     recentAvgR: number | null;
+    consecutiveLosses?: number;
+    recentNetR?: number | null;
+    recommendedSizeMultiplier?: number;
     warning: string | null;
+  } | null;
+  execution_plan?: {
+    tp1AllocationPercent: number;
+    tp2AllocationPercent: number;
+    moveStopToBreakEvenAtTp1: boolean;
+    trailMethod: string;
+    entryTrigger: string;
+    target1Basis: string;
+    target2Basis: string;
+    summary: string;
+    entryConfirmation?: {
+      setupStyle: "support_retest" | "break_and_retest" | "trendline_break";
+      label: string;
+      retestLevel: number;
+      confirmationPrice: number;
+      trendline: {
+        p1: { time: number; price: number };
+        p2: { time: number; price: number };
+        breakoutPrice: number;
+      } | null;
+      checklist: string[];
+    };
+  } | null;
+  ai_risk_review?: {
+    decision: "approve" | "downgrade" | "veto";
+    confidence_adjustment: number;
+    event_flags: string[];
+    priced_in_assessment:
+      | "unpriced_catalyst"
+      | "partially_priced_in"
+      | "largely_priced_in"
+      | "no_major_catalyst";
+    rationale: string;
+    applied_confidence_delta: number;
+    veto_applied: boolean;
+  } | null;
+  risk_management?: {
+    defaultAccountEquityUsd: number;
+    riskPercentPerTrade: number;
+    effectiveRiskPercent: number;
+    sizeMultiplier: number;
+    riskAmountUsd: number;
+    stopDistancePercent: number;
+    positionUnits: number;
+    positionNotionalUsd: number;
+    suggestedMaxLeverage: number;
+    dailyLossCapR: number;
+    weeklyLossCapR: number;
+    summary: string;
+  } | null;
+  trader_context?: {
+    htfGate: {
+      allowed: boolean;
+      htfBias: "bullish" | "bearish" | "neutral";
+      isCounterTrendReversal: boolean;
+      confidencePenalty: number;
+      reason: string | null;
+    } | null;
+    session: {
+      session: string;
+      label: string;
+      liquidityQuality: "prime_killzone" | "standard" | "thin_liquidity";
+      convictionThresholdDelta: number;
+      note: string | null;
+    };
+    eventGate: {
+      status: "clear" | "caution" | "blackout_guard";
+      detectedEvents: string[];
+      convictionThresholdDelta: number;
+      warning: string | null;
+    };
+    crossAsset: {
+      alignment: "tailwind" | "neutral" | "headwind" | "severe_headwind";
+      scoreAdjustment: number;
+      summary: string | null;
+    };
+    dealingRangeZone: "discount" | "premium" | "equilibrium" | null;
+    oiPriceRegime: string | null;
+    fundingExtreme: string | null;
   } | null;
   cached?: boolean;
   precheck_reason?: string | null;
@@ -745,6 +842,63 @@ export interface PredictionDto {
   created_at: string;
 }
 
+export const DEFAULT_AI_MODELS: AiModelOption[] = [
+  {
+    id: "gemini-4-neon",
+    name: "Gemini 4 Neon",
+    provider: "Google Gemini",
+    tier: "Flagship",
+    speed: "Balanced",
+    description:
+      "Frontier intelligence with efficient execution for deep multi-factor market synthesis and risk review.",
+  },
+  {
+    id: "gemini-4-carbon",
+    name: "Gemini 4 Carbon",
+    provider: "Google Gemini",
+    tier: "Flagship",
+    speed: "Balanced",
+    description:
+      "Highest-tier deep reasoning model for complex institutional market structure and macro synthesis.",
+  },
+  {
+    id: "gemini-helium",
+    name: "Gemini Helium",
+    provider: "Google Gemini",
+    tier: "Free Tier",
+    speed: "Fast",
+    description:
+      "Free-tier next-generation model balancing fast response times with sharp institutional market reasoning.",
+  },
+  {
+    id: "gemini-3.8-flash",
+    name: "Gemini 3.8 Flash",
+    provider: "Google Gemini",
+    tier: "Free Tier",
+    speed: "Fast",
+    description:
+      "Free-tier Flash model delivering rapid technical, SMC, and news synthesis with high accuracy.",
+  },
+  {
+    id: "gemini-3.5-flash-lite",
+    name: "Gemini 3.5 Flash-Lite",
+    provider: "Google Gemini",
+    tier: "Free-Tier Recommended",
+    speed: "Fastest",
+    description:
+      "Default model. Ultra-low latency and generous free-tier quotas with structured market synthesis.",
+  },
+  {
+    id: "gemini-3.5-flash",
+    name: "Gemini 3.5 Flash",
+    provider: "Google Gemini",
+    tier: "Balanced",
+    speed: "Balanced",
+    description:
+      "Balanced reasoning model kept available for compatibility and nuanced chat follow-ups.",
+  },
+];
+
 export function analyzePrediction(
   accessToken: string,
   payload: {
@@ -752,6 +906,7 @@ export function analyzePrediction(
     market: MarketCategory;
     timeframe: string;
     minRiskReward?: number;
+    model?: string;
     forceRefresh?: boolean;
   }
 ): Promise<{ prediction: PredictionDto }> {
@@ -803,6 +958,7 @@ export function sendPredictionChat(
     timeframe: string;
     message: string;
     minRiskReward?: number;
+    model?: string;
     history?: Array<{ role: "user" | "assistant"; content: string }>;
     activePrediction?: PredictionDto | null;
   }
@@ -847,7 +1003,7 @@ export function fetchPredictionChatHistory(
 export function sendSavedPredictionChat(
   accessToken: string,
   predictionId: string,
-  payload: { message: string; minRiskReward?: number }
+  payload: { message: string; minRiskReward?: number; model?: string }
 ): Promise<{
   reply: string;
   model_used: string;
@@ -904,6 +1060,35 @@ export interface ScreenerCandidateDto {
   target2: number | null;
   risk_reward_1: number | null;
   risk_reward_2: number | null;
+  expected_r?: number | null;
+  correlation_with_leader?: {
+    symbol: string;
+    correlation: number;
+    is_high_correlation_clone: boolean;
+  } | null;
+  execution_plan?: {
+    tp1AllocationPercent: number;
+    tp2AllocationPercent: number;
+    moveStopToBreakEvenAtTp1: boolean;
+    trailMethod: string;
+    entryTrigger: string;
+    target1Basis: string;
+    target2Basis: string;
+    summary: string;
+    entryConfirmation?: {
+      setupStyle: "support_retest" | "break_and_retest" | "trendline_break";
+      label: string;
+      retestLevel: number;
+      confirmationPrice: number;
+      trendline: {
+        p1: { time: number; price: number };
+        p2: { time: number; price: number };
+        breakoutPrice: number;
+      } | null;
+      checklist: string[];
+    };
+  } | null;
+  oi_price_regime?: string | null;
   trigger_condition?: string | null;
   mtf_agreement: MtfAgreementSummary | null;
   risk_warnings: string[];
@@ -1146,6 +1331,7 @@ export interface BacktestStatsBucket {
   winRatePercent: number;
   avgRealizedR: number;
   expectancyR: number;
+  grossExpectancyR?: number;
 }
 
 export interface BacktestReportDto {
@@ -1155,6 +1341,13 @@ export interface BacktestReportDto {
   barsTested: number;
   signalsEvaluated: number;
   skippedNoTrade: number;
+  costAssumptions?: {
+    enabled: boolean;
+    feeBpsPerSide: number;
+    slippageBpsPerSide: number;
+    fundingBpsPer8h: number;
+    avgCostDragR: number;
+  };
   overall: {
     trades: number;
     wins: number;
@@ -1163,8 +1356,17 @@ export interface BacktestReportDto {
     winRatePercent: number;
     avgRealizedR: number;
     expectancyR: number;
+    grossExpectancyR?: number;
     profitFactor: number;
     maxDrawdownR: number;
+  };
+  walkForward?: {
+    splitRatio: string;
+    inSample: BacktestStatsBucket;
+    outOfSample: BacktestStatsBucket;
+    baselineOutOfSampleExpectancyR: number;
+    beatsBaselineOutOfSample: boolean;
+    overfitWarning: boolean;
   };
   baselineEmaTrend: {
     trades: number;
@@ -1173,6 +1375,7 @@ export interface BacktestReportDto {
     expectancyR: number;
   };
   byRegime: BacktestStatsBucket[];
+  bySetupType?: BacktestStatsBucket[];
   calibrationBands: Array<{
     band: string;
     trades: number;

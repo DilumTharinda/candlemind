@@ -387,12 +387,15 @@ describe("Phase 8 — Multi-Agent Pipeline, Model Selection, Screener & Persiste
     const bestJson = (await bestRes.json()) as {
       scanned_count: number;
       top_picks: unknown[];
+      watchlist?: unknown[];
       not_selected: unknown[];
       disclaimer: string;
     };
     expect(bestJson.scanned_count).toBeGreaterThan(0);
     expect(
-      bestJson.top_picks.length + bestJson.not_selected.length
+      bestJson.top_picks.length +
+        (bestJson.watchlist?.length ?? 0) +
+        bestJson.not_selected.length
     ).toBe(bestJson.scanned_count);
     expect(bestJson.disclaimer.toLowerCase()).toContain("not financial advice");
 

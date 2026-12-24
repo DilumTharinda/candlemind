@@ -14,14 +14,17 @@ import {
   type EntryZone,
   type MultiTimeframeAlignmentReport,
   type TechnicalSignalsReport,
+  type TradeExecutionPlan,
 } from "../signals";
 import {
   assessModelHealth,
   calibrateConfidence,
+  computePositionSizingPlan,
   DEFAULT_ENGINE_WEIGHTS,
   ENGINE_VERSION,
   type CalibrationOutcomeSample,
   type ModelHealthStatus,
+  type PositionSizingPlanDto,
 } from "./calibration";
 import {
   fetchSupportingMarketData,
@@ -31,6 +34,7 @@ import {
   callGeminiAnalystChat,
   callGeminiStructuredPrediction,
   DEFAULT_GEMINI_MODEL,
+  type AiRiskReviewDto,
   type GeminiPredictionVerdict,
 } from "./gemini";
 import {
@@ -44,6 +48,34 @@ import {
   findFreshCachedPrediction,
   type CachedPredictionRow,
 } from "./precheck";
+import {
+  buildBtcLeaderContext,
+  evaluateBtcLeaderGate,
+  evaluateCrossAssetCorrelation,
+  evaluateHtfBiasGate,
+  evaluateMacroEventBlackout,
+  evaluateTradingSessionContext,
+  type BtcLeaderContext,
+  type CrossAssetCorrelationCheck,
+  type HtfBiasGateResult,
+  type MacroEventGateResult,
+  type TradingSessionContext,
+} from "./traderContext";
+
+export interface TraderContextDto {
+  htfGate: HtfBiasGateResult | null;
+  session: TradingSessionContext;
+  eventGate: MacroEventGateResult;
+  crossAsset: CrossAssetCorrelationCheck;
+  dealingRangeZone: "discount" | "premium" | "equilibrium" | null;
+  oiPriceRegime: string | null;
+  fundingExtreme: string | null;
+}
+
+export interface AppliedAiRiskReviewDto extends AiRiskReviewDto {
+  applied_confidence_delta: number;
+  veto_applied: boolean;
+}
 
 export interface PredictionTargetDto {
   target_index: number;
@@ -127,6 +159,11 @@ export interface PredictionDto {
   scoring_mode?: "trend_following" | "mean_reversion" | "neutral_chop" | null;
   why_this_might_fail?: string[];
   model_health?: ModelHealthStatus | null;
+  /** Phase B, C, E & G: Institutional execution plan, asymmetric AI risk review & position sizing */
+  execution_plan?: TradeExecutionPlan | null;
+  ai_risk_review?: AppliedAiRiskReviewDto | null;
+  risk_management?: PositionSizingPlanDto | null;
+  trader_context?: TraderContextDto | null;
   cached?: boolean;
   precheck_reason?: string | null;
   disclaimer: string;
@@ -136,21 +173,27 @@ export interface PredictionDto {
 const DISCLAIMER =
   "AI-assisted technical & market synthesis for decision support only — not financial advice. CandleMind never places trades.";
 
-const SYSTEM_PROMPT = `You are CandleMind's Senior Market Analyst writing for everyday traders and beginners.
-CandleMind's deterministic Quantitative Decision Engine has ALREADY calculated the exact direction ("long", "short", or "no_trade"), confidence score, composite score, and verified structural Entry/Stop-Loss/Targets from live market data so predictions are repeatable and never flip randomly.
+const SYSTEM_PROMPT = `You are CandleMind's Senior Institutional Market Analyst & Qualitative Risk Reviewer writing for active and developing traders.
+CandleMind's deterministic Quantitative Decision Engine has ALREADY calculated the exact direction ("long", "short", or "no_trade"), calibrated confidence score, composite score, and verified structural Entry/Stop-Loss/Targets (anchored to Liquidity Pools, Order Blocks, Fair Value Gaps, and OTE retracements) from live market data so predictions never invent numbers.
 
-Your job is to explain THAT EXACT LOCKED VERDICT in clear, structured, professional analysis using ONLY the real computed numbers and cited sources in the input JSON.
+Your job has TWO parts:
+(A) Explain THAT EXACT VERDICT clearly and objectively using ONLY the real computed numbers and cited sources in the input JSON.
+(B) Perform an ASYMMETRIC QUALITATIVE RISK REVIEW ("ai_risk_review"): inspect the news headlines, macro/geopolitical warnings, event gates, and derivatives positioning for unpriced binary hazards that pure technical indicators cannot read in prose (such as an active exchange hack/exploit/insolvency, trading halt, imminent FOMC/CPI binary coin-flip release, or an over-extended move that is already largely priced in).
 
 STRICT RULES:
-1. MATCH THE LOCKED VERDICT: Your "direction" MUST equal input.quantitativeVerdict.direction and your "confidence" MUST equal input.quantitativeVerdict.confidence. Never override or contradict the deterministic verdict.
-2. NEVER invent prices, indicator values, or news events. Cite ONLY the exact numbers and publishers provided in the input JSON.
-3. CLARITY FIRST: Write "explanation" clearly and concisely with objective market terminology. Briefly define any specialized metric when introduced so both active and developing traders can follow every conclusion.
+1. MATCH THE LOCKED VERDICT: Your top-level "direction" MUST equal input.quantitativeVerdict.direction and your top-level "confidence" MUST equal input.quantitativeVerdict.confidence. Never invent prices, indicator values, or news events.
+2. ASYMMETRIC RISK REVIEW ("ai_risk_review"):
+   - You CANNOT upgrade a "no_trade" into a trade, flip "long" to "short", or raise confidence (confidence_adjustment MUST be <= 0).
+   - Set decision = "approve" (confidence_adjustment: 0) when news/catalysts are benign or aligned with the deterministic setup.
+   - Set decision = "downgrade" (confidence_adjustment: -15 to -4) when a catalyst looks largely priced-in after an extended move or moderate headline/macro friction exists.
+   - Set decision = "veto" (confidence_adjustment: -20 to -10) ONLY when a severe binary hazard in the input JSON makes taking an active trade reckless (e.g., active hack/exploit/insolvency headline, trading halt, severe contradictory breaking news shock).
+3. CLARITY FIRST: Write "explanation" clearly and concisely with objective market terminology. Briefly define any specialized metric when introduced.
 4. DETAILED & STRUCTURED EXPLANATION: Write 3–4 clear, readable paragraphs separated by blank lines covering:
-   - Paragraph 1 (Market context): Concise summary of the price trend, buyer vs. seller strength, and whether shorter & longer timeframes agree.
-   - Paragraph 2 (The trade plan & levels — or why No Trade): Explain why the Entry, Stop-Loss, and Profit Targets (TP1 & TP2) were chosen and what the Risk/Reward means in plain terms (e.g., risking $1 to aim for $2), OR if direction is "no_trade", clearly explain which pillars conflicted or fell short.
-   - Paragraph 3 (News, market mood & sources): Explicitly mention the relevant data sources and news publishers from the input (e.g., CoinDesk, Cointelegraph, Yahoo Finance, Alternative.me Fear & Greed Index, OKX Perpetuals funding, CoinGecko market cap) and how they support or challenge this idea.
-   - Paragraph 4 (Main risks / what to watch): Clearly state what would invalidate the setup and what cautious traders should watch out for.
-5. Keep "key_factors.bullish" and "key_factors.bearish" crisp and objective (max 4 clear bullets each, backed by actual numbers).
+   - Paragraph 1 (Market & HTF context): Summary of market structure, dealing-range zone (discount/premium), higher-timeframe alignment, and order-flow/OI regime.
+   - Paragraph 2 (Execution plan & liquidity targets — or why No Trade): Explain why the Entry (or OTE/OB retest zone), Stop-Loss invalidation, and draw-on-liquidity Profit Targets (TP1 & TP2, including partial scale-out and break-even shift) were selected, OR if "no_trade", explain which institutional gate blocked the trade.
+   - Paragraph 3 (News, derivatives & cited sources): Explicitly mention relevant sources and publishers from the input (e.g., CoinDesk, Cointelegraph, Yahoo Finance, Alternative.me Fear & Greed Index, OKX Perpetuals OI/funding, CoinGecko) and assess whether catalysts appear priced in.
+   - Paragraph 4 (Invalidation & risk management): State exact invalidation conditions and key hazards to monitor.
+5. Keep "key_factors.bullish" and "key_factors.bearish" crisp and objective (max 4 bullets each, backed by actual numbers).
 6. Return ONLY valid JSON matching this exact schema:
 {
   "direction": "long" | "short" | "no_trade",
@@ -162,7 +205,14 @@ STRICT RULES:
     "bullish": string[],
     "bearish": string[]
   },
-  "risk_warnings": string[]
+  "risk_warnings": string[],
+  "ai_risk_review": {
+    "decision": "approve" | "downgrade" | "veto",
+    "confidence_adjustment": number (-25 to 0),
+    "event_flags": string[],
+    "priced_in_assessment": "unpriced_catalyst" | "partially_priced_in" | "largely_priced_in" | "no_major_catalyst",
+    "rationale": string
+  }
 }`;
 
 export interface MacroFundamentalReport {
@@ -407,12 +457,14 @@ export interface DeterministicVerdict {
     macroFundamentals: number;
     sentimentFlow: number;
   };
+  traderContext?: TraderContextDto;
 }
 
 /**
- * Deterministic Multi-Factor Quantitative Decision Engine.
- * Combines Technicals, SMC Structure, Multi-Timeframe Alignment,
- * Macro/Geopolitical/Oil/Finance/Stock/Investment Fundamentals, and Order Flow.
+ * Deterministic Multi-Factor Quantitative Decision Engine (v3 Institutional Upgrade).
+ * Combines Technicals, SMC Structure (Dealing Range + Displaced Liquidity Sweeps),
+ * Top-Down 1W/1D HTF Gate, Session Kill-Zones, Event Blackout Guard, Cross-Asset Correlation,
+ * Macro/Geopolitical/Oil/Finance/Stock/Investment Fundamentals, and Real OI/Funding Order Flow.
  * Guarantees identical market data ALWAYS produces the exact same direction & confidence.
  */
 export function computeDeterministicVerdict(params: {
@@ -423,6 +475,8 @@ export function computeDeterministicVerdict(params: {
   macroFundamentals?: MacroFundamentalReport | null;
   minRiskReward: number;
   historicalSamples?: CalibrationOutcomeSample[];
+  decisionTimeMs?: number;
+  btcContext?: BtcLeaderContext | null;
 }): DeterministicVerdict {
   const {
     signals,
@@ -432,16 +486,32 @@ export function computeDeterministicVerdict(params: {
     macroFundamentals = null,
     minRiskReward,
     historicalSamples = [],
+    decisionTimeMs,
+    btcContext = null,
   } = params;
 
   const w = DEFAULT_ENGINE_WEIGHTS;
+  const parsedSignalTime = Date.parse(signals.analyzedAt);
+  const refTimeMs =
+    decisionTimeMs ??
+    (Number.isFinite(parsedSignalTime) ? parsedSignalTime : 0);
 
-  // Phase B: De-duplicated orthogonal component scores (-100 to +100)
-  const trendScore = Math.max(-100, Math.min(100, signals.indicators.rating.trendScore));
-  const momentumScore = Math.max(-100, Math.min(100, signals.indicators.rating.momentumScore));
+  // Regime-aware orthogonal scoring: in ranging markets (mean_reversion), do NOT trend-follow EMA noise!
+  const rawTrendScore = Math.max(-100, Math.min(100, signals.indicators.rating.trendScore));
+  const rawMomentumScore = Math.max(-100, Math.min(100, signals.indicators.rating.momentumScore));
+  const revScore = Math.max(-100, Math.min(100, signals.indicators.rating.revScore ?? 0));
+  const scoringMode = signals.indicators.rating.scoringMode;
+  const trendScore =
+    scoringMode === "mean_reversion"
+      ? Math.round(revScore * 0.7 + rawTrendScore * 0.3)
+      : rawTrendScore;
+  const momentumScore =
+    scoringMode === "mean_reversion"
+      ? Math.round(revScore * 0.65 + rawMomentumScore * 0.35)
+      : rawMomentumScore;
   const techScore = Math.max(-100, Math.min(100, signals.summary.score));
 
-  // Pillar: SMC Market Structure & Wyckoff (-100 to +100)
+  // Pillar: SMC Market Structure, Dealing Range & Displaced Liquidity Sweeps (-100 to +100)
   let smcScore = 0;
   if (signals.smc.marketStructure === "bullish") smcScore += 55;
   else if (signals.smc.marketStructure === "bearish") smcScore -= 55;
@@ -450,16 +520,28 @@ export function computeDeterministicVerdict(params: {
     signals.smc.wyckoffPhase === "markup" ||
     signals.smc.wyckoffPhase === "accumulation"
   ) {
-    smcScore += 30;
+    smcScore += 26;
   } else if (
     signals.smc.wyckoffPhase === "markdown" ||
     signals.smc.wyckoffPhase === "distribution"
   ) {
-    smcScore -= 30;
+    smcScore -= 26;
   }
 
   if (signals.smc.lastEvent?.bias === "bullish") smcScore += 15;
   else if (signals.smc.lastEvent?.bias === "bearish") smcScore -= 15;
+
+  // Buy in discount / sell in premium institutional dealing-range filter
+  if (signals.smc.dealingRange?.zone === "discount") smcScore += 10;
+  else if (signals.smc.dealingRange?.zone === "premium") smcScore -= 10;
+
+  // Displaced stop-run / liquidity sweep confirmation
+  const latestDisplacedSweep = signals.smc.liquiditySweeps.find(
+    (s) => s.hasDisplacement
+  );
+  if (latestDisplacedSweep?.side === "sell_side") smcScore += 16;
+  else if (latestDisplacedSweep?.side === "buy_side") smcScore -= 16;
+
   smcScore = Math.max(-100, Math.min(100, smcScore));
 
   // Pillar: Multi-Timeframe Alignment (-100 to +100)
@@ -472,28 +554,64 @@ export function computeDeterministicVerdict(params: {
     else mtfScore = 0;
   }
 
-  // Pillar: Asset News Sentiment + Order Flow + Funding (-100 to +100)
+  // Pillar: Asset News Sentiment + Anti-Spoof Order Book + OI/Price Regime + Contrarian Funding (-100 to +100)
   let flowScore = 0;
   let hasFlow = false;
   if (news.length > 0) {
     hasFlow = true;
     const avgSent =
       news.reduce((sum, n) => sum + n.sentiment_score, 0) / news.length;
-    flowScore += avgSent * 60;
+    flowScore += avgSent * 55;
   }
-  if (supporting?.orderBook?.imbalance === "buy_pressure") {
-    hasFlow = true;
-    flowScore += 25;
-  } else if (supporting?.orderBook?.imbalance === "sell_pressure") {
-    hasFlow = true;
-    flowScore -= 25;
+  if (supporting?.orderBook) {
+    const obBoost = supporting.orderBook.spoofWallFiltered ? 18 : 24;
+    if (supporting.orderBook.imbalance === "buy_pressure") {
+      hasFlow = true;
+      flowScore += obBoost;
+    } else if (supporting.orderBook.imbalance === "sell_pressure") {
+      hasFlow = true;
+      flowScore -= obBoost;
+    }
   }
-  if (supporting?.derivatives?.fundingBias === "longs_paying") {
-    hasFlow = true;
-    flowScore -= 10;
-  } else if (supporting?.derivatives?.fundingBias === "shorts_paying") {
-    hasFlow = true;
-    flowScore += 10;
+  if (supporting?.derivatives) {
+    const deriv = supporting.derivatives;
+    if (deriv.oiPriceRegime === "new_longs_entering") {
+      hasFlow = true;
+      flowScore += 24;
+    } else if (deriv.oiPriceRegime === "new_shorts_building") {
+      hasFlow = true;
+      flowScore -= 24;
+    } else if (deriv.oiPriceRegime === "short_covering_squeeze") {
+      hasFlow = true;
+      flowScore += 12;
+    } else if (deriv.oiPriceRegime === "long_liquidation_flush") {
+      hasFlow = true;
+      flowScore -= 12;
+    }
+
+    if (deriv.fundingExtreme === "crowded_longs_squeeze_risk") {
+      hasFlow = true;
+      flowScore -= 18;
+    } else if (deriv.fundingExtreme === "crowded_shorts_squeeze_fuel") {
+      hasFlow = true;
+      flowScore += 18;
+    } else if (deriv.fundingBias === "longs_paying") {
+      hasFlow = true;
+      flowScore -= 8;
+    } else if (deriv.fundingBias === "shorts_paying") {
+      hasFlow = true;
+      flowScore += 8;
+    }
+
+    if (typeof deriv.longShortAccountRatio === "number") {
+      if (deriv.longShortAccountRatio >= 2.2) {
+        hasFlow = true;
+        flowScore -= 10;
+      } else if (deriv.longShortAccountRatio <= 0.55) {
+        hasFlow = true;
+        flowScore += 10;
+      }
+    }
   }
   flowScore = Math.max(-100, Math.min(100, Math.round(flowScore)));
 
@@ -519,11 +637,34 @@ export function computeDeterministicVerdict(params: {
     (hasMtf ? w.mtf : 0) +
     (hasMacroFund ? w.macroFundamentals : 0) +
     (hasFlow ? w.newsOrderFlow : 0);
-  const compositeScore = Math.round(weightedTotal / activeWeight);
+  const rawComposite = weightedTotal / activeWeight;
 
-  // Determine deterministic direction with stricter "NO TRADE" discipline (Phase B & E)
+  // Phase C: Intermarket Cross-Asset Correlation Adjustment (DXY / S&P 500 / Gold)
+  const tentativeDir: "long" | "short" = rawComposite >= 0 ? "long" : "short";
+  const crossAsset = evaluateCrossAssetCorrelation({
+    market: signals.market,
+    symbol: signals.symbol,
+    proposedDirection: tentativeDir,
+    supporting,
+  });
+  const compositeScore = Math.max(
+    -100,
+    Math.min(100, Math.round(rawComposite + crossAsset.scoreAdjustment * 0.35))
+  );
+
+  // Phase C: Session Kill-Zone & Economic Event Blackout Context
+  const volumeRatio = signals.indicators.rating.volumeRatio;
+  const sessionCtx = evaluateTradingSessionContext(
+    signals.market,
+    signals.timeframe,
+    volumeRatio,
+    refTimeMs
+  );
+  const eventGate = evaluateMacroEventBlackout(news, refTimeMs);
+
   let direction: "long" | "short" | "no_trade" = "no_trade";
   let noTradeReason: string | null = null;
+  let htfGate: HtfBiasGateResult | null = null;
 
   const isMacroShock =
     macroFundamentals?.warGeopoliticalRisk === "high" ||
@@ -532,42 +673,139 @@ export function computeDeterministicVerdict(params: {
         /fomc|cpi|rate hike|oil price shock/i.test(wr)
       )
     );
-  const CONVICTION_THRESHOLD = isMacroShock
+  const baseThreshold = isMacroShock
     ? w.shockConvictionThreshold
     : w.convictionThreshold;
+  const sessionDelta =
+    decisionTimeMs !== undefined ? sessionCtx.convictionThresholdDelta : 0;
+  const CONVICTION_THRESHOLD = Math.max(
+    22,
+    Math.min(46, baseThreshold + eventGate.convictionThresholdDelta + sessionDelta)
+  );
 
-  const volumeRatio = signals.indicators.rating.volumeRatio;
   const volumeTooThin = volumeRatio < w.minVolumeRatio;
   const isSqueeze = signals.indicators.regime.squeeze;
+  const emaStretch = signals.indicators.rating.ema20StretchAtr ?? null;
+  const rsi14 = signals.indicators.oscillators.rsi14;
+  const regime = signals.indicators.regime.regime;
+  const dr = signals.smc.dealingRange ?? null;
 
-  if (volumeTooThin && Math.abs(compositeScore) < CONVICTION_THRESHOLD + 12) {
+  if (eventGate.hasCriticalAssetHazard) {
+    noTradeReason = `Active asset security or exchange halt hazard detected (${eventGate.detectedEvents.join(", ")}) — standing aside until resolved.`;
+  } else if (volumeTooThin && Math.abs(compositeScore) < CONVICTION_THRESHOLD + 12) {
     noTradeReason = `Low volume / thin liquidity (${volumeRatio}x average) — waiting for confirmed volume participation before taking a trade.`;
   } else if (isSqueeze && Math.abs(compositeScore) < CONVICTION_THRESHOLD + 10) {
     noTradeReason = `Volatility squeeze active (coiled range) — direction is not yet confirmed. Waiting for a clean breakout close.`;
   } else if (compositeScore >= CONVICTION_THRESHOLD) {
-    if (mtf && mtf.overallBias === "bearish" && mtf.confluenceScore >= 70) {
-      noTradeReason = `Short-term technicals lean bullish (score +${compositeScore}), but higher timeframes strongly oppose it (${mtf.confluenceScore}% bearish confluence). Waiting for timeframe alignment.`;
-    } else if (
-      signals.tradeFraming.long.riskReward1 < minRiskReward &&
-      signals.tradeFraming.long.riskReward2 < minRiskReward
-    ) {
-      noTradeReason = `Setup rejected by Risk/Reward gate: best reachable long R:R (${signals.tradeFraming.long.riskReward2}:1) is below your ${minRiskReward}:1 threshold.`;
+    const longOverextendedTrend =
+      regime === "trending_up" &&
+      emaStretch !== null &&
+      emaStretch > 2.65 &&
+      (rsi14 === null || rsi14 > 78);
+    const longOverextendedRange =
+      regime !== "trending_up" &&
+      ((emaStretch !== null && emaStretch > 1.45) ||
+        (rsi14 !== null && rsi14 > 70));
+    const overextendedLong = longOverextendedTrend || longOverextendedRange;
+    const poorLongLocation =
+      dr !== null &&
+      regime !== "trending_up" &&
+      (dr.positionPct >= 72 || (regime === "ranging" && dr.positionPct >= 40 && dr.positionPct <= 60));
+
+    if (overextendedLong) {
+      noTradeReason = `Anti-chase guard: price is overextended upward (${emaStretch !== null ? `+${emaStretch}× ATR from EMA20` : "stretched"}${rsi14 !== null ? `, RSI ${rsi14}` : ""}) — wait for a pullback to EMA20/Order Block instead of buying the top.`;
+    } else if (poorLongLocation) {
+      noTradeReason = `Poor trade location (${dr!.zone} · ${dr!.positionPct}% of dealing range in ${regime.replace(/_/g, " ")} market) — wait for a discount pullback near support.`;
     } else {
-      direction = "long";
+      const btcGate = evaluateBtcLeaderGate({
+        symbol: signals.symbol,
+        market: signals.market,
+        proposedDirection: "long",
+        btcContext,
+      });
+      htfGate = evaluateHtfBiasGate({
+        proposedDirection: "long",
+        timeframe: signals.timeframe,
+        signals,
+        mtf,
+      });
+      if (!btcGate.allowed) {
+        noTradeReason = btcGate.reason;
+      } else if (!htfGate.allowed) {
+        noTradeReason = htfGate.reason;
+      } else if (
+        mtf &&
+        mtf.overallBias === "bearish" &&
+        mtf.confluenceScore >= 70 &&
+        !htfGate.isCounterTrendReversal
+      ) {
+        noTradeReason = `Short-term technicals lean bullish (score +${compositeScore}), but higher timeframes strongly oppose it (${mtf.confluenceScore}% bearish confluence). Waiting for timeframe alignment.`;
+      } else if (
+        signals.tradeFraming.long.riskReward1 < minRiskReward &&
+        signals.tradeFraming.long.riskReward2 < minRiskReward
+      ) {
+        noTradeReason = `Setup rejected by Risk/Reward gate: best reachable long R:R (${signals.tradeFraming.long.riskReward2}:1) is below your ${minRiskReward}:1 threshold.`;
+      } else {
+        direction = "long";
+      }
     }
   } else if (compositeScore <= -CONVICTION_THRESHOLD) {
-    if (mtf && mtf.overallBias === "bullish" && mtf.confluenceScore >= 70) {
-      noTradeReason = `Short-term technicals lean bearish (score ${compositeScore}), but higher timeframes strongly oppose it (${mtf.confluenceScore}% bullish confluence). Waiting for timeframe alignment.`;
-    } else if (
-      signals.tradeFraming.short.riskReward1 < minRiskReward &&
-      signals.tradeFraming.short.riskReward2 < minRiskReward
-    ) {
-      noTradeReason = `Setup rejected by Risk/Reward gate: best reachable short R:R (${signals.tradeFraming.short.riskReward2}:1) is below your ${minRiskReward}:1 threshold.`;
+    const shortOverextendedTrend =
+      regime === "trending_down" &&
+      emaStretch !== null &&
+      emaStretch < -2.65 &&
+      (rsi14 === null || rsi14 < 22);
+    const shortOverextendedRange =
+      regime !== "trending_down" &&
+      ((emaStretch !== null && emaStretch < -1.45) ||
+        (rsi14 !== null && rsi14 < 30));
+    const overextendedShort = shortOverextendedTrend || shortOverextendedRange;
+    const poorShortLocation =
+      dr !== null &&
+      regime !== "trending_down" &&
+      (dr.positionPct <= 28 || (regime === "ranging" && dr.positionPct >= 40 && dr.positionPct <= 60));
+
+    if (overextendedShort) {
+      noTradeReason = `Anti-chase guard: price is overextended downward (${emaStretch !== null ? `${emaStretch}× ATR from EMA20` : "stretched"}${rsi14 !== null ? `, RSI ${rsi14}` : ""}) — avoiding shorting the floor; wait for a rally retest to EMA20/Order Block.`;
+    } else if (poorShortLocation) {
+      noTradeReason = `Poor trade location (${dr!.zone} · ${dr!.positionPct}% of dealing range in ${regime.replace(/_/g, " ")} market) — wait for a premium rally retest before shorting.`;
     } else {
-      direction = "short";
+      const btcGate = evaluateBtcLeaderGate({
+        symbol: signals.symbol,
+        market: signals.market,
+        proposedDirection: "short",
+        btcContext,
+      });
+      htfGate = evaluateHtfBiasGate({
+        proposedDirection: "short",
+        timeframe: signals.timeframe,
+        signals,
+        mtf,
+      });
+      if (!btcGate.allowed) {
+        noTradeReason = btcGate.reason;
+      } else if (!htfGate.allowed) {
+        noTradeReason = htfGate.reason;
+      } else if (
+        mtf &&
+        mtf.overallBias === "bullish" &&
+        mtf.confluenceScore >= 70 &&
+        !htfGate.isCounterTrendReversal
+      ) {
+        noTradeReason = `Short-term technicals lean bearish (score ${compositeScore}), but higher timeframes strongly oppose it (${mtf.confluenceScore}% bullish confluence). Waiting for timeframe alignment.`;
+      } else if (
+        signals.tradeFraming.short.riskReward1 < minRiskReward &&
+        signals.tradeFraming.short.riskReward2 < minRiskReward
+      ) {
+        noTradeReason = `Setup rejected by Risk/Reward gate: best reachable short R:R (${signals.tradeFraming.short.riskReward2}:1) is below your ${minRiskReward}:1 threshold.`;
+      } else {
+        direction = "short";
+      }
     }
   } else {
-    noTradeReason = `Mixed signals: composite conviction score (${compositeScore > 0 ? "+" : ""}${compositeScore}/100) is inside the neutral zone (-${CONVICTION_THRESHOLD} to +${CONVICTION_THRESHOLD}). Waiting for a clearer trend or breakout.`;
+    noTradeReason = eventGate.warning
+      ? `${eventGate.warning} Composite score (${compositeScore > 0 ? "+" : ""}${compositeScore}/100) did not clear elevated ${CONVICTION_THRESHOLD} threshold.`
+      : `Mixed signals: composite conviction score (${compositeScore > 0 ? "+" : ""}${compositeScore}/100) is inside the neutral zone (-${CONVICTION_THRESHOLD} to +${CONVICTION_THRESHOLD}). Waiting for a clearer trend or breakout.`;
   }
 
   // Phase D: Honest Bayesian-calibrated confidence instead of inflated linear score
@@ -583,8 +821,19 @@ export function computeDeterministicVerdict(params: {
     mtfAligned,
     hasHighVolatility: signals.indicators.regime.highVolatilityWarning,
     hasVolumeConfirmation: signals.indicators.rating.volumeConfirmed,
+    confidencePenalty: htfGate?.confidencePenalty ?? 0,
     historicalSamples,
   });
+
+  const traderContext: TraderContextDto = {
+    htfGate,
+    session: sessionCtx,
+    eventGate,
+    crossAsset,
+    dealingRangeZone: signals.smc.dealingRange?.zone ?? null,
+    oiPriceRegime: supporting?.derivatives?.oiPriceRegime ?? null,
+    fundingExtreme: supporting?.derivatives?.fundingExtreme ?? null,
+  };
 
   return {
     direction,
@@ -597,6 +846,153 @@ export function computeDeterministicVerdict(params: {
       mtfConfluence: mtfScore,
       macroFundamentals: macroFundScore,
       sentimentFlow: flowScore,
+    },
+    traderContext,
+  };
+}
+
+/**
+ * Phase E — Asymmetric AI Risk Reviewer Enforcement.
+ * Strictly enforces that Gemini can NEVER upgrade a `no_trade`, NEVER flip `long` <-> `short`,
+ * NEVER alter price levels, and NEVER increase confidence (clamped strictly to [-15, 0]).
+ * It CAN downgrade confidence on priced-in/fragile catalysts or veto an active trade to `no_trade`
+ * when severe binary qualitative hazards (exchange hack, trading halt, imminent shock) are detected.
+ */
+export function applyAsymmetricAiRiskReview(
+  prediction: PredictionDto,
+  review?: AiRiskReviewDto | null,
+  options?: { lockDeterministicDirection?: boolean }
+): PredictionDto {
+  if (!review) {
+    return {
+      ...prediction,
+      ai_risk_review: {
+        decision: "approve",
+        confidence_adjustment: 0,
+        event_flags: [],
+        priced_in_assessment: "no_major_catalyst",
+        rationale: "Quantitative setup approved with no qualitative event veto.",
+        applied_confidence_delta: 0,
+        veto_applied: false,
+      },
+    };
+  }
+
+  // Asymmetric clamp: positive values are strictly zeroed so AI never inflates confidence
+  const clampedDelta = Math.min(
+    0,
+    Math.max(-15, Math.round(review.confidence_adjustment || 0))
+  );
+  const isActionableTrade =
+    prediction.direction === "long" || prediction.direction === "short";
+  const hasCorroboratedHazard = Boolean(
+    prediction.trader_context?.eventGate?.hasCriticalAssetHazard
+  );
+
+  // When deterministic direction is locked (live Unified Screener <-> AI Mode parity),
+  // an uncorroborated LLM "veto" applies a maximum confidence downgrade (-12%) + warning
+  // instead of flipping LONG/SHORT to NO TRADE and contradicting the Best-Coin Screener.
+  if (
+    review.decision === "veto" &&
+    isActionableTrade &&
+    options?.lockDeterministicDirection &&
+    !hasCorroboratedHazard
+  ) {
+    const downgradeDelta = Math.min(-8, clampedDelta < 0 ? clampedDelta : -12);
+    const nextConf = Math.max(35, prediction.confidence + downgradeDelta);
+    const cautionNote = `AI Risk Caution (Downgraded ${downgradeDelta}%): ${
+      review.rationale?.trim() ||
+      (review.event_flags.length > 0
+        ? review.event_flags.join(", ")
+        : "Elevated qualitative headline or macro risk — reduce position size.")
+    }`;
+    const updatedWarnings = Array.from(
+      new Set([cautionNote, ...prediction.risk_warnings])
+    ).slice(0, 6);
+
+    return {
+      ...prediction,
+      confidence: nextConf,
+      calibrated_confidence: nextConf,
+      risk_warnings: updatedWarnings,
+      why_this_might_fail: updatedWarnings.slice(0, 5),
+      ai_risk_review: {
+        ...review,
+        decision: "downgrade",
+        confidence_adjustment: downgradeDelta,
+        applied_confidence_delta: nextConf - prediction.confidence,
+        veto_applied: false,
+      },
+    };
+  }
+
+  if (review.decision === "veto" && isActionableTrade) {
+    const vetoReason = `Vetoed by AI Risk Reviewer: ${
+      review.rationale?.trim() ||
+      (review.event_flags.length > 0
+        ? review.event_flags.join(", ")
+        : "Severe qualitative event or catalyst risk detected.")
+    }`;
+    const cappedConf = Math.min(prediction.confidence, 42);
+    const updatedWarnings = Array.from(
+      new Set([vetoReason, ...prediction.risk_warnings])
+    ).slice(0, 6);
+
+    return {
+      ...prediction,
+      direction: "no_trade",
+      stop_loss: null,
+      risk_reward: null,
+      targets: [],
+      entry_zone: null,
+      execution_plan: null,
+      risk_management: null,
+      confidence: cappedConf,
+      calibrated_confidence: cappedConf,
+      no_trade_reason: vetoReason,
+      risk_warnings: updatedWarnings,
+      why_this_might_fail: updatedWarnings.slice(0, 5),
+      ai_risk_review: {
+        ...review,
+        confidence_adjustment: clampedDelta,
+        applied_confidence_delta: cappedConf - prediction.confidence,
+        veto_applied: true,
+      },
+    };
+  }
+
+  if (review.decision === "downgrade" && isActionableTrade) {
+    const effectiveDelta = clampedDelta < 0 ? clampedDelta : -5;
+    const nextConf = Math.max(32, prediction.confidence + effectiveDelta);
+    const note = review.rationale?.trim()
+      ? `AI Risk Review (Downgraded ${effectiveDelta}%): ${review.rationale.trim()}`
+      : null;
+    const updatedWarnings = note
+      ? Array.from(new Set([note, ...prediction.risk_warnings])).slice(0, 6)
+      : prediction.risk_warnings;
+
+    return {
+      ...prediction,
+      confidence: nextConf,
+      calibrated_confidence: nextConf,
+      risk_warnings: updatedWarnings,
+      why_this_might_fail: updatedWarnings.slice(0, 5),
+      ai_risk_review: {
+        ...review,
+        confidence_adjustment: effectiveDelta,
+        applied_confidence_delta: nextConf - prediction.confidence,
+        veto_applied: false,
+      },
+    };
+  }
+
+  return {
+    ...prediction,
+    ai_risk_review: {
+      ...review,
+      confidence_adjustment: 0,
+      applied_confidence_delta: 0,
+      veto_applied: false,
     },
   };
 }
@@ -615,6 +1011,7 @@ export function applyRiskRewardGateAndAssemble(params: {
   news?: NewsArticleDto[];
   macroFundamentals?: MacroFundamentalReport | null;
   deterministicVerdict?: DeterministicVerdict;
+  modelHealth?: ModelHealthStatus | null;
   createdAt?: string;
 }): PredictionDto {
   const {
@@ -662,6 +1059,23 @@ export function applyRiskRewardGateAndAssemble(params: {
   }
   for (const w of macroFundamentals?.warnings ?? []) {
     warnings.add(w);
+  }
+  if (deterministicVerdict?.traderContext?.htfGate?.isCounterTrendReversal && deterministicVerdict.traderContext.htfGate.reason) {
+    warnings.add(deterministicVerdict.traderContext.htfGate.reason);
+  }
+  if (deterministicVerdict?.traderContext?.eventGate?.warning) {
+    warnings.add(deterministicVerdict.traderContext.eventGate.warning);
+  }
+  if (deterministicVerdict?.traderContext?.session?.liquidityQuality === "thin_liquidity" && deterministicVerdict.traderContext.session.note) {
+    warnings.add(deterministicVerdict.traderContext.session.note);
+  }
+  if (
+    deterministicVerdict?.traderContext?.crossAsset &&
+    (deterministicVerdict.traderContext.crossAsset.alignment === "headwind" ||
+      deterministicVerdict.traderContext.crossAsset.alignment === "severe_headwind") &&
+    deterministicVerdict.traderContext.crossAsset.summary
+  ) {
+    warnings.add(deterministicVerdict.traderContext.crossAsset.summary);
   }
 
   // Enforce deterministic direction & confidence when computed (prevents LLM flip-flopping!)
@@ -724,7 +1138,7 @@ export function applyRiskRewardGateAndAssemble(params: {
       "Signals and market structure do not offer a high-probability edge right now.";
   }
 
-  return {
+  const basePrediction: PredictionDto = {
     id,
     symbol,
     market,
@@ -777,9 +1191,9 @@ export function applyRiskRewardGateAndAssemble(params: {
       ...(mtf
         ? [
             {
-              name: "Multi-Timeframe Alignment (15m / 1h / 4h / 1d)",
+              name: "Multi-Timeframe Alignment (15m / 1h / 4h / 1d / 1w)",
               category: "indicators" as const,
-              detail: `Overall ${mtf.overallBias} (${mtf.confluenceScore}% agreement across 4 timeframes)`,
+              detail: `Overall ${mtf.overallBias} (${mtf.confluenceScore}% agreement across ${mtf.timeframes.length} timeframes)`,
               url: null,
               dataQuality: "modeled" as const,
             },
@@ -800,8 +1214,9 @@ export function applyRiskRewardGateAndAssemble(params: {
             {
               name: `${supporting.derivatives.exchange} Derivatives`,
               category: "fundamentals" as const,
-              detail: `Funding ${supporting.derivatives.fundingRatePercent ?? "—"}% · Open Interest ${supporting.derivatives.openInterestUsd ? `$${Math.round(supporting.derivatives.openInterestUsd / 1_000_000)}M` : "—"}`,
+              detail: `Funding ${supporting.derivatives.fundingRatePercent ?? "—"}% · OI ${supporting.derivatives.openInterestUsd ? `$${Math.round(supporting.derivatives.openInterestUsd / 1_000_000)}M` : "—"}${typeof supporting.derivatives.oiChange24hPercent === "number" ? ` (${supporting.derivatives.oiChange24hPercent >= 0 ? "+" : ""}${supporting.derivatives.oiChange24hPercent}% 24h)` : ""}${supporting.derivatives.oiPriceRegime ? ` · ${supporting.derivatives.oiPriceRegime.replace(/_/g, " ")}` : ""}`,
               url: null,
+              dataQuality: "measured" as const,
             },
           ]
         : []),
@@ -810,8 +1225,9 @@ export function applyRiskRewardGateAndAssemble(params: {
             {
               name: `${supporting.orderBook.exchange} Live Order Book`,
               category: "market_data" as const,
-              detail: `${supporting.orderBook.bidRatioPercent}% bid depth (${supporting.orderBook.imbalance.replace("_", " ")})`,
+              detail: `${supporting.orderBook.smoothedBidRatioPercent ?? supporting.orderBook.bidRatioPercent}% bid depth (${supporting.orderBook.imbalance.replace("_", " ")}${supporting.orderBook.spoofWallFiltered ? ", anti-spoof filtered" : ""})`,
               url: null,
+              dataQuality: "measured" as const,
             },
           ]
         : []),
@@ -891,9 +1307,31 @@ export function applyRiskRewardGateAndAssemble(params: {
         : direction === "short"
           ? signals.tradeFraming.short.scenario
           : null,
+    execution_plan:
+      direction === "long"
+        ? signals.tradeFraming.long.executionPlan
+        : direction === "short"
+          ? signals.tradeFraming.short.executionPlan
+          : null,
+    risk_management:
+      (direction === "long" || direction === "short") && stopLoss !== null
+        ? computePositionSizingPlan({
+            entryPrice,
+            stopLoss,
+            market,
+            accountEquityUsd: 10000,
+            riskPercent: 1.0,
+            sizeMultiplier: params.modelHealth?.recommendedSizeMultiplier ?? 1.0,
+          })
+        : null,
+    trader_context: deterministicVerdict?.traderContext ?? null,
     why_this_might_fail: Array.from(warnings).slice(0, 4),
     created_at: params.createdAt ?? new Date().toISOString(),
   };
+
+  return applyAsymmetricAiRiskReview(basePrediction, verdict.ai_risk_review, {
+    lockDeterministicDirection: Boolean(deterministicVerdict),
+  });
 }
 
 function buildCompactPromptPayload(
@@ -944,15 +1382,18 @@ function buildCompactPromptPayload(
     smc: {
       marketStructure: signals.smc.marketStructure,
       wyckoffPhase: signals.smc.wyckoffPhase,
+      dealingRange: signals.smc.dealingRange ?? null,
       lastEvent: signals.smc.lastEvent,
       orderBlocks: signals.smc.orderBlocks.slice(0, 3),
       fairValueGaps: signals.smc.fairValueGaps.slice(0, 3),
       liquiditySweeps: signals.smc.liquiditySweeps.slice(0, 2),
+      liquidityPools: (signals.smc.liquidityPools ?? []).slice(0, 6),
     },
     fibonacci: signals.fibonacci
       ? {
           direction: signals.fibonacci.direction,
           inGoldenPocket: signals.fibonacci.goldenPocket.inGoldenPocket,
+          oteZone: signals.fibonacci.oteZone,
         }
       : null,
     structuralCandidates: signals.tradeFraming,
@@ -977,7 +1418,18 @@ function buildCompactPromptPayload(
               }
             : null,
           orderBookImbalance: supporting.orderBook?.imbalance ?? null,
+          smoothedBidRatioPercent:
+            supporting.orderBook?.smoothedBidRatioPercent ??
+            supporting.orderBook?.bidRatioPercent ??
+            null,
+          spoofWallFiltered: supporting.orderBook?.spoofWallFiltered ?? false,
           fundingRatePercent: supporting.derivatives?.fundingRatePercent ?? null,
+          fundingExtreme: supporting.derivatives?.fundingExtreme ?? null,
+          oiChange4hPercent: supporting.derivatives?.oiChange4hPercent ?? null,
+          oiChange24hPercent: supporting.derivatives?.oiChange24hPercent ?? null,
+          oiPriceRegime: supporting.derivatives?.oiPriceRegime ?? null,
+          longShortAccountRatio:
+            supporting.derivatives?.longShortAccountRatio ?? null,
           btcDominance: supporting.macro?.btcDominance ?? null,
         }
       : null,
@@ -1032,6 +1484,19 @@ async function persistPrediction(
         sources_used: prediction.sources_used ?? [],
         agent_steps: prediction.agent_steps ?? [],
         targets: prediction.targets,
+        entry_zone: prediction.entry_zone ?? null,
+        time_horizon_hours: prediction.time_horizon_hours ?? null,
+        scenario: prediction.scenario ?? null,
+        engine_version: prediction.engine_version ?? ENGINE_VERSION,
+        calibrated_confidence:
+          prediction.calibrated_confidence ?? prediction.confidence,
+        scoring_mode: prediction.scoring_mode ?? null,
+        why_this_might_fail: prediction.why_this_might_fail ?? [],
+        model_health: prediction.model_health ?? null,
+        execution_plan: prediction.execution_plan ?? null,
+        ai_risk_review: prediction.ai_risk_review ?? null,
+        risk_management: prediction.risk_management ?? null,
+        trader_context: prediction.trader_context ?? null,
       },
     };
 
@@ -1110,6 +1575,8 @@ export function evaluateUnifiedAssetDecision(params: {
   supporting: SupportingMarketDataDto | null;
   minRiskReward: number;
   historicalSamples?: CalibrationOutcomeSample[];
+  decisionTimeMs?: number;
+  btcContext?: BtcLeaderContext | null;
 }): {
   macroFundamentals: MacroFundamentalReport;
   deterministicVerdict: DeterministicVerdict;
@@ -1129,6 +1596,8 @@ export function evaluateUnifiedAssetDecision(params: {
     macroFundamentals,
     minRiskReward: params.minRiskReward,
     historicalSamples: params.historicalSamples,
+    decisionTimeMs: params.decisionTimeMs,
+    btcContext: params.btcContext ?? null,
   });
 
   return { macroFundamentals, deterministicVerdict };
@@ -1166,17 +1635,26 @@ export async function generateGroundedPrediction(options: {
   const activeModel =
     preferredModel?.trim() || env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
 
-  // 1. Gather real Phase 5 + Phase 6 inputs (including broad geopolitical, oil, finance, stock & investment news) in parallel
-  const [candlesR, mtfR, assetNewsR, macroNewsR, supportingR] =
-    await Promise.allSettled([
-      fetchCandlesFromExchange(symbol, timeframe, UNIFIED_CANDLE_LIMIT, market),
-      analyzeMultiTimeframeAlignment(symbol, market),
-      fetchAggregatedNews({ env, symbol, limit: UNIFIED_ASSET_NEWS_LIMIT }),
-      fetchAggregatedNews({ env, limit: UNIFIED_MACRO_NEWS_LIMIT }),
-      fetchSupportingMarketData(symbol, env),
-    ]);
+  const isAltCrypto =
+    (market === "spot" || market === "futures" || market === "margin") &&
+    !symbol.toUpperCase().startsWith("BTC/");
 
-  if (candlesR.status !== "fulfilled" || candlesR.value.length < 30) {
+  // 1a. Fetch primary candles first so any geo-blocked exchange host is muted BEFORE
+  // fanning out MTF + BTC + supporting calls (prevents blowing Cloudflare's 50-subrequest limit).
+  let primaryCandles: Awaited<ReturnType<typeof fetchCandlesFromExchange>> = [];
+  try {
+    primaryCandles = await fetchCandlesFromExchange(
+      symbol,
+      timeframe,
+      UNIFIED_CANDLE_LIMIT,
+      market
+    );
+  } catch (err) {
+    console.warn(`Primary candle fetch failed for ${symbol} (${timeframe}, ${market}):`, err);
+    primaryCandles = [];
+  }
+
+  if (primaryCandles.length < 30) {
     const err = new Error(
       `Insufficient live market data to analyze ${symbol} (${timeframe}).`
     );
@@ -1185,9 +1663,22 @@ export async function generateGroundedPrediction(options: {
   }
 
   // Phase B: Strip live unclosed candle so indicators, SMC & patterns only evaluate closed bars
-  const rawBars = dtoToBars(candlesR.value);
+  const rawBars = dtoToBars(primaryCandles);
   const { closedBars } = dropFormingCandle(rawBars, timeframe);
   const bars = closedBars.length >= 30 ? closedBars : rawBars;
+
+  // 1b. Gather MTF (reusing primary bars!), news, supporting data & BTC leader in parallel
+  const [mtfR, assetNewsR, macroNewsR, supportingR, btcCandlesR] =
+    await Promise.allSettled([
+      analyzeMultiTimeframeAlignment(symbol, market, { timeframe, bars }),
+      fetchAggregatedNews({ env, symbol, limit: UNIFIED_ASSET_NEWS_LIMIT }),
+      fetchAggregatedNews({ env, limit: UNIFIED_MACRO_NEWS_LIMIT }),
+      fetchSupportingMarketData(symbol, env),
+      isAltCrypto
+        ? fetchCandlesFromExchange("BTC/USDT", timeframe, UNIFIED_CANDLE_LIMIT, market)
+        : Promise.resolve([]),
+    ]);
+
   const latestCandleTime =
     bars[bars.length - 1]?.time ?? Math.floor(Date.now() / 1000);
   const signals = analyzeTechnicalSignals(symbol, market, timeframe, bars);
@@ -1197,6 +1688,13 @@ export async function generateGroundedPrediction(options: {
     macroNewsR.status === "fulfilled" ? macroNewsR.value.articles : [];
   const supporting =
     supportingR.status === "fulfilled" ? supportingR.value : null;
+  const btcContext =
+    isAltCrypto && btcCandlesR.status === "fulfilled" && btcCandlesR.value.length >= 30
+      ? buildBtcLeaderContext(
+          dropFormingCandle(dtoToBars(btcCandlesR.value), timeframe).closedBars,
+          timeframe
+        )
+      : null;
 
   // Phase D: Load recent closed outcomes (non-blocking) for empirical calibration & model health guard
   let historicalSamples: CalibrationOutcomeSample[] = [];
@@ -1205,19 +1703,24 @@ export async function generateGroundedPrediction(options: {
       const supabase = createSupabaseAdminClient(env);
       const { data: recentRows } = await supabase
         .from("predictions")
-        .select("symbol, timeframe, status, confidence, prediction_outcomes(realized_r)")
+        .select("symbol, timeframe, status, confidence, signals_snapshot, prediction_outcomes(realized_r)")
         .eq("user_id", userId)
         .in("status", ["hit_tp", "hit_sl"])
         .order("created_at", { ascending: false })
-        .limit(20);
+        .limit(24);
       if (Array.isArray(recentRows)) {
         historicalSamples = recentRows.map((r) => {
           const out = Array.isArray(r.prediction_outcomes)
             ? r.prediction_outcomes[0]
             : r.prediction_outcomes;
+          const snap = r.signals_snapshot as
+            | { technical_summary?: { regime?: string } | null }
+            | null
+            | undefined;
           return {
             symbol: String(r.symbol),
             timeframe: String(r.timeframe),
+            regime: snap?.technical_summary?.regime ?? null,
             status: String(r.status),
             confidence: Number(r.confidence ?? 50),
             realizedR:
@@ -1248,6 +1751,8 @@ export async function generateGroundedPrediction(options: {
       supporting,
       minRiskReward,
       historicalSamples: symbolSamples,
+      decisionTimeMs: latestCandleTime * 1000,
+      btcContext,
     });
 
   // 4. FR-25 Token/Cost Pre-Check: reuse fresh cached prediction when conditions haven't meaningfully changed
@@ -1274,7 +1779,11 @@ export async function generateGroundedPrediction(options: {
       (row: CachedPredictionRow) =>
         mapStoredPrediction(row as StoredPredictionRow)
     );
-    if (cached) {
+    if (
+      cached &&
+      cached.direction === deterministicVerdict.direction &&
+      (!cached.engine_version || cached.engine_version === ENGINE_VERSION)
+    ) {
       return cached;
     }
   }
@@ -1334,6 +1843,7 @@ export async function generateGroundedPrediction(options: {
     news,
     macroFundamentals,
     deterministicVerdict,
+    modelHealth,
   });
 
   const agentSteps = appendWriterAgentStep(
@@ -1387,6 +1897,18 @@ interface StoredPredictionRow {
     sources_used?: PredictionDto["sources_used"];
     agent_steps?: AgentStepDto[];
     targets?: PredictionTargetDto[];
+    entry_zone?: PredictionDto["entry_zone"];
+    time_horizon_hours?: PredictionDto["time_horizon_hours"];
+    scenario?: PredictionDto["scenario"];
+    engine_version?: string;
+    calibrated_confidence?: number;
+    scoring_mode?: PredictionDto["scoring_mode"];
+    why_this_might_fail?: string[];
+    model_health?: PredictionDto["model_health"];
+    execution_plan?: PredictionDto["execution_plan"];
+    ai_risk_review?: PredictionDto["ai_risk_review"];
+    risk_management?: PredictionDto["risk_management"];
+    trader_context?: PredictionDto["trader_context"];
   } | null;
   agent_steps?: AgentStepDto[] | null;
   created_at: string;
@@ -1488,6 +2010,27 @@ function mapStoredPrediction(row: StoredPredictionRow): PredictionDto {
         : Array.isArray(row.signals_snapshot?.agent_steps)
           ? row.signals_snapshot.agent_steps
           : [],
+    entry_zone: row.signals_snapshot?.entry_zone ?? null,
+    time_horizon_hours: row.signals_snapshot?.time_horizon_hours ?? null,
+    scenario: row.signals_snapshot?.scenario ?? null,
+    engine_version: row.signals_snapshot?.engine_version,
+    calibrated_confidence:
+      row.signals_snapshot?.calibrated_confidence ?? row.confidence,
+    scoring_mode: row.signals_snapshot?.scoring_mode ?? null,
+    why_this_might_fail: row.signals_snapshot?.why_this_might_fail,
+    model_health: row.signals_snapshot?.model_health ?? null,
+    execution_plan: row.signals_snapshot?.execution_plan ?? null,
+    ai_risk_review: row.signals_snapshot?.ai_risk_review ?? null,
+    risk_management:
+      row.signals_snapshot?.risk_management ??
+      ((direction === "long" || direction === "short") && stopLoss !== null
+        ? computePositionSizingPlan({
+            entryPrice,
+            stopLoss,
+            market: ((row.market as MarketCategory) || "spot"),
+          })
+        : null),
+    trader_context: row.signals_snapshot?.trader_context ?? null,
     disclaimer: DISCLAIMER,
     created_at: row.created_at,
   };

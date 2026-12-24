@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 
-import type { MarketCategory, MarketSymbolInfo } from "../../lib/api";
+import {
+  fetchMarketSymbols,
+  type MarketCategory,
+  type MarketSymbolInfo,
+} from "../../lib/api";
 
 interface SymbolSearchModalProps {
   open: boolean;
@@ -66,6 +70,8 @@ export function SymbolSearchModal({
   const [category, setCategory] = useState<
     MarketCategory | "all" | "favorites"
   >("all");
+  const [remoteResults, setRemoteResults] = useState<MarketSymbolInfo[]>([]);
+  const [searchingRemote, setSearchingRemote] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -76,6 +82,38 @@ export function SymbolSearchModal({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, onClose]);
 
+  // Debounced live server search across all Binance Spot/Futures pairs + Yahoo Finance global symbols
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (!open || trimmed.length < 2 || category === "favorites") {
+      setRemoteResults([]);
+      setSearchingRemote(false);
+      return;
+    }
+
+    let cancelled = false;
+    setSearchingRemote(true);
+    const timer = window.setTimeout(() => {
+      fetchMarketSymbols(category === "all" ? "all" : category, trimmed)
+        .then((res) => {
+          if (!cancelled) {
+            setRemoteResults(res.symbols ?? []);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setRemoteResults([]);
+        })
+        .finally(() => {
+          if (!cancelled) setSearchingRemote(false);
+        });
+    }, 220);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [open, query, category]);
+
   const favoriteSet = useMemo(
     () => new Set(favoriteSymbols.map(normalizeStoredFavoriteKey)),
     [favoriteSymbols]
@@ -83,7 +121,7 @@ export function SymbolSearchModal({
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return symbols.filter((item) => {
+    const localMatches = symbols.filter((item) => {
       if (category === "favorites") {
         if (!favoriteSet.has(toFavoriteKey(item.symbol, item.market))) {
           return false;
@@ -100,7 +138,21 @@ export function SymbolSearchModal({
         item.market.toLowerCase().includes(q)
       );
     });
-  }, [symbols, query, category, favoriteSet]);
+
+    if (remoteResults.length === 0 || category === "favorites") {
+      return localMatches;
+    }
+
+    const merged = new Map<string, MarketSymbolInfo>();
+    for (const item of [...localMatches, ...remoteResults]) {
+      const key = toFavoriteKey(item.symbol, item.market);
+      const existing = merged.get(key);
+      if (!existing || (!existing.price && item.price)) {
+        merged.set(key, item);
+      }
+    }
+    return Array.from(merged.values());
+  }, [symbols, remoteResults, query, category, favoriteSet]);
 
   if (!open) return null;
 
@@ -172,6 +224,12 @@ export function SymbolSearchModal({
 
         {/* Results List */}
         <div className="max-h-[55vh] overflow-y-auto divide-y divide-subtle">
+          {searchingRemote && filtered.length === 0 && (
+            <div className="flex items-center justify-center gap-2 px-4 py-6 text-xs text-ink-muted">
+              <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-brand/30 border-t-brand" />
+              Searching live crypto &amp; global markets for &ldquo;{trimmedQuery}&rdquo;...
+            </div>
+          )}
           {filtered.map((item) => {
             const isSelected =
               item.symbol === activeSymbol && item.market === activeMarket;

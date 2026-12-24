@@ -121,7 +121,6 @@ export const FULL_MARKET_CATALOG: CatalogEntry[] = [
 
 const BINANCE_SPOT_ENDPOINTS = [
   "https://data-api.binance.vision",
-  "https://api.binance.us",
   "https://api.binance.com",
 ];
 
@@ -146,21 +145,49 @@ export function isCryptoMarket(market: MarketCategory): boolean {
   return market === "spot" || market === "futures" || market === "margin";
 }
 
+/**
+ * Per-host geo-block circuit breaker (e.g. Binance HTTP 451 on Cloudflare Workers US edge).
+ * Once a host returns 451/403, skip it for 30 minutes with 0 fetch() calls so we never
+ * burn Cloudflare Workers' 50-subrequest budget on geo-blocked endpoints.
+ */
+const GEO_BLOCK_COOLDOWN_MS = 30 * 60 * 1000;
+const blockedHosts = new Map<string, number>();
+
+function isHostBlocked(baseUrl: string): boolean {
+  const until = blockedHosts.get(baseUrl);
+  if (!until) return false;
+  if (Date.now() < until) return true;
+  blockedHosts.delete(baseUrl);
+  return false;
+}
+
+function markHostBlocked(baseUrl: string): void {
+  blockedHosts.set(baseUrl, Date.now() + GEO_BLOCK_COOLDOWN_MS);
+}
+
 async function fetchJsonWithFallback<T>(
   baseUrls: string[],
   pathWithQuery: string
 ): Promise<T> {
   let lastError: Error | null = null;
   for (const baseUrl of baseUrls) {
+    if (isHostBlocked(baseUrl)) {
+      lastError = new Error(`Market data API (${baseUrl}) skipped (geo-blocked)`);
+      continue;
+    }
     try {
       const res = await fetch(`${baseUrl}${pathWithQuery}`, {
         headers: {
           Accept: "application/json",
           "User-Agent": BROWSER_USER_AGENT,
         },
+        signal: AbortSignal.timeout(8000),
       });
       if (res.ok) {
         return (await res.json()) as T;
+      }
+      if (res.status === 451 || res.status === 403) {
+        markHostBlocked(baseUrl);
       }
       lastError = new Error(
         `Market data API (${baseUrl}) returned HTTP ${res.status}`
@@ -226,6 +253,10 @@ interface KucoinCandlesResponse {
   data?: Array<[string, string, string, string, string, string, string]>;
 }
 
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function fetchKucoinCandles(
   symbol: string,
   timeframe: Timeframe,
@@ -236,15 +267,37 @@ async function fetchKucoinCandles(
   const { type, seconds } = mapTimeframeToKucoin(timeframe);
   const endAt = endTime ?? Math.floor(Date.now() / 1000);
   const startAt = Math.max(0, endAt - seconds * Math.min(limit, 1500));
+  const path = `/api/v1/market/candles?symbol=${encodeURIComponent(kucoinSym)}&type=${encodeURIComponent(type)}&startAt=${startAt}&endAt=${endAt}`;
 
-  const res = await fetchJsonWithFallback<KucoinCandlesResponse>(
-    ["https://api.kucoin.com"],
-    `/api/v1/market/candles?symbol=${encodeURIComponent(kucoinSym)}&type=${encodeURIComponent(type)}&startAt=${startAt}&endAt=${endAt}`
-  );
+  let res: KucoinCandlesResponse | null = null;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const candidate = await fetchJsonWithFallback<KucoinCandlesResponse>(
+        ["https://api.kucoin.com"],
+        path
+      );
+      if (candidate.code === "429000" && attempt === 1) {
+        await sleepMs(350);
+        continue;
+      }
+      res = candidate;
+      break;
+    } catch (err) {
+      if (
+        attempt === 1 &&
+        err instanceof Error &&
+        err.message.includes("HTTP 429")
+      ) {
+        await sleepMs(350);
+        continue;
+      }
+      throw err;
+    }
+  }
 
-  const rows = res.data ?? [];
+  const rows = res?.data ?? [];
   if (rows.length === 0) {
-    throw new Error("KuCoin returned no candles");
+    throw new Error(`KuCoin returned no candles (code=${res?.code ?? "none"})`);
   }
 
   // KuCoin returns newest-first: [timeSec, open, close, high, low, volume, turnover]
@@ -258,6 +311,140 @@ async function fetchKucoinCandles(
         high: k[3],
         low: k[4],
         close: k[2],
+        volume: k[5],
+      };
+    })
+    .sort((a, b) => a.time - b.time)
+    .slice(-limit);
+}
+
+function mapTimeframeToGate(tf: Timeframe): string {
+  switch (tf) {
+    case "1m":
+      return "1m";
+    case "3m":
+    case "5m":
+      return "5m";
+    case "15m":
+      return "15m";
+    case "30m":
+      return "30m";
+    case "1h":
+    case "2h":
+      return "1h";
+    case "4h":
+    case "6h":
+      return "4h";
+    case "8h":
+    case "12h":
+      return "8h";
+    case "1d":
+    case "3d":
+      return "1d";
+    case "1w":
+      return "7d";
+    case "1M":
+      return "30d";
+  }
+}
+
+async function fetchGateCandles(
+  symbol: string,
+  timeframe: Timeframe,
+  limit: number,
+  endTime?: number
+): Promise<CandleDto[]> {
+  const pair = toDashSymbol(symbol).replace("-", "_");
+  const interval = mapTimeframeToGate(timeframe);
+  const gateLimit = Math.min(limit, 1000);
+  const toParam = endTime ? `&to=${endTime}` : "";
+
+  // Gate.io returns oldest-first: [timeSec, quoteVol, close, high, low, open, baseVol, isClosed]
+  const rows = await fetchJsonWithFallback<
+    Array<[string, string, string, string, string, string, string?, string?]>
+  >(
+    ["https://api.gateio.ws"],
+    `/api/v4/spot/candlesticks?currency_pair=${encodeURIComponent(pair)}&interval=${encodeURIComponent(interval)}&limit=${gateLimit}${toParam}`
+  );
+
+  if (!Array.isArray(rows) || rows.length === 0) {
+    throw new Error("Gate.io returned no candles");
+  }
+
+  return rows
+    .map((k) => {
+      const t = Number(k[0]);
+      return {
+        timestamp: new Date(t * 1000).toISOString(),
+        time: t,
+        open: k[5],
+        high: k[3],
+        low: k[4],
+        close: k[2],
+        volume: k[6] ?? k[1],
+      };
+    })
+    .sort((a, b) => a.time - b.time)
+    .slice(-limit);
+}
+
+function mapTimeframeToMexc(tf: Timeframe): string {
+  switch (tf) {
+    case "1m":
+      return "1m";
+    case "3m":
+    case "5m":
+      return "5m";
+    case "15m":
+      return "15m";
+    case "30m":
+      return "30m";
+    case "1h":
+    case "2h":
+      return "60m";
+    case "4h":
+    case "6h":
+    case "8h":
+    case "12h":
+      return "4h";
+    case "1d":
+    case "3d":
+      return "1d";
+    case "1w":
+      return "1W";
+    case "1M":
+      return "1M";
+  }
+}
+
+async function fetchMexcCandles(
+  symbol: string,
+  timeframe: Timeframe,
+  limit: number,
+  endTime?: number
+): Promise<CandleDto[]> {
+  const mexcSym = toBinanceSymbol(symbol);
+  const interval = mapTimeframeToMexc(timeframe);
+  const mexcLimit = Math.min(limit, 1000);
+  const endParam = endTime ? `&endTime=${endTime * 1000}` : "";
+
+  const raw = await fetchJsonWithFallback<BinanceKline[]>(
+    ["https://api.mexc.com"],
+    `/api/v3/klines?symbol=${encodeURIComponent(mexcSym)}&interval=${encodeURIComponent(interval)}&limit=${mexcLimit}${endParam}`
+  );
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw new Error("MEXC returned no candles");
+  }
+  return raw
+    .map((k) => {
+      const openTimeMs = Number(k[0]);
+      return {
+        timestamp: new Date(openTimeMs).toISOString(),
+        time: Math.floor(openTimeMs / 1000),
+        open: k[1],
+        high: k[2],
+        low: k[3],
+        close: k[4],
         volume: k[5],
       };
     })
@@ -284,19 +471,19 @@ function mapTimeframeToOkx(tf: Timeframe): string {
     case "4h":
       return "4H";
     case "6h":
-      return "6H";
+      return "6Hutc";
     case "8h":
-      return "6H";
+      return "6Hutc";
     case "12h":
-      return "12H";
+      return "12Hutc";
     case "1d":
-      return "1D";
+      return "1Dutc";
     case "3d":
-      return "3D";
+      return "3Dutc";
     case "1w":
-      return "1W";
+      return "1Wutc";
     case "1M":
-      return "1M";
+      return "1Mutc";
   }
 }
 
@@ -352,47 +539,75 @@ async function fetchCryptoCandles(
   limit: number,
   endTime?: number
 ): Promise<CandleDto[]> {
-  const binanceSymbol = toBinanceSymbol(symbol);
-  const endpoints =
-    market === "futures"
-      ? [...BINANCE_FUTURES_ENDPOINTS, ...BINANCE_SPOT_ENDPOINTS]
-      : BINANCE_SPOT_ENDPOINTS;
-  const apiPrefix = market === "futures" ? "/fapi/v1/klines" : "/api/v3/klines";
-  const endParam = endTime ? `&endTime=${endTime * 1000}` : "";
-
-  // 1. Try Binance endpoints first (fast when not geo-blocked)
-  try {
-    const raw = await fetchJsonWithFallback<BinanceKline[]>(
-      endpoints,
-      `${apiPrefix}?symbol=${encodeURIComponent(binanceSymbol)}&interval=${encodeURIComponent(timeframe)}&limit=${limit}${endParam}`
-    );
-    if (Array.isArray(raw) && raw.length > 0) {
-      return raw.map((k) => {
-        const openTimeMs = Number(k[0]);
-        return {
-          timestamp: new Date(openTimeMs).toISOString(),
-          time: Math.floor(openTimeMs / 1000),
-          open: k[1],
-          high: k[2],
-          low: k[3],
-          close: k[4],
-          volume: k[5],
-        };
-      });
-    }
-  } catch (err) {
-    console.warn("Binance klines failed, falling back to KuCoin/OKX:", err);
-  }
-
-  // 2. Fallback to KuCoin (never US/Cloudflare geo-blocked, up to 1,500 candles)
+  // 1. Primary: KuCoin global public API (1 subrequest, zero geo-blocks on Cloudflare Workers
+  // AND localhost — guarantees 100% identical candles, Screener rankings & AI predictions everywhere).
   try {
     return await fetchKucoinCandles(symbol, timeframe, limit, endTime);
   } catch (err) {
-    console.warn("KuCoin klines failed, falling back to OKX:", err);
+    console.warn("KuCoin klines failed, falling back to Gate.io/OKX/Binance:", err);
   }
 
-  // 3. Final fallback to OKX (global public API, supports Spot & Futures SWAP)
-  return fetchOkxCandles(symbol, market, timeframe, limit, endTime);
+  // 2. Fallback: Gate.io global public API (not US/Cloudflare geo-blocked, deep liquidity, UTC bars)
+  try {
+    return await fetchGateCandles(symbol, timeframe, limit, endTime);
+  } catch (err) {
+    console.warn("Gate.io klines failed, falling back to MEXC/OKX/Binance:", err);
+  }
+
+  // 3. Fallback: MEXC global public API (not US/Cloudflare geo-blocked, deep liquidity, Binance-compatible)
+  try {
+    return await fetchMexcCandles(symbol, timeframe, limit, endTime);
+  } catch (err) {
+    console.warn("MEXC klines failed, falling back to OKX/Binance:", err);
+  }
+
+  // 3. Fallback: OKX global public API (UTC-aligned bars, Spot & Futures SWAP)
+  try {
+    return await fetchOkxCandles(symbol, market, timeframe, limit, endTime);
+  } catch (err) {
+    console.warn("OKX klines failed, falling back to Binance:", err);
+  }
+
+  // 3. Final fallback: Binance (for pairs not listed on KuCoin/OKX; 0 subrequests once muted via 451)
+  const binanceSymbol = toBinanceSymbol(symbol);
+  const endpoints =
+    market === "futures" ? BINANCE_FUTURES_ENDPOINTS : BINANCE_SPOT_ENDPOINTS;
+  const apiPrefix = market === "futures" ? "/fapi/v1/klines" : "/api/v3/klines";
+  const endParam = endTime ? `&endTime=${endTime * 1000}` : "";
+
+  const raw = await fetchJsonWithFallback<BinanceKline[]>(
+    endpoints,
+    `${apiPrefix}?symbol=${encodeURIComponent(binanceSymbol)}&interval=${encodeURIComponent(timeframe)}&limit=${limit}${endParam}`
+  );
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw new Error("Binance returned no candles");
+  }
+  const mapped = raw.map((k) => {
+    const openTimeMs = Number(k[0]);
+    return {
+      timestamp: new Date(openTimeMs).toISOString(),
+      time: Math.floor(openTimeMs / 1000),
+      open: k[1],
+      high: k[2],
+      low: k[3],
+      close: k[4],
+      volume: k[5],
+    };
+  });
+  const tail = mapped.slice(-3);
+  const isDeadFeed =
+    tail.length >= 3 &&
+    tail.every(
+      (c) =>
+        Number(c.volume) === 0 &&
+        c.open === c.high &&
+        c.high === c.low &&
+        c.low === c.close
+    );
+  if (isDeadFeed) {
+    throw new Error(`Binance returned flat zero-volume tail for ${symbol}`);
+  }
+  return mapped;
 }
 
 function mapTimeframeToYahoo(tf: Timeframe): {
@@ -513,6 +728,9 @@ async function fetchYahooCandles(
   return candles.slice(-limit);
 }
 
+const CANDLE_CACHE_TTL_MS = 45 * 1000;
+const candleCache = new Map<string, { expiresAt: number; candles: CandleDto[] }>();
+
 export async function fetchCandlesFromExchange(
   symbol: string,
   timeframe: Timeframe,
@@ -520,16 +738,34 @@ export async function fetchCandlesFromExchange(
   market: MarketCategory = "spot",
   endTime?: number
 ): Promise<CandleDto[]> {
-  if (isCryptoMarket(market)) {
-    return fetchCryptoCandles(
-      symbol,
-      market as "spot" | "futures" | "margin",
-      timeframe,
-      limit,
-      endTime
-    );
+  const cacheKey = `${symbol.toUpperCase()}|${market}|${timeframe}|${limit}|${endTime ?? "live"}`;
+  const cached = candleCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.candles;
   }
-  return fetchYahooCandles(symbol, market, timeframe, limit, endTime);
+
+  const candles = isCryptoMarket(market)
+    ? await fetchCryptoCandles(
+        symbol,
+        market as "spot" | "futures" | "margin",
+        timeframe,
+        limit,
+        endTime
+      )
+    : await fetchYahooCandles(symbol, market, timeframe, limit, endTime);
+
+  if (candles.length > 0) {
+    if (candleCache.size > 120) {
+      const oldestKey = candleCache.keys().next().value;
+      if (oldestKey) candleCache.delete(oldestKey);
+    }
+    candleCache.set(cacheKey, {
+      expiresAt: Date.now() + CANDLE_CACHE_TTL_MS,
+      candles,
+    });
+  }
+
+  return candles;
 }
 
 export async function persistCandlesToDb(
@@ -576,17 +812,205 @@ interface BinanceTicker24h {
   quoteVolume: string;
 }
 
+interface LiveCryptoCache {
+  fetchedAt: number;
+  spotMap: Map<string, BinanceTicker24h>;
+  futuresSet: Set<string>;
+}
+
+const LIVE_CRYPTO_CACHE_TTL_MS = 5 * 60 * 1000;
+let liveCryptoCache: LiveCryptoCache | null = null;
+
+async function getLiveCryptoUsdtCatalog(): Promise<LiveCryptoCache> {
+  if (
+    liveCryptoCache &&
+    Date.now() - liveCryptoCache.fetchedAt < LIVE_CRYPTO_CACHE_TTL_MS &&
+    liveCryptoCache.spotMap.size > 0
+  ) {
+    return liveCryptoCache;
+  }
+
+  const spotMap = new Map<string, BinanceTicker24h>();
+  const futuresSet = new Set<string>();
+
+  // 1. Primary: KuCoin allTickers (1 subrequest, works identically on localhost & Cloudflare Workers)
+  try {
+    const kc = await fetchJsonWithFallback<{
+      data?: {
+        ticker?: Array<{
+          symbol: string;
+          last: string;
+          changeRate: string;
+          volValue: string;
+        }>;
+      };
+    }>(["https://api.kucoin.com"], "/api/v1/market/allTickers");
+    for (const t of kc.data?.ticker ?? []) {
+      if (!t.symbol.endsWith("-USDT") || Number(t.last) <= 0) continue;
+      const flat = t.symbol.replace("-", "").toUpperCase();
+      spotMap.set(flat, {
+        symbol: flat,
+        lastPrice: t.last,
+        priceChangePercent: (Number(t.changeRate) * 100).toFixed(2),
+        quoteVolume: t.volValue,
+      });
+      futuresSet.add(flat);
+    }
+  } catch {
+    // Fallback to Binance if KuCoin is unreachable
+    const [spotRes, futRes] = await Promise.allSettled([
+      fetchJsonWithFallback<BinanceTicker24h[]>(
+        BINANCE_SPOT_ENDPOINTS,
+        "/api/v3/ticker/24hr"
+      ),
+      fetchJsonWithFallback<BinanceTicker24h[]>(
+        BINANCE_FUTURES_ENDPOINTS,
+        "/fapi/v1/ticker/24hr"
+      ),
+    ]);
+
+    if (spotRes.status === "fulfilled" && Array.isArray(spotRes.value)) {
+      for (const t of spotRes.value) {
+        if (
+          typeof t.symbol === "string" &&
+          t.symbol.endsWith("USDT") &&
+          Number(t.lastPrice) > 0
+        ) {
+          spotMap.set(t.symbol.toUpperCase(), t);
+        }
+      }
+    }
+    if (futRes.status === "fulfilled" && Array.isArray(futRes.value)) {
+      for (const t of futRes.value) {
+        if (
+          typeof t.symbol === "string" &&
+          t.symbol.endsWith("USDT") &&
+          Number(t.lastPrice) > 0
+        ) {
+          const sym = t.symbol.toUpperCase();
+          futuresSet.add(sym);
+          if (!spotMap.has(sym)) {
+            spotMap.set(sym, t);
+          }
+        }
+      }
+    }
+  }
+
+  if (spotMap.size > 0) {
+    liveCryptoCache = {
+      fetchedAt: Date.now(),
+      spotMap,
+      futuresSet,
+    };
+  }
+
+  return (
+    liveCryptoCache ?? {
+      fetchedAt: Date.now(),
+      spotMap,
+      futuresSet,
+    }
+  );
+}
+
+interface YahooSearchQuote {
+  symbol?: string;
+  shortname?: string;
+  longname?: string;
+  exchDisp?: string;
+  exchange?: string;
+  quoteType?: string;
+}
+
+function mapYahooQuoteTypeToMarket(
+  quoteType?: string,
+  symbol?: string
+): MarketCategory | null {
+  const qt = (quoteType ?? "").toUpperCase();
+  if (qt === "EQUITY") return "stocks";
+  if (qt === "ETF") return "etfs";
+  if (qt === "INDEX") {
+    if (symbol && /^\^(TNX|TYX|IRX|FVX)$/i.test(symbol)) return "bonds";
+    return "indices";
+  }
+  if (qt === "CURRENCY") return "forex";
+  if (qt === "FUTURE") return "commodities";
+  return null;
+}
+
+async function searchYahooSymbols(
+  query: string,
+  marketFilter: MarketCategory | "all"
+): Promise<SymbolInfoDto[]> {
+  const tradfiCategories: MarketCategory[] = [
+    "stocks",
+    "etfs",
+    "indices",
+    "forex",
+    "commodities",
+    "bonds",
+  ];
+  if (
+    marketFilter !== "all" &&
+    !tradfiCategories.includes(marketFilter)
+  ) {
+    return [];
+  }
+
+  try {
+    const res = await fetchJsonWithFallback<{ quotes?: YahooSearchQuote[] }>(
+      ["https://query1.finance.yahoo.com", "https://query2.finance.yahoo.com"],
+      `/v1/finance/search?q=${encodeURIComponent(query)}&quotesCount=15&newsCount=0`
+    );
+
+    const out: SymbolInfoDto[] = [];
+    for (const q of res.quotes ?? []) {
+      if (!q.symbol) continue;
+      const market = mapYahooQuoteTypeToMarket(q.quoteType, q.symbol);
+      if (!market) continue;
+      if (marketFilter !== "all" && market !== marketFilter) continue;
+
+      let displaySymbol = q.symbol;
+      let base = q.symbol;
+      let quote = "USD";
+      if (market === "forex" && /^[A-Z]{6}=X$/i.test(q.symbol)) {
+        base = q.symbol.slice(0, 3).toUpperCase();
+        quote = q.symbol.slice(3, 6).toUpperCase();
+        displaySymbol = `${base}/${quote}`;
+      }
+
+      out.push({
+        symbol: displaySymbol,
+        market,
+        exchange: q.exchDisp || q.exchange || market.toUpperCase(),
+        base,
+        quote,
+        name: q.longname || q.shortname || displaySymbol,
+        price: null,
+        change_24h_percent: null,
+        volume_24h: null,
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 export async function fetchSupportedSymbolsWithTickers(
   marketFilter: MarketCategory | "all" = "all",
   query?: string
 ): Promise<SymbolInfoDto[]> {
+  const trimmedQuery = query?.trim() ?? "";
+  const needle = trimmedQuery.toLowerCase();
+
   let items =
     marketFilter === "all"
       ? FULL_MARKET_CATALOG
       : FULL_MARKET_CATALOG.filter((item) => item.market === marketFilter);
 
-  if (query && query.trim().length > 0) {
-    const needle = query.trim().toLowerCase();
+  if (needle.length > 0) {
     items = items.filter(
       (item) =>
         item.symbol.toLowerCase().includes(needle) ||
@@ -596,10 +1020,109 @@ export async function fetchSupportedSymbolsWithTickers(
     );
   }
 
-  const needsCryptoTickers = items.some((i) => isCryptoMarket(i.market));
+  const needsCryptoTickers =
+    items.some((i) => isCryptoMarket(i.market)) ||
+    (needle.length >= 2 &&
+      (marketFilter === "all" || isCryptoMarket(marketFilter)));
   const tickerMap = new Map<string, BinanceTicker24h>();
 
-  if (needsCryptoTickers) {
+  // Dynamic live search across all Binance Spot/Futures USDT pairs & Yahoo Finance TradFi symbols
+  const dynamicResults: SymbolInfoDto[] = [];
+
+  if (needle.length >= 2) {
+    const cleanNeedle = needle.replace(/\/usdt$/i, "").replace(/[^a-z0-9^=.-]/gi, "");
+    const cryptoAllowed =
+      marketFilter === "all" || isCryptoMarket(marketFilter);
+
+    const [liveCrypto, yahooMatches] = await Promise.all([
+      cryptoAllowed ? getLiveCryptoUsdtCatalog() : Promise.resolve(null),
+      searchYahooSymbols(trimmedQuery, marketFilter),
+    ]);
+
+    if (liveCrypto && cleanNeedle.length >= 2) {
+      const matchedPairs: Array<{
+        base: string;
+        flat: string;
+        ticker: BinanceTicker24h;
+        hasFutures: boolean;
+        exact: boolean;
+      }> = [];
+
+      for (const [flat, ticker] of liveCrypto.spotMap.entries()) {
+        if (!flat.endsWith("USDT") || flat.length <= 4) continue;
+        const base = flat.slice(0, -4);
+        const baseLower = base.toLowerCase();
+        const pairLower = `${baseLower}/usdt`;
+        if (
+          baseLower.includes(cleanNeedle) ||
+          pairLower.includes(needle) ||
+          flat.toLowerCase().includes(cleanNeedle)
+        ) {
+          matchedPairs.push({
+            base,
+            flat,
+            ticker,
+            hasFutures: liveCrypto.futuresSet.has(flat),
+            exact: baseLower === cleanNeedle,
+          });
+        }
+      }
+
+      matchedPairs.sort((a, b) => {
+        if (a.exact !== b.exact) return a.exact ? -1 : 1;
+        return Number(b.ticker.quoteVolume || 0) - Number(a.ticker.quoteVolume || 0);
+      });
+
+      for (const m of matchedPairs.slice(0, 12)) {
+        tickerMap.set(m.flat, m.ticker);
+        const sym = `${m.base}/USDT`;
+        if (marketFilter === "all" || marketFilter === "spot") {
+          dynamicResults.push({
+            symbol: sym,
+            market: "spot",
+            exchange: "Binance Spot",
+            base: m.base,
+            quote: "USDT",
+            name: `${m.base} / Tether Spot`,
+            price: m.ticker.lastPrice,
+            change_24h_percent: m.ticker.priceChangePercent,
+            volume_24h: m.ticker.quoteVolume,
+          });
+        }
+        if (
+          (marketFilter === "all" || marketFilter === "futures") &&
+          m.hasFutures
+        ) {
+          dynamicResults.push({
+            symbol: sym,
+            market: "futures",
+            exchange: "Binance Perp",
+            base: m.base,
+            quote: "USDT",
+            name: `${m.base} / Tether Perpetual Futures`,
+            price: m.ticker.lastPrice,
+            change_24h_percent: m.ticker.priceChangePercent,
+            volume_24h: m.ticker.quoteVolume,
+          });
+        }
+        if (marketFilter === "all" || marketFilter === "margin") {
+          dynamicResults.push({
+            symbol: sym,
+            market: "margin",
+            exchange: "Binance Margin",
+            base: m.base,
+            quote: "USDT",
+            name: `${m.base} / Tether Margin`,
+            price: m.ticker.lastPrice,
+            change_24h_percent: m.ticker.priceChangePercent,
+            volume_24h: m.ticker.quoteVolume,
+          });
+        }
+      }
+    }
+
+    dynamicResults.push(...yahooMatches);
+  } else if (needsCryptoTickers) {
     try {
       const uniqueCrypto = Array.from(
         new Set(
@@ -609,36 +1132,9 @@ export async function fetchSupportedSymbolsWithTickers(
         )
       );
       if (uniqueCrypto.length > 0) {
-        try {
-          const qParam = encodeURIComponent(JSON.stringify(uniqueCrypto));
-          const tickers = await fetchJsonWithFallback<BinanceTicker24h[]>(
-            BINANCE_SPOT_ENDPOINTS,
-            `/api/v3/ticker/24hr?symbols=${qParam}`
-          );
-          for (const t of tickers) {
-            tickerMap.set(t.symbol, t);
-          }
-        } catch {
-          // Fallback to KuCoin allTickers when Binance is geo-blocked on Cloudflare
-          const kc = await fetchJsonWithFallback<{
-            data?: {
-              ticker?: Array<{
-                symbol: string;
-                last: string;
-                changeRate: string;
-                volValue: string;
-              }>;
-            };
-          }>(["https://api.kucoin.com"], "/api/v1/market/allTickers");
-          for (const t of kc.data?.ticker ?? []) {
-            const flat = t.symbol.replace("-", "").toUpperCase();
-            tickerMap.set(flat, {
-              symbol: flat,
-              lastPrice: t.last,
-              priceChangePercent: (Number(t.changeRate) * 100).toFixed(2),
-              quoteVolume: t.volValue,
-            });
-          }
+        const live = await getLiveCryptoUsdtCatalog();
+        for (const [flat, ticker] of live.spotMap.entries()) {
+          tickerMap.set(flat, ticker);
         }
       }
     } catch (err) {
@@ -646,7 +1142,7 @@ export async function fetchSupportedSymbolsWithTickers(
     }
   }
 
-  return items.map((item) => {
+  const staticMapped: SymbolInfoDto[] = items.map((item) => {
     const ticker = isCryptoMarket(item.market)
       ? tickerMap.get(toBinanceSymbol(item.symbol))
       : undefined;
@@ -662,4 +1158,20 @@ export async function fetchSupportedSymbolsWithTickers(
       volume_24h: ticker?.quoteVolume ?? null,
     };
   });
+
+  if (dynamicResults.length === 0) {
+    return staticMapped;
+  }
+
+  // Merge static + live search results without duplicates (preferring entries with live price)
+  const seen = new Map<string, SymbolInfoDto>();
+  for (const entry of [...staticMapped, ...dynamicResults]) {
+    const key = `${entry.symbol.toUpperCase()}:${entry.market}`;
+    const existing = seen.get(key);
+    if (!existing || (!existing.price && entry.price)) {
+      seen.set(key, entry);
+    }
+  }
+
+  return Array.from(seen.values());
 }

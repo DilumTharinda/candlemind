@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SUPPORTED_AI_MODEL_IDS } from "../services/ai/gemini";
 
 export const SignupRequestSchema = z.object({
   email: z
@@ -71,14 +72,7 @@ export const AiModelOptionSchema = z.object({
 
 export const UpdateUserSettingsSchema = z
   .object({
-    preferred_ai_model: z
-      .enum([
-        "gemini-3.5-flash-lite",
-        "gemini-3.5-flash",
-        "gemini-2.5-flash-lite",
-        "gemini-2.0-flash",
-      ])
-      .optional(),
+    preferred_ai_model: z.enum(SUPPORTED_AI_MODEL_IDS).optional(),
     default_min_rr: z.coerce
       .number()
       .min(1, "Minimum Risk/Reward must be at least 1:1.")

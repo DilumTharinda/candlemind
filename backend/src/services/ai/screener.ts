@@ -1,3 +1,4 @@
+import { createSupabaseAdminClient } from "../../db/supabase";
 import type { MarketCategory, Timeframe } from "../../schemas/market";
 import type { Env } from "../../types/env";
 import {
@@ -586,22 +587,65 @@ function collectWhyNotReasons(params: {
  * - Stage 2: Runs horizon-weighted MTF + per-symbol order book/funding ONLY on the top 6 finalists.
  * - Output: 3-tier classification (Top Picks, Watchlist/Breakout Pending, Avoid) with Relative Strength & Setup Quality.
  */
-export async function screenBestCoins(options: {
+interface UniverseEntry {
+  symbol: string;
   market: MarketCategory;
+  exchange?: string;
+}
+
+const VALID_MARKET_SET = new Set<MarketCategory>([
+  "spot",
+  "futures",
+  "margin",
+  "stocks",
+  "indices",
+  "forex",
+  "commodities",
+  "etfs",
+  "bonds",
+]);
+
+function parseWatchlistEntry(raw: string): UniverseEntry | null {
+  const parts = raw.trim().toUpperCase().split(":");
+  const sym = parts[0];
+  if (!sym) return null;
+  const rawMkt = parts[1]?.toLowerCase() as MarketCategory | undefined;
+  const mkt: MarketCategory =
+    rawMkt && VALID_MARKET_SET.has(rawMkt)
+      ? rawMkt
+      : sym.includes("/")
+        ? "spot"
+        : "stocks";
+  const exch = parts[2]?.toLowerCase() || undefined;
+  return { symbol: sym, market: mkt, exchange: exch };
+}
+
+export async function screenBestCoins(options: {
+  market: MarketCategory | "watchlist";
   timeframe: Timeframe;
   minRiskReward?: number;
+  exchange?: string;
+  userId?: string;
   forceRefresh?: boolean;
   env?: Env;
 }): Promise<ScreenerResponseDto> {
   const {
-    market,
+    market: requestedMarket,
     timeframe,
     minRiskReward = 1.5,
+    exchange,
+    userId,
     forceRefresh = false,
     env,
   } = options;
 
-  const cacheKey = `${market}|${timeframe}|${minRiskReward.toFixed(2)}`;
+  const isWatchlistMode = requestedMarket === "watchlist";
+  const effectiveMarket: MarketCategory = isWatchlistMode
+    ? "spot"
+    : requestedMarket;
+  const cacheKey = isWatchlistMode
+    ? `watchlist|${userId ?? "anon"}|${timeframe}|${minRiskReward.toFixed(2)}`
+    : `${effectiveMarket}|${exchange ?? "auto"}|${timeframe}|${minRiskReward.toFixed(2)}`;
   if (!forceRefresh) {
     const hit = screenerCache.get(cacheKey);
     if (hit && hit.expiresAt > Date.now()) {
@@ -609,37 +653,92 @@ export async function screenBestCoins(options: {
     }
   }
 
-  // Build dynamic liquid universe (14 top-volume pairs for crypto to fit cleanly inside Cloudflare Workers' 50-subrequest limit)
-  let universe = getDefaultUniverseForMarket(market).slice(0, 14);
-  if (market === "spot" || market === "futures" || market === "margin") {
-    try {
-      const liveTickers = await fetchSupportedSymbolsWithTickers(market);
-      if (liveTickers.length >= 6) {
-        const sorted = liveTickers
-          .filter((t) => Number(t.volume_24h ?? 0) > 0 && !t.symbol.startsWith("USDC/"))
-          .sort((a, b) => Number(b.volume_24h ?? 0) - Number(a.volume_24h ?? 0))
-          .slice(0, 14)
-          .map((t) => t.symbol);
-        if (sorted.length >= 6) {
-          universe = Array.from(
-            new Set(["BTC/USDT", "ETH/USDT", "SOL/USDT", ...sorted])
-          ).slice(0, 14);
-        }
+  // Build universe entries (either user's ★ Favorites watchlist across any market/exchange, or top liquid universe)
+  let universeEntries: UniverseEntry[] = [];
+
+  if (isWatchlistMode) {
+    if (userId && env?.SUPABASE_URL && env?.SUPABASE_SECRET_KEY) {
+      try {
+        const supabase = createSupabaseAdminClient(env);
+        const { data } = await supabase
+          .from("watchlist")
+          .select("symbol")
+          .eq("user_id", userId)
+          .order("added_at", { ascending: false })
+          .limit(14);
+        universeEntries = (data ?? [])
+          .map((r: { symbol: string }) => parseWatchlistEntry(r.symbol))
+          .filter((e): e is UniverseEntry => e !== null);
+      } catch {
+        // fallback below
       }
-    } catch {
-      // Keep default universe cleanly
     }
+    if (universeEntries.length === 0) {
+      universeEntries = [
+        { symbol: "BTC/USDT", market: "spot", exchange },
+        { symbol: "ETH/USDT", market: "spot", exchange },
+        { symbol: "SOL/USDT", market: "spot", exchange },
+        { symbol: "AAPL", market: "stocks" },
+        { symbol: "NVDA", market: "stocks" },
+        { symbol: "EUR/USD", market: "forex" },
+        { symbol: "GC=F", market: "commodities" },
+      ];
+    }
+  } else {
+    let symbols = getDefaultUniverseForMarket(effectiveMarket).slice(0, 14);
+    if (
+      effectiveMarket === "spot" ||
+      effectiveMarket === "futures" ||
+      effectiveMarket === "margin"
+    ) {
+      try {
+        const liveTickers = await fetchSupportedSymbolsWithTickers(
+          effectiveMarket,
+          undefined,
+          exchange
+        );
+        if (liveTickers.length >= 6) {
+          const sorted = liveTickers
+            .filter(
+              (t) =>
+                Number(t.volume_24h ?? 0) > 0 && !t.symbol.startsWith("USDC/")
+            )
+            .sort((a, b) => Number(b.volume_24h ?? 0) - Number(a.volume_24h ?? 0))
+            .slice(0, 14)
+            .map((t) => t.symbol);
+          if (sorted.length >= 6) {
+            symbols = Array.from(
+              new Set(["BTC/USDT", "ETH/USDT", "SOL/USDT", ...sorted])
+            ).slice(0, 14);
+          }
+        }
+      } catch {
+        // Keep default universe cleanly
+      }
+    }
+    universeEntries = symbols.map((s) => ({
+      symbol: s,
+      market: effectiveMarket,
+      exchange,
+    }));
   }
 
-  const benchmarkSymbol = getBenchmarkSymbol(market);
-  const globalAnchor = benchmarkSymbol ?? universe[0] ?? "BTC/USDT";
+  const benchmarkSymbol = getBenchmarkSymbol(effectiveMarket);
+  const globalAnchor = benchmarkSymbol ?? universeEntries[0]?.symbol ?? "BTC/USDT";
 
   // Fetch global macro news & macro supporting data ONCE (same 25-article limit as AI Analysis!)
   const [macroNewsR, globalSupR, benchCandlesR] = await Promise.allSettled([
     fetchAggregatedNews({ env, limit: UNIFIED_MACRO_NEWS_LIMIT }),
     fetchSupportingMarketData(globalAnchor, env),
     benchmarkSymbol
-      ? fetchCandlesFromExchange(benchmarkSymbol, timeframe, UNIFIED_CANDLE_LIMIT, market)
+      ? fetchCandlesFromExchange(
+          benchmarkSymbol,
+          timeframe,
+          UNIFIED_CANDLE_LIMIT,
+          effectiveMarket,
+          undefined,
+          exchange
+        )
       : Promise.resolve([]),
   ]);
 
@@ -660,24 +759,36 @@ export async function screenBestCoins(options: {
 
   const macroFundamentals = analyzeMacroFundamentals({
     symbol: globalAnchor,
-    market,
+    market: effectiveMarket,
     macroNews,
     supporting: globalMacroOnlySupporting,
   });
 
   // ── STAGE 1: Fast primary closed-candle scan across the entire universe ──
   const stage1Results = await Promise.all(
-    universe.map(async (symbol) => {
+    universeEntries.map(async (entry) => {
+      const { symbol, market: itemMarket, exchange: itemExchange } = entry;
       try {
         const rawCandles =
-          symbol === benchmarkSymbol && benchRawBars.length >= 30
+          symbol === benchmarkSymbol &&
+          itemMarket === effectiveMarket &&
+          benchRawBars.length >= 30
             ? benchRawBars
-            : dtoToBars(await fetchCandlesFromExchange(symbol, timeframe, UNIFIED_CANDLE_LIMIT, market));
+            : dtoToBars(
+                await fetchCandlesFromExchange(
+                  symbol,
+                  timeframe,
+                  UNIFIED_CANDLE_LIMIT,
+                  itemMarket,
+                  undefined,
+                  itemExchange ?? exchange
+                )
+              );
         if (rawCandles.length < 30) return null;
 
         const { closedBars } = dropFormingCandle(rawCandles, timeframe);
         const bars = closedBars.length >= 30 ? closedBars : rawCandles;
-        const signals = analyzeTechnicalSignals(symbol, market, timeframe, bars);
+        const signals = analyzeTechnicalSignals(symbol, itemMarket, timeframe, bars);
         const trendEfficiency = computeTrendEfficiency(bars, 20);
         const assetReturnPct = calcRecentReturnPct(bars, 20);
         const relativeStrengthPct =
@@ -693,6 +804,8 @@ export async function screenBestCoins(options: {
 
         return {
           symbol,
+          itemMarket,
+          itemExchange: itemExchange ?? exchange,
           bars,
           signals,
           trendEfficiency,
@@ -717,21 +830,35 @@ export async function screenBestCoins(options: {
 
   // Cap Stage 2 finalists to top 4 pullback-ranked assets (4 × 4 MTF = 16 subrequests)
   // so total Screener subrequests stay safely below Cloudflare Workers' 50-subrequest limit on cold isolates.
-  const topFinalists = validStage1.slice(0, 4).map((c) => c.symbol);
+  const topFinalists = validStage1.slice(0, 4).map((c) => `${c.symbol}:${c.itemMarket}`);
   const finalistSet = new Set(topFinalists);
 
   // ── STAGE 2: Full evaluation (MTF reusing Stage 1 bars + global macro/supporting context) ──
   const evaluated = await Promise.all(
     validStage1.map(async (item): Promise<ScreenerCandidateDto> => {
-      const { symbol, bars, signals, trendEfficiency, relativeStrengthPct } = item;
-      const isFinalist = finalistSet.has(symbol);
+      const {
+        symbol,
+        itemMarket,
+        itemExchange,
+        bars,
+        signals,
+        trendEfficiency,
+        relativeStrengthPct,
+      } = item;
+      const isFinalist = finalistSet.has(`${symbol}:${itemMarket}`);
 
       const mtf = isFinalist
-        ? await analyzeMultiTimeframeAlignment(symbol, market, {
-            timeframe,
-            bars,
-          }).catch(() => null)
+        ? await analyzeMultiTimeframeAlignment(
+            symbol,
+            itemMarket,
+            {
+              timeframe,
+              bars,
+            },
+            itemExchange
+          ).catch(() => null)
         : null;
+      const market = itemMarket;
       const ownBook =
         symbol === globalAnchor ? (rawAnchorSupporting?.orderBook ?? null) : null;
       const ownDeriv =
@@ -938,7 +1065,7 @@ export async function screenBestCoins(options: {
   const notSelected = evaluated.filter((c) => c.tier === "avoid").sort(byQuality);
 
   const response: ScreenerResponseDto = {
-    market,
+    market: effectiveMarket,
     timeframe,
     min_risk_reward: minRiskReward,
     benchmark_symbol: benchmarkSymbol,
@@ -978,6 +1105,7 @@ export async function explainWhyNotCoin(options: {
   timeframe: Timeframe;
   minRiskReward?: number;
   preferredModel?: string;
+  exchange?: string;
   env?: Env;
 }): Promise<WhyNotResponseDto> {
   const {
@@ -986,6 +1114,7 @@ export async function explainWhyNotCoin(options: {
     timeframe,
     minRiskReward = 1.5,
     preferredModel,
+    exchange,
     env,
   } = options;
 
@@ -993,19 +1122,21 @@ export async function explainWhyNotCoin(options: {
     (market === "spot" || market === "futures" || market === "margin") &&
     !symbol.toUpperCase().startsWith("BTC/");
 
-  const [candlesR, mtfR, assetNewsR, macroNewsR, supportingR, btcCandlesR] =
-    await Promise.allSettled([
-      fetchCandlesFromExchange(symbol, timeframe, UNIFIED_CANDLE_LIMIT, market),
-      analyzeMultiTimeframeAlignment(symbol, market),
-      fetchAggregatedNews({ env, symbol, limit: UNIFIED_ASSET_NEWS_LIMIT }),
-      fetchAggregatedNews({ env, limit: UNIFIED_MACRO_NEWS_LIMIT }),
-      fetchSupportingMarketData(symbol, env),
-      isAltCrypto
-        ? fetchCandlesFromExchange("BTC/USDT", timeframe, UNIFIED_CANDLE_LIMIT, market)
-        : Promise.resolve([]),
-    ]);
+  let primaryCandles: Awaited<ReturnType<typeof fetchCandlesFromExchange>> = [];
+  try {
+    primaryCandles = await fetchCandlesFromExchange(
+      symbol,
+      timeframe,
+      UNIFIED_CANDLE_LIMIT,
+      market,
+      undefined,
+      exchange
+    );
+  } catch {
+    primaryCandles = [];
+  }
 
-  if (candlesR.status !== "fulfilled" || candlesR.value.length < 30) {
+  if (primaryCandles.length < 30) {
     const err = new Error(
       `Insufficient live market data to evaluate ${symbol} (${timeframe}).`
     );
@@ -1013,9 +1144,28 @@ export async function explainWhyNotCoin(options: {
     throw err;
   }
 
-  const rawBars = dtoToBars(candlesR.value);
+  const rawBars = dtoToBars(primaryCandles);
   const { closedBars } = dropFormingCandle(rawBars, timeframe);
   const bars = closedBars.length >= 30 ? closedBars : rawBars;
+
+  const [mtfR, assetNewsR, macroNewsR, supportingR, btcCandlesR] =
+    await Promise.allSettled([
+      analyzeMultiTimeframeAlignment(symbol, market, { timeframe, bars }, exchange),
+      fetchAggregatedNews({ env, symbol, limit: UNIFIED_ASSET_NEWS_LIMIT }),
+      fetchAggregatedNews({ env, limit: UNIFIED_MACRO_NEWS_LIMIT }),
+      fetchSupportingMarketData(symbol, env),
+      isAltCrypto
+        ? fetchCandlesFromExchange(
+            "BTC/USDT",
+            timeframe,
+            UNIFIED_CANDLE_LIMIT,
+            market,
+            undefined,
+            exchange
+          )
+        : Promise.resolve([]),
+    ]);
+
   const signals = analyzeTechnicalSignals(symbol, market, timeframe, bars);
   const mtf = mtfR.status === "fulfilled" ? mtfR.value : null;
   const news = assetNewsR.status === "fulfilled" ? assetNewsR.value.articles : [];

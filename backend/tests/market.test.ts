@@ -130,7 +130,14 @@ describe("Phase 4 — Market Data & Watchlist APIs (FR-7, FR-8)", () => {
     };
     expect(stockData.symbol).toBe("AAPL");
     expect(stockData.market).toBe("stocks");
-    expect(fetchSpy).toHaveBeenCalledWith("AAPL", "1d", 100, "stocks", undefined);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "AAPL",
+      "1d",
+      100,
+      "stocks",
+      undefined,
+      undefined
+    );
 
     // Invalid market -> 400
     const badMarket = await app.request(

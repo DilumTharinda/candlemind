@@ -967,7 +967,8 @@ const MTF_LIST: Timeframe[] = ["15m", "1h", "4h", "1d", "1w"];
 export async function analyzeMultiTimeframeAlignment(
   symbol: string,
   market: MarketCategory,
-  prefetched?: { timeframe: Timeframe; bars: OhlcvBar[] } | null
+  prefetched?: { timeframe: Timeframe; bars: OhlcvBar[] } | null,
+  exchange?: string
 ): Promise<MultiTimeframeAlignmentReport> {
   const settled = await Promise.allSettled(
     MTF_LIST.map(async (tf) => {
@@ -976,7 +977,14 @@ export async function analyzeMultiTimeframeAlignment(
         bars = prefetched.bars;
       } else {
         const limit = tf === "1w" ? 120 : 220;
-        const candles = await fetchCandlesFromExchange(symbol, tf, limit, market);
+        const candles = await fetchCandlesFromExchange(
+          symbol,
+          tf,
+          limit,
+          market,
+          undefined,
+          exchange
+        );
         const rawBars = dtoToBars(candles);
         const { closedBars } = dropFormingCandle(rawBars, tf);
         bars = closedBars.length >= 20 ? closedBars : rawBars;

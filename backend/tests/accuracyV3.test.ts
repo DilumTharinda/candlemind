@@ -7,6 +7,16 @@ import {
   parseJsonObjectLenient,
 } from "../src/services/ai/gemini";
 import {
+  fetchSupportedSymbolsWithTickers,
+  normalizeCryptoExchangeId,
+} from "../src/services/exchange/marketData";
+import {
+  getUserPreferencesWithStats,
+  purgeOldNewsData,
+  updateUserPreferencesRecord,
+  UserPreferencesUpdateSchema,
+} from "../src/services/users/preferences";
+import {
   assessModelHealth,
   calibrateConfidence,
   computePositionSizingPlan,
@@ -697,5 +707,107 @@ Line two with unescaped newline.",
 
     expect(evalRes.status).toBe("active");
     expect(evalRes.hitStopLoss).toBe(false);
+  });
+
+  it("Multi-exchange universal search normalizes exchange IDs and returns multi-venue crypto + TradFi matches", async () => {
+    expect(normalizeCryptoExchangeId("Gate.io")).toBe("gateio");
+    expect(normalizeCryptoExchangeId("kucoin")).toBe("kucoin");
+    expect(normalizeCryptoExchangeId("MEXC")).toBe("mexc");
+    expect(normalizeCryptoExchangeId("kraken")).toBe("kraken");
+    expect(normalizeCryptoExchangeId("unknown")).toBeNull();
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("allTickers")) {
+        return new Response(
+          JSON.stringify({
+            data: {
+              ticker: [
+                {
+                  symbol: "ATOM-USDT",
+                  last: "0.95",
+                  changeRate: "0.025",
+                  volValue: "25000000",
+                },
+              ],
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("finance/search")) {
+        return new Response(
+          JSON.stringify({
+            quotes: [
+              {
+                symbol: "ATOM",
+                longname: "Atomera Incorporated",
+                exchDisp: "NASDAQ",
+                exchange: "NMS",
+                quoteType: "EQUITY",
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    });
+
+    const results = await fetchSupportedSymbolsWithTickers("all", "atom");
+    const exchanges = new Set(results.map((r) => r.exchange_id));
+    expect(exchanges.has("binance")).toBe(true);
+    expect(exchanges.has("kucoin")).toBe(true);
+    expect(exchanges.has("gateio")).toBe(true);
+    expect(exchanges.has("mexc")).toBe(true);
+    expect(exchanges.has("kraken")).toBe(true);
+    expect(
+      results.some((r) => r.symbol === "ATOM" && r.market === "stocks")
+    ).toBe(true);
+  });
+
+  it("User preferences service enforces 7/14/30 day news retention, persists updates, and runs retention cleanup", async () => {
+    // Reject unsupported news retention values
+    expect(
+      UserPreferencesUpdateSchema.safeParse({ news_retention_days: 5 }).success
+    ).toBe(false);
+    expect(
+      UserPreferencesUpdateSchema.safeParse({ news_retention_days: 7 }).success
+    ).toBe(true);
+    expect(
+      UserPreferencesUpdateSchema.safeParse({ news_retention_days: 14 }).success
+    ).toBe(true);
+    expect(
+      UserPreferencesUpdateSchema.safeParse({ news_retention_days: 30 }).success
+    ).toBe(true);
+
+    const userId = "00000000-0000-4000-8000-000000000099";
+    const initial = await getUserPreferencesWithStats(userId);
+    expect(initial.preferences.news_retention_days).toBe(14);
+
+    const updated = await updateUserPreferencesRecord(userId, {
+      news_retention_days: 7,
+      default_exchange: "binance",
+      risk_account_balance: 25000,
+      risk_per_trade_percent: 1.5,
+      dashboard_config: {
+        show_oil_commodities: true,
+        show_top_shares: false,
+        default_hero_category: "oil",
+        news_rotate_seconds: 8,
+      },
+    });
+    expect(updated.news_retention_days).toBe(7);
+    expect(updated.default_exchange).toBe("binance");
+    expect(updated.risk_account_balance).toBe(25000);
+    expect(updated.dashboard_config.show_oil_commodities).toBe(true);
+    expect(updated.dashboard_config.show_top_shares).toBe(false);
+    expect(updated.dashboard_config.default_hero_category).toBe("oil");
+    expect(updated.dashboard_config.news_rotate_seconds).toBe(8);
+
+    const cleanup = await purgeOldNewsData({ retentionDays: 7 });
+    expect(cleanup.retention_days).toBe(7);
+    expect(cleanup.deleted_news_count).toBe(0);
+    expect(new Date(cleanup.cutoff_iso).getTime()).toBeLessThan(Date.now());
   });
 });

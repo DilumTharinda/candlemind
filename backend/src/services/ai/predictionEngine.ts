@@ -1610,6 +1610,7 @@ export async function generateGroundedPrediction(options: {
   timeframe: Timeframe;
   minRiskReward?: number;
   preferredModel?: string;
+  exchange?: string;
   forceRefresh?: boolean;
   env?: Env;
 }): Promise<PredictionDto> {
@@ -1620,6 +1621,7 @@ export async function generateGroundedPrediction(options: {
     timeframe,
     minRiskReward = 1.5,
     preferredModel,
+    exchange,
     forceRefresh = false,
     env,
   } = options;
@@ -1647,7 +1649,9 @@ export async function generateGroundedPrediction(options: {
       symbol,
       timeframe,
       UNIFIED_CANDLE_LIMIT,
-      market
+      market,
+      undefined,
+      exchange
     );
   } catch (err) {
     console.warn(`Primary candle fetch failed for ${symbol} (${timeframe}, ${market}):`, err);
@@ -1670,12 +1674,19 @@ export async function generateGroundedPrediction(options: {
   // 1b. Gather MTF (reusing primary bars!), news, supporting data & BTC leader in parallel
   const [mtfR, assetNewsR, macroNewsR, supportingR, btcCandlesR] =
     await Promise.allSettled([
-      analyzeMultiTimeframeAlignment(symbol, market, { timeframe, bars }),
+      analyzeMultiTimeframeAlignment(symbol, market, { timeframe, bars }, exchange),
       fetchAggregatedNews({ env, symbol, limit: UNIFIED_ASSET_NEWS_LIMIT }),
       fetchAggregatedNews({ env, limit: UNIFIED_MACRO_NEWS_LIMIT }),
       fetchSupportingMarketData(symbol, env),
       isAltCrypto
-        ? fetchCandlesFromExchange("BTC/USDT", timeframe, UNIFIED_CANDLE_LIMIT, market)
+        ? fetchCandlesFromExchange(
+            "BTC/USDT",
+            timeframe,
+            UNIFIED_CANDLE_LIMIT,
+            market,
+            undefined,
+            exchange
+          )
         : Promise.resolve([]),
     ]);
 

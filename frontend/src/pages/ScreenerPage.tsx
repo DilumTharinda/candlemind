@@ -2,25 +2,45 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { AppShell } from "../components/AppShell";
+import { SymbolSearchModal } from "../components/Chart/SymbolSearchModal";
 import { ModalAnalysisSkeleton } from "../components/LoadingSkeletons";
 import { useAuth } from "../context/AuthContext";
 import {
   ApiError,
+  addWatchlistSymbol,
   fetchBestCoinsScreener,
+  fetchMarketSymbols,
+  fetchWatchlist,
   fetchWhyNotExplanation,
+  removeWatchlistSymbol,
   type MarketCategory,
+  type MarketSymbolInfo,
   type ScreenerCandidateDto,
   type ScreenerResponseDto,
   type WhyNotResponseDto,
 } from "../lib/api";
 
-const MARKET_OPTIONS: Array<{ value: MarketCategory; label: string }> = [
+type ScreenerMarketTab = MarketCategory | "watchlist";
+
+const MARKET_OPTIONS: Array<{ value: ScreenerMarketTab; label: string }> = [
   { value: "spot", label: "Crypto Spot" },
   { value: "futures", label: "Crypto Futures" },
+  { value: "watchlist", label: "★ My Watchlist" },
   { value: "stocks", label: "Stocks" },
-  { value: "commodities", label: "Commodities" },
   { value: "etfs", label: "ETFs" },
   { value: "forex", label: "Forex" },
+  { value: "indices", label: "Indices" },
+  { value: "commodities", label: "Commodities" },
+  { value: "bonds", label: "Bonds" },
+];
+
+const SCREENER_EXCHANGE_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: "auto", label: "Auto" },
+  { value: "binance", label: "Binance" },
+  { value: "kucoin", label: "KuCoin" },
+  { value: "gateio", label: "Gate.io" },
+  { value: "mexc", label: "MEXC" },
+  { value: "kraken", label: "Kraken" },
 ];
 
 const TIMEFRAME_OPTIONS = ["15m", "1h", "4h", "1d"] as const;
@@ -342,7 +362,8 @@ export function ScreenerPage() {
   const { accessToken, user } = useAuth();
   const navigate = useNavigate();
 
-  const [market, setMarket] = useState<MarketCategory>("spot");
+  const [market, setMarket] = useState<ScreenerMarketTab>("spot");
+  const [exchange, setExchange] = useState<string>("auto");
   const [timeframe, setTimeframe] = useState<string>("1h");
   const [minRiskReward, setMinRiskReward] = useState<number>(
     user?.default_min_rr ?? 1.5
@@ -352,6 +373,11 @@ export function ScreenerPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Universal Search modal state for inspecting ANY asset across all markets/exchanges
+  const [searchModalOpen, setSearchModalOpen] = useState(false);
+  const [catalogSymbols, setCatalogSymbols] = useState<MarketSymbolInfo[]>([]);
+  const [favoriteSymbols, setFavoriteSymbols] = useState<string[]>([]);
+
   // FR-17 "Why Not?" checker state
   const [customSymbol, setCustomSymbol] = useState("");
   const [whyNotOpen, setWhyNotOpen] = useState(false);
@@ -360,6 +386,25 @@ export function ScreenerPage() {
   const [whyNotResult, setWhyNotResult] = useState<WhyNotResponseDto | null>(
     null
   );
+  const [whyNotExchange, setWhyNotExchange] = useState<string | undefined>(
+    undefined
+  );
+
+  useEffect(() => {
+    fetchMarketSymbols("all")
+      .then((res) => setCatalogSymbols(res.symbols ?? []))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!accessToken) return;
+    fetchWatchlist(accessToken)
+      .then((res) => setFavoriteSymbols(res.items.map((i) => i.symbol)))
+      .catch(() => {});
+  }, [accessToken]);
+
+  const isCryptoTab =
+    market === "spot" || market === "futures" || market === "margin";
 
   const loadScreener = useCallback(
     async (forceRefresh = false) => {
@@ -371,6 +416,7 @@ export function ScreenerPage() {
           market,
           timeframe,
           minRiskReward,
+          exchange: isCryptoTab && exchange !== "auto" ? exchange : undefined,
           forceRefresh,
         });
         setData(res);
@@ -384,25 +430,33 @@ export function ScreenerPage() {
         setLoading(false);
       }
     },
-    [accessToken, market, timeframe, minRiskReward]
+    [accessToken, market, timeframe, minRiskReward, exchange, isCryptoTab]
   );
 
   useEffect(() => {
     void loadScreener();
   }, [loadScreener]);
 
-  async function openWhyNot(symbol: string, targetMarket: MarketCategory = market) {
+  async function openWhyNot(
+    symbol: string,
+    targetMarket: MarketCategory = market === "watchlist" ? "spot" : market,
+    targetExchange?: string
+  ) {
     if (!accessToken || !symbol.trim()) return;
+    const effectiveExch =
+      targetExchange ?? (isCryptoTab && exchange !== "auto" ? exchange : undefined);
     setWhyNotOpen(true);
     setWhyNotLoading(true);
     setWhyNotError(null);
     setWhyNotResult(null);
+    setWhyNotExchange(effectiveExch);
     try {
       const res = await fetchWhyNotExplanation(accessToken, {
         symbol: symbol.trim().toUpperCase(),
         market: targetMarket,
         timeframe,
         minRiskReward,
+        exchange: effectiveExch,
       });
       setWhyNotResult(res);
     } catch (err) {
@@ -416,16 +470,66 @@ export function ScreenerPage() {
     }
   }
 
+  async function handleToggleFavorite(
+    sym: string,
+    mkt: MarketCategory,
+    exch?: string
+  ) {
+    if (!accessToken) return;
+    const symUpper = sym.toUpperCase();
+    const mktUpper = mkt.toUpperCase();
+    const isCrypto = mkt === "spot" || mkt === "futures" || mkt === "margin";
+    const exUpper =
+      isCrypto && exch
+        ? exch.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "")
+        : "";
+    const scopedKey = exUpper
+      ? `${symUpper}:${mktUpper}:${exUpper}`
+      : `${symUpper}:${mktUpper}`;
+    const legacyTwoPart = `${symUpper}:${mktUpper}`;
+
+    const matchingStored = favoriteSymbols.find((s) => {
+      const up = s.toUpperCase();
+      if (up === scopedKey) return true;
+      if ((!exUpper || exUpper === "KUCOIN") && up === legacyTwoPart) return true;
+      return false;
+    });
+
+    try {
+      if (matchingStored) {
+        await removeWatchlistSymbol(accessToken, matchingStored);
+        setFavoriteSymbols((prev) =>
+          prev.filter((s) => s.toUpperCase() !== matchingStored.toUpperCase())
+        );
+      } else {
+        await addWatchlistSymbol(accessToken, scopedKey);
+        setFavoriteSymbols((prev) => [...prev, scopedKey]);
+      }
+    } catch {
+      // ignore toggle error
+    }
+  }
+
   function handleCustomWhyNotSubmit(e: FormEvent) {
     e.preventDefault();
     if (!customSymbol.trim()) return;
-    void openWhyNot(customSymbol.trim(), market);
+    const raw = customSymbol.trim().toUpperCase();
+    const inferredMarket: MarketCategory =
+      market === "watchlist" ? (raw.includes("/") ? "spot" : "stocks") : market;
+    void openWhyNot(raw, inferredMarket);
   }
 
-  function openInAiChart(cand: Pick<ScreenerCandidateDto, "symbol" | "market" | "timeframe">) {
+  function openInAiChart(
+    cand: Pick<ScreenerCandidateDto, "symbol" | "market" | "timeframe">,
+    targetExchange?: string
+  ) {
     const param = symbolToRouteParam(cand.symbol);
+    const ex =
+      targetExchange ??
+      (isCryptoTab && exchange !== "auto" ? exchange : undefined);
+    const exParam = ex ? `&exchange=${encodeURIComponent(ex)}` : "";
     navigate(
-      `/chart/${param}?market=${encodeURIComponent(cand.market)}&tf=${encodeURIComponent(cand.timeframe)}&rr=${encodeURIComponent(String(minRiskReward))}&ai=1`
+      `/chart/${param}?market=${encodeURIComponent(cand.market)}&tf=${encodeURIComponent(cand.timeframe)}&rr=${encodeURIComponent(String(minRiskReward))}${exParam}&ai=1`
     );
   }
 
@@ -448,14 +552,32 @@ export function ScreenerPage() {
 
             <form
               onSubmit={handleCustomWhyNotSubmit}
-              className="flex w-full gap-2 lg:w-auto"
+              className="flex w-full flex-wrap gap-2 lg:w-auto"
             >
+              <button
+                type="button"
+                onClick={() => setSearchModalOpen(true)}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-brand/40 bg-brand/10 px-3 py-1.5 text-xs font-semibold text-brand-text transition hover:bg-brand/20"
+              >
+                <svg
+                  width="13"
+                  height="13"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                >
+                  <circle cx="11" cy="11" r="8" />
+                  <path d="m21 21-4.3-4.3" />
+                </svg>
+                Search All Markets
+              </button>
               <input
                 type="text"
                 value={customSymbol}
                 onChange={(e) => setCustomSymbol(e.target.value)}
-                placeholder="Check asset qualification (e.g. DOGE/USDT)"
-                className="w-full rounded-lg border border-subtle bg-surface-muted/60 px-3 py-1.5 text-xs text-ink placeholder:text-ink-muted focus:border-brand focus:outline-none lg:w-64"
+                placeholder="Quick inspect (e.g. ATOM/USDT, AAPL)"
+                className="min-w-0 flex-1 rounded-lg border border-subtle bg-surface-muted/60 px-3 py-1.5 text-xs text-ink placeholder:text-ink-muted focus:border-brand focus:outline-none lg:w-56 lg:flex-none"
               />
               <button
                 type="submit"
@@ -486,6 +608,28 @@ export function ScreenerPage() {
                 </button>
               ))}
             </div>
+
+            {isCryptoTab && (
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] font-medium text-ink-muted">
+                  Exchange:
+                </span>
+                {SCREENER_EXCHANGE_OPTIONS.map((ex) => (
+                  <button
+                    key={ex.value}
+                    type="button"
+                    onClick={() => setExchange(ex.value)}
+                    className={`rounded-lg border px-2 py-1 text-xs font-medium transition ${
+                      exchange === ex.value
+                        ? "border-brand/70 bg-brand/15 text-brand-text"
+                        : "border-subtle/80 bg-surface-muted/30 text-ink-secondary hover:text-ink"
+                    }`}
+                  >
+                    {ex.label}
+                  </button>
+                ))}
+              </div>
+            )}
 
             <div className="flex items-center gap-1.5">
               <span className="text-[11px] font-medium text-ink-muted">
@@ -1450,7 +1594,7 @@ export function ScreenerPage() {
                   <div className="flex justify-end gap-2 pt-2">
                     <button
                       type="button"
-                      onClick={() => openInAiChart(whyNotResult)}
+                      onClick={() => openInAiChart(whyNotResult, whyNotExchange)}
                       className="rounded-lg bg-brand px-3.5 py-2 text-xs font-bold text-brand-fg hover:bg-brand-hover"
                     >
                       Analyze on Chart →
@@ -1462,6 +1606,24 @@ export function ScreenerPage() {
           </div>
         </div>
       )}
+
+      {/* Universal Multi-Exchange & Multi-Asset Search Modal for Screener Inspection */}
+      <SymbolSearchModal
+        open={searchModalOpen}
+        symbols={catalogSymbols}
+        activeSymbol={customSymbol || "BTC/USDT"}
+        activeMarket={market === "watchlist" ? "spot" : market}
+        activeExchange={exchange !== "auto" ? exchange : undefined}
+        favoriteSymbols={favoriteSymbols}
+        onToggleFavorite={(sym, mkt, exch) => {
+          void handleToggleFavorite(sym, mkt, exch);
+        }}
+        onClose={() => setSearchModalOpen(false)}
+        onSelect={(sym, mkt, exch) => {
+          setCustomSymbol(sym);
+          void openWhyNot(sym, mkt, exch);
+        }}
+      />
     </AppShell>
   );
 }

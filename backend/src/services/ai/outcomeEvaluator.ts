@@ -425,6 +425,7 @@ interface JoinedPredictionRow {
   risk_warnings: string[] | null;
   key_factors: { bullish?: string[]; bearish?: string[] } | null;
   signals_snapshot: {
+    exchange?: string | null;
     mtf_alignment?: PredictionDto["mtf_alignment"];
     mtf_agreement?: PredictionDto["mtf_agreement"];
     technical_summary?: PredictionDto["technical_summary"];
@@ -635,7 +636,9 @@ export async function evaluateOpenPredictions(options: {
         row.symbol,
         (row.timeframe as Timeframe) || "1h",
         200,
-        (row.market as MarketCategory) || "spot"
+        (row.market as MarketCategory) || "spot",
+        undefined,
+        row.signals_snapshot?.exchange ?? undefined
       );
       if (rawCandles.length === 0) continue;
       const candles = dtoToBars(rawCandles);

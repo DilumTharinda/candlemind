@@ -10,6 +10,7 @@ import {
 } from "../schemas/market";
 import {
   fetchCandlesFromExchange,
+  fetchDashboardMarketOverview,
   fetchSupportedSymbolsWithTickers,
 } from "../services/exchange/marketData";
 import {
@@ -26,10 +27,29 @@ import type { Env } from "../types/env";
 
 export const marketRoute = new Hono<{ Bindings: Env }>();
 
+marketRoute.get("/dashboard-overview", async (c) => {
+  try {
+    const overview = await fetchDashboardMarketOverview();
+    return c.json(overview, 200);
+  } catch (err) {
+    console.error("Error loading dashboard market overview:", err);
+    return c.json(
+      {
+        error: {
+          code: "OVERVIEW_UNAVAILABLE",
+          message: "Unable to load live market overview right now.",
+        },
+      },
+      502
+    );
+  }
+});
+
 marketRoute.get("/symbols", async (c) => {
   const parsed = SymbolsQuerySchema.safeParse({
     market: c.req.query("market") ?? "all",
     q: c.req.query("q"),
+    exchange: c.req.query("exchange") || undefined,
   });
 
   if (!parsed.success) {
@@ -46,7 +66,8 @@ marketRoute.get("/symbols", async (c) => {
 
   const symbols = await fetchSupportedSymbolsWithTickers(
     parsed.data.market,
-    parsed.data.q
+    parsed.data.q,
+    parsed.data.exchange
   );
 
   return c.json(
@@ -66,6 +87,7 @@ marketRoute.get("/candles", async (c) => {
     timeframe: c.req.query("timeframe") ?? "4h",
     limit: c.req.query("limit") ?? "1000",
     endTime: c.req.query("endTime") || undefined,
+    exchange: c.req.query("exchange") || undefined,
   });
 
   if (!parsed.success) {
@@ -82,7 +104,7 @@ marketRoute.get("/candles", async (c) => {
     );
   }
 
-  const { symbol, market, timeframe, limit, endTime } = parsed.data;
+  const { symbol, market, timeframe, limit, endTime, exchange } = parsed.data;
 
   try {
     const candles = await fetchCandlesFromExchange(
@@ -90,7 +112,8 @@ marketRoute.get("/candles", async (c) => {
       timeframe,
       limit,
       market,
-      endTime
+      endTime,
+      exchange
     );
 
     return c.json(
@@ -123,6 +146,7 @@ marketRoute.get("/signals", async (c) => {
     symbol: c.req.query("symbol"),
     market: c.req.query("market") ?? "spot",
     timeframe: c.req.query("timeframe") ?? "1h",
+    exchange: c.req.query("exchange") || undefined,
   });
 
   if (!parsed.success) {
@@ -139,13 +163,15 @@ marketRoute.get("/signals", async (c) => {
     );
   }
 
-  const { symbol, market, timeframe } = parsed.data;
+  const { symbol, market, timeframe, exchange } = parsed.data;
   try {
     const candles = await fetchCandlesFromExchange(
       symbol,
       timeframe,
       250,
-      market
+      market,
+      undefined,
+      exchange
     );
     const bars = dtoToBars(candles);
     if (bars.length < 20) {
@@ -180,6 +206,7 @@ marketRoute.get("/mtf-alignment", async (c) => {
   const parsed = MtfAlignmentQuerySchema.safeParse({
     symbol: c.req.query("symbol"),
     market: c.req.query("market") ?? "spot",
+    exchange: c.req.query("exchange") || undefined,
   });
 
   if (!parsed.success) {
@@ -199,7 +226,9 @@ marketRoute.get("/mtf-alignment", async (c) => {
   try {
     const report = await analyzeMultiTimeframeAlignment(
       parsed.data.symbol,
-      parsed.data.market
+      parsed.data.market,
+      null,
+      parsed.data.exchange
     );
     return c.json(report, 200);
   } catch (err) {

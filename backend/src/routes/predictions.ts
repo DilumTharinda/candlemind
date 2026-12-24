@@ -36,6 +36,7 @@ const AnalyzePredictionSchema = z.object({
   timeframe: z.enum(SUPPORTED_TIMEFRAMES).default("1h"),
   minRiskReward: z.coerce.number().min(1).max(5).optional(),
   model: z.enum(SUPPORTED_AI_MODEL_IDS).optional(),
+  exchange: z.string().trim().toLowerCase().max(24).optional(),
   forceRefresh: z.boolean().optional(),
 });
 
@@ -69,6 +70,7 @@ const WhyNotSchema = z.object({
   market: z.enum(MARKET_CATEGORIES).default("spot"),
   timeframe: z.enum(SUPPORTED_TIMEFRAMES).default("1h"),
   minRiskReward: z.coerce.number().min(1).max(5).optional(),
+  exchange: z.string().trim().toLowerCase().max(24).optional(),
 });
 
 async function loadUserAiPrefs(
@@ -136,6 +138,7 @@ predictionsRoute.post("/analyze", async (c) => {
       timeframe: parsed.data.timeframe as Timeframe,
       minRiskReward: parsed.data.minRiskReward ?? prefs.defaultMinRr,
       preferredModel: parsed.data.model ?? prefs.preferredModel,
+      exchange: parsed.data.exchange,
       forceRefresh: parsed.data.forceRefresh ?? false,
       env: c.env,
     });
@@ -244,11 +247,14 @@ predictionsRoute.get("/best-coins", async (c) => {
   const rawMarket = c.req.query("market") || "spot";
   const rawTf = c.req.query("timeframe") || "1h";
   const rawMinRr = c.req.query("minRiskReward") ?? c.req.query("min_rr");
+  const rawExchange = c.req.query("exchange")?.trim().toLowerCase() || undefined;
   const forceRefresh =
     c.req.query("forceRefresh") === "1" ||
     c.req.query("forceRefresh") === "true";
 
-  const marketParsed = z.enum(MARKET_CATEGORIES).safeParse(rawMarket);
+  const marketParsed = z
+    .union([z.enum(MARKET_CATEGORIES), z.literal("watchlist")])
+    .safeParse(rawMarket);
   const tfParsed = z.enum(SUPPORTED_TIMEFRAMES).safeParse(rawTf);
 
   if (!marketParsed.success || !tfParsed.success) {
@@ -273,9 +279,11 @@ predictionsRoute.get("/best-coins", async (c) => {
 
   try {
     const result = await screenBestCoins({
-      market: marketParsed.data as MarketCategory,
+      market: marketParsed.data,
       timeframe: tfParsed.data as Timeframe,
       minRiskReward,
+      exchange: rawExchange,
+      userId: user.id,
       forceRefresh,
       env: c.env,
     });
@@ -333,6 +341,7 @@ predictionsRoute.post("/why-not", async (c) => {
       timeframe: parsed.data.timeframe as Timeframe,
       minRiskReward: parsed.data.minRiskReward ?? prefs.defaultMinRr,
       preferredModel: prefs.preferredModel,
+      exchange: parsed.data.exchange,
       env: c.env,
     });
     return c.json(result, 200);

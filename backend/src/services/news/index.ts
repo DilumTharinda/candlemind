@@ -585,6 +585,45 @@ async function persistArticlesToSupabase(
   }
 }
 
+// In-memory aggregated news cache (3 min) & per-source circuit breaker to prevent 429/402/premium spam
+const NEWS_CACHE_TTL_MS = 3 * 60 * 1000;
+let aggregatedNewsCache: {
+  expiresAt: number;
+  articles: NewsArticleDto[];
+  sourcesUsed: string[];
+} | null = null;
+const sourceCooldownUntil = new Map<string, number>();
+
+function isSourceOnCooldown(sourceKey: string): boolean {
+  const until = sourceCooldownUntil.get(sourceKey);
+  if (!until) return false;
+  if (Date.now() < until) return true;
+  sourceCooldownUntil.delete(sourceKey);
+  return false;
+}
+
+function recordSourceFailure(sourceKey: string, err: unknown): void {
+  const msg = err instanceof Error ? err.message : String(err);
+  const lower = msg.toLowerCase();
+  if (
+    lower.includes("402") ||
+    lower.includes("usage_limit") ||
+    lower.includes("premium endpoint") ||
+    lower.includes("premium plans")
+  ) {
+    // Quota exhausted or paid-plan gated: suppress retries for 6 hours
+    sourceCooldownUntil.set(sourceKey, Date.now() + 6 * 60 * 60 * 1000);
+    return;
+  }
+  if (lower.includes("429") || lower.includes("rate limit")) {
+    // Rate-limited (e.g. CoinDesk RSS): back off for 15 minutes
+    sourceCooldownUntil.set(sourceKey, Date.now() + 15 * 60 * 1000);
+    return;
+  }
+  // Transient network/timeout error: short 2-minute cooldown
+  sourceCooldownUntil.set(sourceKey, Date.now() + 2 * 60 * 1000);
+}
+
 export async function fetchAggregatedNews(options: {
   env?: Env;
   symbol?: string;
@@ -596,105 +635,131 @@ export async function fetchAggregatedNews(options: {
   sourcesUsed: string[];
 }> {
   const { env, symbol, sentiment = "all", listingsOnly = false, limit = 45 } = options;
-  const tasks: Array<Promise<{ source: string; items: NewsArticleDto[] }>> = [];
 
-  if (env?.FINNHUB_API_KEY) {
-    tasks.push(
-      fetchFinnhubNews(env.FINNHUB_API_KEY).then((items) => ({
-        source: "finnhub",
-        items,
-      }))
-    );
-  }
-  if (env?.NEWSAPI_API_KEY) {
-    tasks.push(
-      fetchNewsApiArticles(env.NEWSAPI_API_KEY).then((items) => ({
-        source: "newsapi",
-        items,
-      }))
-    );
-  }
-  if (env?.MARKETAUX_API_KEY) {
-    tasks.push(
-      fetchMarketauxNews(env.MARKETAUX_API_KEY).then((items) => ({
-        source: "marketaux",
-        items,
-      }))
-    );
-  }
-  if (env?.ALPHAVANTAGE_API_KEY) {
-    tasks.push(
-      fetchAlphaVantageNews(env.ALPHAVANTAGE_API_KEY).then((items) => ({
+  let articles: NewsArticleDto[];
+  let sourcesUsed: string[];
+
+  if (
+    aggregatedNewsCache &&
+    aggregatedNewsCache.expiresAt > Date.now() &&
+    aggregatedNewsCache.articles.length > 0
+  ) {
+    articles = [...aggregatedNewsCache.articles];
+    sourcesUsed = [...aggregatedNewsCache.sourcesUsed];
+  } else {
+    const namedTasks: Array<{
+      source: string;
+      run: () => Promise<NewsArticleDto[]>;
+    }> = [];
+
+    if (env?.FINNHUB_API_KEY && !isSourceOnCooldown("finnhub")) {
+      const key = env.FINNHUB_API_KEY;
+      namedTasks.push({ source: "finnhub", run: () => fetchFinnhubNews(key) });
+    }
+    if (env?.NEWSAPI_API_KEY && !isSourceOnCooldown("newsapi")) {
+      const key = env.NEWSAPI_API_KEY;
+      namedTasks.push({ source: "newsapi", run: () => fetchNewsApiArticles(key) });
+    }
+    if (env?.MARKETAUX_API_KEY && !isSourceOnCooldown("marketaux")) {
+      const key = env.MARKETAUX_API_KEY;
+      namedTasks.push({ source: "marketaux", run: () => fetchMarketauxNews(key) });
+    }
+    if (env?.ALPHAVANTAGE_API_KEY && !isSourceOnCooldown("alphavantage")) {
+      const key = env.ALPHAVANTAGE_API_KEY;
+      namedTasks.push({
         source: "alphavantage",
-        items,
-      }))
-    );
-  }
-  if (env?.CRYPTOPANIC_API_KEY) {
-    tasks.push(
-      fetchCryptoPanicNews(env.CRYPTOPANIC_API_KEY).then((items) => ({
+        run: () => fetchAlphaVantageNews(key),
+      });
+    }
+    if (env?.CRYPTOPANIC_API_KEY && !isSourceOnCooldown("cryptopanic")) {
+      const key = env.CRYPTOPANIC_API_KEY;
+      namedTasks.push({
         source: "cryptopanic",
-        items,
-      }))
-    );
-  }
+        run: () => fetchCryptoPanicNews(key),
+      });
+    }
 
-  // Always include zero-key reliable RSS feeds (Crypto + Stocks/Macro)
-  tasks.push(
-    fetchRssFeed(
-      "https://www.coindesk.com/arc/outboundfeeds/rss/",
-      "coindesk",
-      "CoinDesk",
-      15
-    ).then((items) => ({ source: "coindesk", items })),
-    fetchRssFeed(
-      "https://cointelegraph.com/rss",
-      "cointelegraph",
-      "Cointelegraph",
-      15
-    ).then((items) => ({ source: "cointelegraph", items })),
-    fetchRssFeed(
-      "https://decrypt.co/feed",
-      "decrypt",
-      "Decrypt",
-      12
-    ).then((items) => ({ source: "decrypt", items })),
-    fetchRssFeed(
-      "https://feeds.finance.yahoo.com/rss/2.0/headline?s=AAPL,NVDA,TSLA,SPY,GC=F,CL=F,BTC-USD&region=US&lang=en-US",
-      "yahoo_finance",
-      "Yahoo Finance",
-      15
-    ).then((items) => ({ source: "yahoo_finance", items })),
-    fetchRssFeed(
-      "https://news.google.com/rss/search?q=(oil+price+OR+federal+reserve+OR+stock+market+OR+geopolitical+war+OR+investment+ETF)+finance&hl=en-US&gl=US&ceid=US:en",
-      "macro_finance_rss",
-      "Global Macro & Finance",
-      12
-    ).then((items) => ({ source: "macro_finance_rss", items }))
-  );
+    // Zero-key reliable RSS feeds (Crypto + Stocks/Macro) with per-source cooldown protection
+    const rssFeeds: Array<{
+      source: string;
+      url: string;
+      publisher: string;
+      max: number;
+    }> = [
+      {
+        source: "coindesk",
+        url: "https://www.coindesk.com/arc/outboundfeeds/rss/",
+        publisher: "CoinDesk",
+        max: 15,
+      },
+      {
+        source: "cointelegraph",
+        url: "https://cointelegraph.com/rss",
+        publisher: "Cointelegraph",
+        max: 15,
+      },
+      {
+        source: "decrypt",
+        url: "https://decrypt.co/feed",
+        publisher: "Decrypt",
+        max: 12,
+      },
+      {
+        source: "yahoo_finance",
+        url: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=AAPL,NVDA,TSLA,SPY,GC=F,CL=F,BTC-USD&region=US&lang=en-US",
+        publisher: "Yahoo Finance",
+        max: 15,
+      },
+      {
+        source: "macro_finance_rss",
+        url: "https://news.google.com/rss/search?q=(oil+price+OR+federal+reserve+OR+stock+market+OR+geopolitical+war+OR+investment+ETF)+finance&hl=en-US&gl=US&ceid=US:en",
+        publisher: "Global Macro & Finance",
+        max: 12,
+      },
+    ];
 
-  const settled = await Promise.allSettled(tasks);
-  const sourcesUsed: string[] = [];
-  const dedup = new Map<string, NewsArticleDto>();
-
-  for (const res of settled) {
-    if (res.status === "fulfilled") {
-      if (res.value.items.length > 0) {
-        sourcesUsed.push(res.value.source);
-        for (const item of res.value.items) {
-          if (!dedup.has(item.url)) dedup.set(item.url, item);
-        }
+    for (const feed of rssFeeds) {
+      if (!isSourceOnCooldown(feed.source)) {
+        namedTasks.push({
+          source: feed.source,
+          run: () => fetchRssFeed(feed.url, feed.source, feed.publisher, feed.max),
+        });
       }
-    } else {
-      console.warn("News source failed:", res.reason);
+    }
+
+    const settled = await Promise.allSettled(
+      namedTasks.map(async (t) => ({ source: t.source, items: await t.run() }))
+    );
+    sourcesUsed = [];
+    const dedup = new Map<string, NewsArticleDto>();
+
+    settled.forEach((res, idx) => {
+      if (res.status === "fulfilled") {
+        if (res.value.items.length > 0) {
+          sourcesUsed.push(res.value.source);
+          for (const item of res.value.items) {
+            if (!dedup.has(item.url)) dedup.set(item.url, item);
+          }
+        }
+      } else {
+        const src = namedTasks[idx]?.source ?? "unknown";
+        recordSourceFailure(src, res.reason);
+      }
+    });
+
+    articles = Array.from(dedup.values()).sort(
+      (a, b) => Date.parse(b.published_at) - Date.parse(a.published_at)
+    );
+
+    if (articles.length > 0) {
+      aggregatedNewsCache = {
+        expiresAt: Date.now() + NEWS_CACHE_TTL_MS,
+        articles,
+        sourcesUsed,
+      };
+      void persistArticlesToSupabase(articles, env);
     }
   }
-
-  let articles = Array.from(dedup.values()).sort(
-    (a, b) => Date.parse(b.published_at) - Date.parse(a.published_at)
-  );
-
-  void persistArticlesToSupabase(articles, env);
 
   if (symbol && symbol.trim()) {
     const base = symbol.trim().toUpperCase().split("/")[0].split("-")[0];

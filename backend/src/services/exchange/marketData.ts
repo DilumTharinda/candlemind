@@ -121,7 +121,6 @@ export const FULL_MARKET_CATALOG: CatalogEntry[] = [
 
 const BINANCE_SPOT_ENDPOINTS = [
   "https://data-api.binance.vision",
-  "https://api.binance.us",
   "https://api.binance.com",
 ];
 
@@ -367,7 +366,7 @@ async function fetchCryptoCandles(
       `${apiPrefix}?symbol=${encodeURIComponent(binanceSymbol)}&interval=${encodeURIComponent(timeframe)}&limit=${limit}${endParam}`
     );
     if (Array.isArray(raw) && raw.length > 0) {
-      return raw.map((k) => {
+      const mapped = raw.map((k) => {
         const openTimeMs = Number(k[0]);
         return {
           timestamp: new Date(openTimeMs).toISOString(),
@@ -379,6 +378,23 @@ async function fetchCryptoCandles(
           volume: k[5],
         };
       });
+      // Reject stale/illiquid dead-feed responses where the latest 3 bars are all 0-volume flat ticks
+      const tail = mapped.slice(-3);
+      const isDeadFeed =
+        tail.length >= 3 &&
+        tail.every(
+          (c) =>
+            Number(c.volume) === 0 &&
+            c.open === c.high &&
+            c.high === c.low &&
+            c.low === c.close
+        );
+      if (!isDeadFeed) {
+        return mapped;
+      }
+      console.warn(
+        `Binance klines returned flat zero-volume tail for ${symbol}; falling back to KuCoin/OKX`
+      );
     }
   } catch (err) {
     console.warn("Binance klines failed, falling back to KuCoin/OKX:", err);
@@ -576,17 +592,206 @@ interface BinanceTicker24h {
   quoteVolume: string;
 }
 
+interface LiveCryptoCache {
+  fetchedAt: number;
+  spotMap: Map<string, BinanceTicker24h>;
+  futuresSet: Set<string>;
+}
+
+const LIVE_CRYPTO_CACHE_TTL_MS = 5 * 60 * 1000;
+let liveCryptoCache: LiveCryptoCache | null = null;
+
+async function getLiveCryptoUsdtCatalog(): Promise<LiveCryptoCache> {
+  if (
+    liveCryptoCache &&
+    Date.now() - liveCryptoCache.fetchedAt < LIVE_CRYPTO_CACHE_TTL_MS &&
+    liveCryptoCache.spotMap.size > 0
+  ) {
+    return liveCryptoCache;
+  }
+
+  const spotMap = new Map<string, BinanceTicker24h>();
+  const futuresSet = new Set<string>();
+
+  const [spotRes, futRes] = await Promise.allSettled([
+    fetchJsonWithFallback<BinanceTicker24h[]>(
+      BINANCE_SPOT_ENDPOINTS,
+      "/api/v3/ticker/24hr"
+    ),
+    fetchJsonWithFallback<BinanceTicker24h[]>(
+      BINANCE_FUTURES_ENDPOINTS,
+      "/fapi/v1/ticker/24hr"
+    ),
+  ]);
+
+  if (spotRes.status === "fulfilled" && Array.isArray(spotRes.value)) {
+    for (const t of spotRes.value) {
+      if (
+        typeof t.symbol === "string" &&
+        t.symbol.endsWith("USDT") &&
+        Number(t.lastPrice) > 0
+      ) {
+        spotMap.set(t.symbol.toUpperCase(), t);
+      }
+    }
+  } else {
+    // Fallback to KuCoin allTickers if Binance spot ticker list is unavailable
+    try {
+      const kc = await fetchJsonWithFallback<{
+        data?: {
+          ticker?: Array<{
+            symbol: string;
+            last: string;
+            changeRate: string;
+            volValue: string;
+          }>;
+        };
+      }>(["https://api.kucoin.com"], "/api/v1/market/allTickers");
+      for (const t of kc.data?.ticker ?? []) {
+        if (!t.symbol.endsWith("-USDT") || Number(t.last) <= 0) continue;
+        const flat = t.symbol.replace("-", "").toUpperCase();
+        spotMap.set(flat, {
+          symbol: flat,
+          lastPrice: t.last,
+          priceChangePercent: (Number(t.changeRate) * 100).toFixed(2),
+          quoteVolume: t.volValue,
+        });
+      }
+    } catch {
+      // ignore offline/sandbox errors
+    }
+  }
+
+  if (futRes.status === "fulfilled" && Array.isArray(futRes.value)) {
+    for (const t of futRes.value) {
+      if (
+        typeof t.symbol === "string" &&
+        t.symbol.endsWith("USDT") &&
+        Number(t.lastPrice) > 0
+      ) {
+        const sym = t.symbol.toUpperCase();
+        futuresSet.add(sym);
+        if (!spotMap.has(sym)) {
+          spotMap.set(sym, t);
+        }
+      }
+    }
+  }
+
+  if (spotMap.size > 0) {
+    liveCryptoCache = {
+      fetchedAt: Date.now(),
+      spotMap,
+      futuresSet,
+    };
+  }
+
+  return (
+    liveCryptoCache ?? {
+      fetchedAt: Date.now(),
+      spotMap,
+      futuresSet,
+    }
+  );
+}
+
+interface YahooSearchQuote {
+  symbol?: string;
+  shortname?: string;
+  longname?: string;
+  exchDisp?: string;
+  exchange?: string;
+  quoteType?: string;
+}
+
+function mapYahooQuoteTypeToMarket(
+  quoteType?: string,
+  symbol?: string
+): MarketCategory | null {
+  const qt = (quoteType ?? "").toUpperCase();
+  if (qt === "EQUITY") return "stocks";
+  if (qt === "ETF") return "etfs";
+  if (qt === "INDEX") {
+    if (symbol && /^\^(TNX|TYX|IRX|FVX)$/i.test(symbol)) return "bonds";
+    return "indices";
+  }
+  if (qt === "CURRENCY") return "forex";
+  if (qt === "FUTURE") return "commodities";
+  return null;
+}
+
+async function searchYahooSymbols(
+  query: string,
+  marketFilter: MarketCategory | "all"
+): Promise<SymbolInfoDto[]> {
+  const tradfiCategories: MarketCategory[] = [
+    "stocks",
+    "etfs",
+    "indices",
+    "forex",
+    "commodities",
+    "bonds",
+  ];
+  if (
+    marketFilter !== "all" &&
+    !tradfiCategories.includes(marketFilter)
+  ) {
+    return [];
+  }
+
+  try {
+    const res = await fetchJsonWithFallback<{ quotes?: YahooSearchQuote[] }>(
+      ["https://query1.finance.yahoo.com", "https://query2.finance.yahoo.com"],
+      `/v1/finance/search?q=${encodeURIComponent(query)}&quotesCount=15&newsCount=0`
+    );
+
+    const out: SymbolInfoDto[] = [];
+    for (const q of res.quotes ?? []) {
+      if (!q.symbol) continue;
+      const market = mapYahooQuoteTypeToMarket(q.quoteType, q.symbol);
+      if (!market) continue;
+      if (marketFilter !== "all" && market !== marketFilter) continue;
+
+      let displaySymbol = q.symbol;
+      let base = q.symbol;
+      let quote = "USD";
+      if (market === "forex" && /^[A-Z]{6}=X$/i.test(q.symbol)) {
+        base = q.symbol.slice(0, 3).toUpperCase();
+        quote = q.symbol.slice(3, 6).toUpperCase();
+        displaySymbol = `${base}/${quote}`;
+      }
+
+      out.push({
+        symbol: displaySymbol,
+        market,
+        exchange: q.exchDisp || q.exchange || market.toUpperCase(),
+        base,
+        quote,
+        name: q.longname || q.shortname || displaySymbol,
+        price: null,
+        change_24h_percent: null,
+        volume_24h: null,
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 export async function fetchSupportedSymbolsWithTickers(
   marketFilter: MarketCategory | "all" = "all",
   query?: string
 ): Promise<SymbolInfoDto[]> {
+  const trimmedQuery = query?.trim() ?? "";
+  const needle = trimmedQuery.toLowerCase();
+
   let items =
     marketFilter === "all"
       ? FULL_MARKET_CATALOG
       : FULL_MARKET_CATALOG.filter((item) => item.market === marketFilter);
 
-  if (query && query.trim().length > 0) {
-    const needle = query.trim().toLowerCase();
+  if (needle.length > 0) {
     items = items.filter(
       (item) =>
         item.symbol.toLowerCase().includes(needle) ||
@@ -596,10 +801,109 @@ export async function fetchSupportedSymbolsWithTickers(
     );
   }
 
-  const needsCryptoTickers = items.some((i) => isCryptoMarket(i.market));
+  const needsCryptoTickers =
+    items.some((i) => isCryptoMarket(i.market)) ||
+    (needle.length >= 2 &&
+      (marketFilter === "all" || isCryptoMarket(marketFilter)));
   const tickerMap = new Map<string, BinanceTicker24h>();
 
-  if (needsCryptoTickers) {
+  // Dynamic live search across all Binance Spot/Futures USDT pairs & Yahoo Finance TradFi symbols
+  const dynamicResults: SymbolInfoDto[] = [];
+
+  if (needle.length >= 2) {
+    const cleanNeedle = needle.replace(/\/usdt$/i, "").replace(/[^a-z0-9^=.-]/gi, "");
+    const cryptoAllowed =
+      marketFilter === "all" || isCryptoMarket(marketFilter);
+
+    const [liveCrypto, yahooMatches] = await Promise.all([
+      cryptoAllowed ? getLiveCryptoUsdtCatalog() : Promise.resolve(null),
+      searchYahooSymbols(trimmedQuery, marketFilter),
+    ]);
+
+    if (liveCrypto && cleanNeedle.length >= 2) {
+      const matchedPairs: Array<{
+        base: string;
+        flat: string;
+        ticker: BinanceTicker24h;
+        hasFutures: boolean;
+        exact: boolean;
+      }> = [];
+
+      for (const [flat, ticker] of liveCrypto.spotMap.entries()) {
+        if (!flat.endsWith("USDT") || flat.length <= 4) continue;
+        const base = flat.slice(0, -4);
+        const baseLower = base.toLowerCase();
+        const pairLower = `${baseLower}/usdt`;
+        if (
+          baseLower.includes(cleanNeedle) ||
+          pairLower.includes(needle) ||
+          flat.toLowerCase().includes(cleanNeedle)
+        ) {
+          matchedPairs.push({
+            base,
+            flat,
+            ticker,
+            hasFutures: liveCrypto.futuresSet.has(flat),
+            exact: baseLower === cleanNeedle,
+          });
+        }
+      }
+
+      matchedPairs.sort((a, b) => {
+        if (a.exact !== b.exact) return a.exact ? -1 : 1;
+        return Number(b.ticker.quoteVolume || 0) - Number(a.ticker.quoteVolume || 0);
+      });
+
+      for (const m of matchedPairs.slice(0, 12)) {
+        tickerMap.set(m.flat, m.ticker);
+        const sym = `${m.base}/USDT`;
+        if (marketFilter === "all" || marketFilter === "spot") {
+          dynamicResults.push({
+            symbol: sym,
+            market: "spot",
+            exchange: "Binance Spot",
+            base: m.base,
+            quote: "USDT",
+            name: `${m.base} / Tether Spot`,
+            price: m.ticker.lastPrice,
+            change_24h_percent: m.ticker.priceChangePercent,
+            volume_24h: m.ticker.quoteVolume,
+          });
+        }
+        if (
+          (marketFilter === "all" || marketFilter === "futures") &&
+          m.hasFutures
+        ) {
+          dynamicResults.push({
+            symbol: sym,
+            market: "futures",
+            exchange: "Binance Perp",
+            base: m.base,
+            quote: "USDT",
+            name: `${m.base} / Tether Perpetual Futures`,
+            price: m.ticker.lastPrice,
+            change_24h_percent: m.ticker.priceChangePercent,
+            volume_24h: m.ticker.quoteVolume,
+          });
+        }
+        if (marketFilter === "all" || marketFilter === "margin") {
+          dynamicResults.push({
+            symbol: sym,
+            market: "margin",
+            exchange: "Binance Margin",
+            base: m.base,
+            quote: "USDT",
+            name: `${m.base} / Tether Margin`,
+            price: m.ticker.lastPrice,
+            change_24h_percent: m.ticker.priceChangePercent,
+            volume_24h: m.ticker.quoteVolume,
+          });
+        }
+      }
+    }
+
+    dynamicResults.push(...yahooMatches);
+  } else if (needsCryptoTickers) {
     try {
       const uniqueCrypto = Array.from(
         new Set(
@@ -646,7 +950,7 @@ export async function fetchSupportedSymbolsWithTickers(
     }
   }
 
-  return items.map((item) => {
+  const staticMapped: SymbolInfoDto[] = items.map((item) => {
     const ticker = isCryptoMarket(item.market)
       ? tickerMap.get(toBinanceSymbol(item.symbol))
       : undefined;
@@ -662,4 +966,20 @@ export async function fetchSupportedSymbolsWithTickers(
       volume_24h: ticker?.quoteVolume ?? null,
     };
   });
+
+  if (dynamicResults.length === 0) {
+    return staticMapped;
+  }
+
+  // Merge static + live search results without duplicates (preferring entries with live price)
+  const seen = new Map<string, SymbolInfoDto>();
+  for (const entry of [...staticMapped, ...dynamicResults]) {
+    const key = `${entry.symbol.toUpperCase()}:${entry.market}`;
+    const existing = seen.get(key);
+    if (!existing || (!existing.price && entry.price)) {
+      seen.set(key, entry);
+    }
+  }
+
+  return Array.from(seen.values());
 }

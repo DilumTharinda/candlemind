@@ -1,9 +1,11 @@
+import type { MarketCategory } from "../../schemas/market";
+
 /**
- * Phase D — Versioned Engine Config, Honest Confidence Calibration & Model Health Guard.
+ * Versioned Engine Config, Honest Confidence Calibration, Model Health Guard & Position Sizing (Phases D & G).
  * Ensures displayed confidence is a conservative, empirically-shrinkable probability
- * rather than an inflated linear function of score.
+ * rather than an inflated linear function of score, and enforces institutional risk sizing.
  */
-export const ENGINE_VERSION = "v2.0-regime-calibrated";
+export const ENGINE_VERSION = "v3.0-institutional-smc-calibrated";
 
 export interface EngineWeights {
   version: string;
@@ -40,21 +42,41 @@ export interface ModelHealthStatus {
   recentSampleCount: number;
   recentWinRatePercent: number | null;
   recentAvgR: number | null;
+  consecutiveLosses?: number;
+  recentNetR?: number | null;
+  recommendedSizeMultiplier?: number;
   warning: string | null;
 }
 
 export interface CalibrationOutcomeSample {
   symbol: string;
   timeframe: string;
+  regime?: string | null;
   status: string;
   confidence: number;
   realizedR: number | null;
+  createdAt?: string;
+}
+
+export interface PositionSizingPlanDto {
+  defaultAccountEquityUsd: number;
+  riskPercentPerTrade: number;
+  effectiveRiskPercent: number;
+  sizeMultiplier: number;
+  riskAmountUsd: number;
+  stopDistancePercent: number;
+  positionUnits: number;
+  positionNotionalUsd: number;
+  suggestedMaxLeverage: number;
+  dailyLossCapR: number;
+  weeklyLossCapR: number;
+  summary: string;
 }
 
 /**
  * Converts a raw composite score (-100..+100) into a conservative calibrated probability
  * using Bayesian shrinkage toward the 50% base rate, optionally blended with actual
- * historical closed-trade outcomes for that symbol/timeframe when enough samples exist.
+ * historical closed-trade outcomes for that symbol/timeframe/regime when enough samples exist.
  */
 export function calibrateConfidence(params: {
   compositeScore: number;
@@ -63,6 +85,7 @@ export function calibrateConfidence(params: {
   mtfAligned: boolean;
   hasHighVolatility: boolean;
   hasVolumeConfirmation: boolean;
+  confidencePenalty?: number;
   historicalSamples?: CalibrationOutcomeSample[];
 }): {
   calibratedConfidence: number;
@@ -75,11 +98,15 @@ export function calibrateConfidence(params: {
     mtfAligned,
     hasHighVolatility,
     hasVolumeConfirmation,
+    confidencePenalty = 0,
     historicalSamples = [],
   } = params;
 
   if (direction === "no_trade") {
-    const neutralConf = Math.min(46, Math.max(20, Math.round(28 + Math.abs(compositeScore) * 0.35)));
+    const neutralConf = Math.min(
+      46,
+      Math.max(20, Math.round(28 + Math.abs(compositeScore) * 0.35))
+    );
     return {
       calibratedConfidence: neutralConf,
       priorNote: null,
@@ -99,23 +126,32 @@ export function calibrateConfidence(params: {
 
   if (hasHighVolatility) prob -= 5;
   if (regime === "ranging" || regime === "volatility_squeeze") prob -= 4;
+  if (confidencePenalty > 0) prob -= confidencePenalty;
 
   let priorNote: string | null = null;
 
-  // Empirical Bayesian shrinkage when closed outcomes exist (Phase D feedback loop)
+  // Empirical Bayesian shrinkage when closed outcomes exist (preferring matching market regime)
   const decided = historicalSamples.filter(
     (s) => s.status === "hit_tp" || s.status === "hit_sl"
   );
-  if (decided.length >= 5) {
-    const wins = decided.filter((s) => s.status === "hit_tp").length;
-    const empiricalWinRate = (wins / decided.length) * 100;
+  const regimeMatched = decided.filter((s) => s.regime && s.regime === regime);
+  const calibrationPool = regimeMatched.length >= 4 ? regimeMatched : decided;
+  const hasVerifiedHistory = calibrationPool.length >= 10;
+
+  if (calibrationPool.length >= 4 && (regimeMatched.length >= 4 || decided.length >= 5)) {
+    const wins = calibrationPool.filter((s) => s.status === "hit_tp").length;
+    const empiricalWinRate = (wins / calibrationPool.length) * 100;
     // Blend weight grows with sample size, capped at 45% so small samples don't overfit
-    const blendWeight = Math.min(0.45, decided.length / 40);
+    const blendWeight = Math.min(0.45, calibrationPool.length / 36);
     prob = prob * (1 - blendWeight) + empiricalWinRate * blendWeight;
-    priorNote = `Calibrated against ${decided.length} closed historical outcome(s) (${Math.round(empiricalWinRate)}% observed win rate).`;
+    priorNote = `Calibrated against ${calibrationPool.length} closed ${regimeMatched.length >= 4 ? `${regime.replace(/_/g, " ")} ` : ""}historical outcome(s) (${Math.round(empiricalWinRate)}% observed win rate).`;
+  } else {
+    priorNote = "Uncalibrated prior (fewer than 10 closed outcomes for this setup) — confidence capped at 64%.";
   }
 
-  const clamped = Math.round(Math.max(32, Math.min(78, prob)));
+  // Honest cap: never display >64% confidence without >=10 verified closed outcomes
+  const maxCeiling = hasVerifiedHistory ? 74 : 64;
+  const clamped = Math.round(Math.max(32, Math.min(maxCeiling, prob)));
   return {
     calibratedConfidence: clamped,
     priorNote,
@@ -123,7 +159,8 @@ export function calibrateConfidence(params: {
 }
 
 /**
- * Computes "model temperature / cold warning" guard from recent closed outcomes.
+ * Computes "model temperature / cold warning" & Streak / Drawdown Size Multiplier Guard (Phase G)
+ * from recent closed outcomes (ordered newest first).
  */
 export function assessModelHealth(
   recentClosed: CalibrationOutcomeSample[]
@@ -132,13 +169,34 @@ export function assessModelHealth(
     .filter((s) => s.status === "hit_tp" || s.status === "hit_sl")
     .slice(0, 12);
 
+  let consecutiveLosses = 0;
+  for (const s of decided) {
+    if (s.status === "hit_sl") consecutiveLosses += 1;
+    else break;
+  }
+
+  const recentWindowR = decided
+    .slice(0, 6)
+    .map((s) => (typeof s.realizedR === "number" && Number.isFinite(s.realizedR) ? s.realizedR : s.status === "hit_sl" ? -1 : 1.5));
+  const recentNetR =
+    recentWindowR.length > 0
+      ? Number(recentWindowR.reduce((a, b) => a + b, 0).toFixed(2))
+      : null;
+
   if (decided.length < 4) {
+    const sizeMult = consecutiveLosses >= 2 ? 0.5 : 1.0;
     return {
       status: "neutral",
       recentSampleCount: decided.length,
       recentWinRatePercent: null,
       recentAvgR: null,
-      warning: null,
+      consecutiveLosses,
+      recentNetR,
+      recommendedSizeMultiplier: sizeMult,
+      warning:
+        consecutiveLosses >= 2
+          ? `${consecutiveLosses} consecutive losses recorded — recommended risk size reduced to 0.5x until a winning setup closes.`
+          : null,
     };
   }
 
@@ -152,31 +210,124 @@ export function assessModelHealth(
       ? Number((rVals.reduce((a, b) => a + b, 0) / rVals.length).toFixed(2))
       : null;
 
-  if (winRate < 35 || (avgR !== null && avgR <= -0.35)) {
+  if (winRate < 35 || (avgR !== null && avgR <= -0.35) || consecutiveLosses >= 3) {
+    const severeCapHit =
+      (recentNetR !== null && recentNetR <= -3.0) || consecutiveLosses >= 4;
+    const mult = severeCapHit ? 0.25 : 0.5;
     return {
       status: "cold",
       recentSampleCount: decided.length,
       recentWinRatePercent: winRate,
       recentAvgR: avgR,
-      warning: `Model Cold Warning: recent ${decided.length} closed setups won ${winRate}%${avgR !== null ? ` (${avgR}R avg)` : ""}. Reduce position size or wait for cleaner trends.`,
+      consecutiveLosses,
+      recentNetR,
+      recommendedSizeMultiplier: mult,
+      warning: `Model Cold Warning: recent ${decided.length} closed setups won ${winRate}%${avgR !== null ? ` (${avgR}R avg)` : ""}${consecutiveLosses >= 2 ? `, ${consecutiveLosses} losses in a row` : ""}. Recommended position risk reduced to ${mult}x (3R daily loss cap guard).`,
     };
   }
 
-  if (winRate >= 55 && (avgR === null || avgR > 0.25)) {
+  if (winRate >= 55 && (avgR === null || avgR > 0.25) && consecutiveLosses < 2) {
     return {
       status: "warm",
       recentSampleCount: decided.length,
       recentWinRatePercent: winRate,
       recentAvgR: avgR,
+      consecutiveLosses,
+      recentNetR,
+      recommendedSizeMultiplier: 1.0,
       warning: null,
     };
   }
 
+  const mult = consecutiveLosses >= 2 ? 0.5 : 1.0;
   return {
     status: "neutral",
     recentSampleCount: decided.length,
     recentWinRatePercent: winRate,
     recentAvgR: avgR,
-    warning: null,
+    consecutiveLosses,
+    recentNetR,
+    recommendedSizeMultiplier: mult,
+    warning:
+      consecutiveLosses >= 2
+        ? `${consecutiveLosses} consecutive losses — position risk scaled to 0.5x to protect equity curve.`
+        : null,
+  };
+}
+
+/**
+ * Institutional Position-Size & Safe Leverage Calculator (Phase G).
+ * Computes exact unit size, USD notional, and capped safe leverage from 1R stop distance
+ * and applies any active cold-streak / drawdown size multiplier.
+ */
+export function computePositionSizingPlan(params: {
+  entryPrice: number;
+  stopLoss: number | null;
+  market: MarketCategory;
+  accountEquityUsd?: number;
+  riskPercent?: number;
+  sizeMultiplier?: number;
+}): PositionSizingPlanDto | null {
+  const {
+    entryPrice,
+    stopLoss,
+    market,
+    accountEquityUsd = 10000,
+    riskPercent = 1.0,
+    sizeMultiplier = 1.0,
+  } = params;
+
+  if (
+    stopLoss === null ||
+    !Number.isFinite(entryPrice) ||
+    !Number.isFinite(stopLoss) ||
+    entryPrice <= 0
+  ) {
+    return null;
+  }
+
+  const stopDistance = Math.abs(entryPrice - stopLoss);
+  if (stopDistance <= 0) return null;
+
+  const clampedMult = Math.max(0.25, Math.min(1.0, sizeMultiplier));
+  const clampedRiskPct = Math.max(0.25, Math.min(3.0, riskPercent));
+  const effectiveRiskPercent = Number((clampedRiskPct * clampedMult).toFixed(2));
+  const riskAmountUsd = Number(
+    ((accountEquityUsd * effectiveRiskPercent) / 100).toFixed(2)
+  );
+  const stopDistancePercent = Number(
+    ((stopDistance / entryPrice) * 100).toFixed(2)
+  );
+
+  const rawUnits = riskAmountUsd / stopDistance;
+  const positionUnits = Number(
+    rawUnits >= 100
+      ? rawUnits.toFixed(2)
+      : rawUnits >= 1
+        ? rawUnits.toFixed(4)
+        : rawUnits.toFixed(6)
+  );
+  const positionNotionalUsd = Number((rawUnits * entryPrice).toFixed(2));
+
+  const isLeveragedMarket =
+    market === "futures" || market === "margin" || market === "forex";
+  const rawLeverage = positionNotionalUsd / Math.max(1, accountEquityUsd);
+  const suggestedMaxLeverage = isLeveragedMarket
+    ? Math.min(5, Math.max(1, Math.ceil(rawLeverage)))
+    : 1;
+
+  return {
+    defaultAccountEquityUsd: accountEquityUsd,
+    riskPercentPerTrade: clampedRiskPct,
+    effectiveRiskPercent,
+    sizeMultiplier: clampedMult,
+    riskAmountUsd,
+    stopDistancePercent,
+    positionUnits,
+    positionNotionalUsd,
+    suggestedMaxLeverage,
+    dailyLossCapR: 3.0,
+    weeklyLossCapR: 6.0,
+    summary: `Risk ${effectiveRiskPercent}% ($${riskAmountUsd} on $${accountEquityUsd.toLocaleString("en-US")}) across ${stopDistancePercent}% stop → ${positionUnits} units ($${positionNotionalUsd.toLocaleString("en-US")} notional, max ${suggestedMaxLeverage}x leverage).`,
   };
 }

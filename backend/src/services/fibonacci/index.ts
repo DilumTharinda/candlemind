@@ -17,6 +17,11 @@ export interface FibonacciAnalysisReport {
     bottom: number;
     inGoldenPocket: boolean;
   };
+  oteZone: {
+    top: number;
+    bottom: number;
+    inOte: boolean;
+  };
 }
 
 function round(val: number, decimals = 6): number {
@@ -72,9 +77,14 @@ export function analyzeFibonacci(bars: OhlcvBar[]): FibonacciAnalysisReport | nu
 
   const gp618 = direction === "uptrend" ? high - diff * 0.618 : low + diff * 0.618;
   const gp650 = direction === "uptrend" ? high - diff * 0.65 : low + diff * 0.65;
+  const gp786 = direction === "uptrend" ? high - diff * 0.786 : low + diff * 0.786;
   const gpTop = round(Math.max(gp618, gp650));
   const gpBottom = round(Math.min(gp618, gp650));
   const inGoldenPocket = lastPrice >= gpBottom && lastPrice <= gpTop;
+
+  const oteTop = round(Math.max(gp618, gp786));
+  const oteBottom = round(Math.min(gp618, gp786));
+  const inOte = lastPrice >= oteBottom && lastPrice <= oteTop;
 
   return {
     direction,
@@ -86,6 +96,11 @@ export function analyzeFibonacci(bars: OhlcvBar[]): FibonacciAnalysisReport | nu
       top: gpTop,
       bottom: gpBottom,
       inGoldenPocket,
+    },
+    oteZone: {
+      top: oteTop,
+      bottom: oteBottom,
+      inOte,
     },
   };
 }

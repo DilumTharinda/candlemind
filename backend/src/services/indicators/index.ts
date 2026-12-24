@@ -113,6 +113,9 @@ export interface IndicatorSummaryReport {
     /** Phase B: De-duplicated orthogonal component scores (-100..+100) */
     trendScore: number;
     momentumScore: number;
+    revScore: number;
+    /** Signed stretch from EMA20 measured in ATR(14) multiples (+ = stretched above EMA20, - = below) */
+    ema20StretchAtr: number | null;
     volumeRatio: number;
     volumeConfirmed: boolean;
     scoringMode: "trend_following" | "mean_reversion" | "neutral_chop";
@@ -729,6 +732,11 @@ export function computeIndicatorSummary(bars: OhlcvBar[]): IndicatorSummaryRepor
   const sellVotes = allVotes.filter((v) => v === "sell").length;
   const neutralVotes = allVotes.filter((v) => v === "neutral").length;
 
+  const ema20StretchAtr =
+    ema20 !== null && atr14 !== null && atr14 > 0
+      ? round((last.close - ema20) / atr14, 2)
+      : null;
+
   return {
     lastPrice: round(last.close),
     ema: { ema9, ema20, ema50, ema200, cross },
@@ -788,6 +796,8 @@ export function computeIndicatorSummary(bars: OhlcvBar[]): IndicatorSummaryRepor
       oscillators: votesToRating(oscVotes),
       trendScore,
       momentumScore,
+      revScore,
+      ema20StretchAtr,
       volumeRatio,
       volumeConfirmed,
       scoringMode,

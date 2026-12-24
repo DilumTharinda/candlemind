@@ -106,6 +106,7 @@ export function evaluateCandlesAgainstPrediction(params: {
   timeframe: string;
   candles: OhlcvBar[];
   nowMs?: number;
+  moveStopToBreakEvenAtTp1?: boolean;
 }): CandleEvaluationResult {
   const {
     direction,
@@ -116,6 +117,7 @@ export function evaluateCandlesAgainstPrediction(params: {
     timeframe,
     candles,
     nowMs = Date.now(),
+    moveStopToBreakEvenAtTp1 = false,
   } = params;
 
   if (direction === "no_trade" || stop_loss === null || targets.length === 0) {
@@ -141,9 +143,23 @@ export function evaluateCandlesAgainstPrediction(params: {
   const highestTargetIndex =
     sortedTargets[sortedTargets.length - 1]?.target_index ?? 1;
 
-  // Consider bars opened at or after prediction creation
+  // Consider bars opened at or after prediction creation.
+  // Skip flat zero-volume dead-feed candles (e.g. illiquid mirror glitch) when real volume exists.
+  const hasRealVolume = candles.some((c) => Number(c.volume) > 0);
   const subsequent = candles
-    .filter((c) => c.time >= createdSec)
+    .filter((c) => {
+      if (c.time < createdSec) return false;
+      if (
+        hasRealVolume &&
+        Number(c.volume) === 0 &&
+        c.open === c.high &&
+        c.high === c.low &&
+        c.low === c.close
+      ) {
+        return false;
+      }
+      return true;
+    })
     .sort((a, b) => a.time - b.time);
 
   const hitMap = new Map<number, string>();
@@ -152,10 +168,29 @@ export function evaluateCandlesAgainstPrediction(params: {
 
   for (const bar of subsequent) {
     const barIso = new Date(bar.time * 1000).toISOString();
+    const activeStop =
+      moveStopToBreakEvenAtTp1 && tp1HitReward !== null
+        ? entry_price
+        : stop_loss;
     const slHit =
-      direction === "long" ? bar.low <= stop_loss : bar.high >= stop_loss;
+      direction === "long" ? bar.low <= activeStop : bar.high >= activeStop;
 
     if (slHit) {
+      if (moveStopToBreakEvenAtTp1 && tp1HitReward !== null) {
+        // 50% already scaled out at TP1 + remaining 50% closed at 0R break-even
+        return {
+          status: "hit_tp",
+          hitStopLoss: false,
+          highestTargetHit: highestHit,
+          closedPrice: entry_price,
+          realizedR: Number((0.5 * tp1HitReward).toFixed(2)),
+          closedAtIso: barIso,
+          hitTargets: Array.from(hitMap.entries()).map(
+            ([target_index, hit_at]) => ({ target_index, hit_at })
+          ),
+        };
+      }
+
       // Partial realized R if TP1 was already hit in an earlier bar (50% taken at TP1, 50% stopped)
       const realizedR =
         tp1HitReward !== null
@@ -617,6 +652,7 @@ export async function evaluateOpenPredictions(options: {
         created_at: row.created_at,
         timeframe: row.timeframe,
         candles,
+        moveStopToBreakEvenAtTp1: true,
       });
 
       // Mark any newly hit targets (gracefully skip if migration 0007 columns aren't applied yet)

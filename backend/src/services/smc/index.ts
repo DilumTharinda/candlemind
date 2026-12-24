@@ -36,8 +36,19 @@ export interface SupportResistanceZone {
 export interface LiquiditySweep {
   side: "buy_side" | "sell_side";
   level: number;
+  wickExtreme?: number;
+  hasDisplacement?: boolean;
   time: number;
   description: string;
+}
+
+export interface LiquidityPool {
+  kind: "EQH" | "EQL" | "PDH" | "PDL" | "PWH" | "PWL";
+  side: "buy_side" | "sell_side";
+  price: number;
+  touches: number;
+  swept: boolean;
+  label: string;
 }
 
 export type WyckoffPhase =
@@ -55,6 +66,20 @@ export interface SmcAnalysisReport {
   fairValueGaps: FairValueGapZone[];
   supportResistanceZones: SupportResistanceZone[];
   liquiditySweeps: LiquiditySweep[];
+  liquidityPools?: LiquidityPool[];
+  keySessionLevels?: {
+    pdh: number | null;
+    pdl: number | null;
+    pwh: number | null;
+    pwl: number | null;
+  };
+  dealingRange?: {
+    high: number;
+    low: number;
+    equilibrium: number;
+    positionPct: number;
+    zone: "discount" | "premium" | "equilibrium";
+  };
 }
 
 function round(val: number, decimals = 6): number {
@@ -92,6 +117,64 @@ function detectSwings(bars: OhlcvBar[], wing = 3): SwingPoint[] {
   return swings;
 }
 
+function computePrevDayWeekLevels(bars: OhlcvBar[]): {
+  pdh: number | null;
+  pdl: number | null;
+  pwh: number | null;
+  pwl: number | null;
+} {
+  if (bars.length < 4) {
+    return { pdh: null, pdl: null, pwh: null, pwl: null };
+  }
+  const DAY_SEC = 86400;
+  const WEEK_SEC = 7 * 86400;
+  const lastTime = bars[bars.length - 1].time;
+  const currentDayId = Math.floor(lastTime / DAY_SEC);
+  // Unix epoch 1970-01-01 was Thursday; offset by 3 days so weeks start Monday 00:00 UTC
+  const weekIdOf = (t: number) => Math.floor((t + 3 * DAY_SEC) / WEEK_SEC);
+  const currentWeekId = weekIdOf(lastTime);
+
+  // Find most recent completed day bucket prior to currentDayId
+  let prevDayId: number | null = null;
+  let prevWeekId: number | null = null;
+  for (let i = bars.length - 1; i >= 0; i--) {
+    const dId = Math.floor(bars[i].time / DAY_SEC);
+    if (dId < currentDayId && prevDayId === null) {
+      prevDayId = dId;
+    }
+    const wId = weekIdOf(bars[i].time);
+    if (wId < currentWeekId && prevWeekId === null) {
+      prevWeekId = wId;
+    }
+    if (prevDayId !== null && prevWeekId !== null) break;
+  }
+
+  let pdh: number | null = null;
+  let pdl: number | null = null;
+  let pwh: number | null = null;
+  let pwl: number | null = null;
+
+  for (const b of bars) {
+    const dId = Math.floor(b.time / DAY_SEC);
+    const wId = weekIdOf(b.time);
+    if (prevDayId !== null && dId === prevDayId) {
+      pdh = pdh === null ? b.high : Math.max(pdh, b.high);
+      pdl = pdl === null ? b.low : Math.min(pdl, b.low);
+    }
+    if (prevWeekId !== null && wId === prevWeekId) {
+      pwh = pwh === null ? b.high : Math.max(pwh, b.high);
+      pwl = pwl === null ? b.low : Math.min(pwl, b.low);
+    }
+  }
+
+  return {
+    pdh: pdh !== null ? round(pdh) : null,
+    pdl: pdl !== null ? round(pdl) : null,
+    pwh: pwh !== null ? round(pwh) : null,
+    pwl: pwl !== null ? round(pwl) : null,
+  };
+}
+
 export function analyzeSmc(bars: OhlcvBar[]): SmcAnalysisReport {
   const recent = bars.slice(-150);
   if (recent.length < 20) {
@@ -104,6 +187,8 @@ export function analyzeSmc(bars: OhlcvBar[]): SmcAnalysisReport {
       fairValueGaps: [],
       supportResistanceZones: [],
       liquiditySweeps: [],
+      liquidityPools: [],
+      keySessionLevels: { pdh: null, pdl: null, pwh: null, pwl: null },
     };
   }
 
@@ -298,41 +383,184 @@ export function analyzeSmc(bars: OhlcvBar[]): SmcAnalysisReport {
     .sort((a, b) => b.touches - a.touches)
     .slice(0, 6);
 
-  // 4. Liquidity Sweeps (recent 10 bars wicking past prior swing & closing back inside)
+  // 4. Institutional Liquidity Pools: Equal Highs (EQH), Equal Lows (EQL), PDH/PDL, PWH/PWL
+  const eqTolerance = Math.max(atr * 0.28, last.close * 0.0022);
+  const liquidityPools: LiquidityPool[] = [];
+
+  const eqhGroups: Array<{ prices: number[]; lastIdx: number }> = [];
+  for (const sh of swingHighs) {
+    const g = eqhGroups.find(
+      (x) =>
+        Math.abs(
+          x.prices.reduce((a, b) => a + b, 0) / x.prices.length - sh.price
+        ) <= eqTolerance
+    );
+    if (g) {
+      g.prices.push(sh.price);
+      g.lastIdx = Math.max(g.lastIdx, sh.index);
+    } else {
+      eqhGroups.push({ prices: [sh.price], lastIdx: sh.index });
+    }
+  }
+  for (const g of eqhGroups) {
+    if (g.prices.length < 2) continue;
+    const level = round(Math.max(...g.prices));
+    const swept = recent
+      .slice(g.lastIdx + 1)
+      .some((b) => b.close > level + eqTolerance * 0.4);
+    if (!swept && level > last.close) {
+      liquidityPools.push({
+        kind: "EQH",
+        side: "buy_side",
+        price: level,
+        touches: g.prices.length,
+        swept: false,
+        label: `Equal Highs (${g.prices.length}x BSL)`,
+      });
+    }
+  }
+
+  const eqlGroups: Array<{ prices: number[]; lastIdx: number }> = [];
+  for (const sl of swingLows) {
+    const g = eqlGroups.find(
+      (x) =>
+        Math.abs(
+          x.prices.reduce((a, b) => a + b, 0) / x.prices.length - sl.price
+        ) <= eqTolerance
+    );
+    if (g) {
+      g.prices.push(sl.price);
+      g.lastIdx = Math.max(g.lastIdx, sl.index);
+    } else {
+      eqlGroups.push({ prices: [sl.price], lastIdx: sl.index });
+    }
+  }
+  for (const g of eqlGroups) {
+    if (g.prices.length < 2) continue;
+    const level = round(Math.min(...g.prices));
+    const swept = recent
+      .slice(g.lastIdx + 1)
+      .some((b) => b.close < level - eqTolerance * 0.4);
+    if (!swept && level < last.close) {
+      liquidityPools.push({
+        kind: "EQL",
+        side: "sell_side",
+        price: level,
+        touches: g.prices.length,
+        swept: false,
+        label: `Equal Lows (${g.prices.length}x SSL)`,
+      });
+    }
+  }
+
+  const keySessionLevels = computePrevDayWeekLevels(bars);
+  if (keySessionLevels.pdh !== null && keySessionLevels.pdh > last.close) {
+    liquidityPools.push({
+      kind: "PDH",
+      side: "buy_side",
+      price: keySessionLevels.pdh,
+      touches: 1,
+      swept: false,
+      label: "Previous Day High (PDH)",
+    });
+  }
+  if (keySessionLevels.pdl !== null && keySessionLevels.pdl < last.close) {
+    liquidityPools.push({
+      kind: "PDL",
+      side: "sell_side",
+      price: keySessionLevels.pdl,
+      touches: 1,
+      swept: false,
+      label: "Previous Day Low (PDL)",
+    });
+  }
+  if (keySessionLevels.pwh !== null && keySessionLevels.pwh > last.close) {
+    liquidityPools.push({
+      kind: "PWH",
+      side: "buy_side",
+      price: keySessionLevels.pwh,
+      touches: 1,
+      swept: false,
+      label: "Previous Week High (PWH)",
+    });
+  }
+  if (keySessionLevels.pwl !== null && keySessionLevels.pwl < last.close) {
+    liquidityPools.push({
+      kind: "PWL",
+      side: "sell_side",
+      price: keySessionLevels.pwl,
+      touches: 1,
+      swept: false,
+      label: "Previous Week Low (PWL)",
+    });
+  }
+
+  // 5. Liquidity Sweeps + Displacement Confirmation (recent 10 bars)
+  const avgBody =
+    recent
+      .slice(-25)
+      .reduce((s, b) => s + Math.abs(b.close - b.open), 0) /
+      Math.min(25, recent.length) || atr * 0.4;
   const liquiditySweeps: LiquiditySweep[] = [];
   const priorHigh =
-    swingHighs.length >= 2 ? swingHighs[swingHighs.length - 2] : null;
+    swingHighs.length >= 2
+      ? swingHighs[swingHighs.length - 2]
+      : swingHighs[0] ?? null;
   const priorLow =
-    swingLows.length >= 2 ? swingLows[swingLows.length - 2] : null;
+    swingLows.length >= 2
+      ? swingLows[swingLows.length - 2]
+      : swingLows[0] ?? null;
 
-  for (const bar of recent.slice(-8)) {
-    if (priorHigh && bar.high > priorHigh.price && bar.close < priorHigh.price) {
+  const sweepStartIdx = Math.max(0, recent.length - 10);
+  for (let idx = sweepStartIdx; idx < recent.length; idx++) {
+    const bar = recent[idx];
+    const refHigh = priorHigh?.price ?? keySessionLevels.pdh;
+    if (refHigh && bar.high > refHigh && bar.close < refHigh) {
+      const displaced = recent
+        .slice(idx)
+        .some((b) => b.open - b.close >= avgBody * 1.15);
       liquiditySweeps.push({
         side: "buy_side",
-        level: round(priorHigh.price),
+        level: round(refHigh),
+        wickExtreme: round(bar.high),
+        hasDisplacement: displaced,
         time: bar.time,
-        description: `Wick swept buy-side liquidity above ${priorHigh.price.toFixed(2)} and closed back below.`,
+        description: `Wick swept buy-side liquidity above ${refHigh.toFixed(2)} (high ${bar.high.toFixed(2)}) and rejected lower${displaced ? " with bearish displacement" : ""}.`,
       });
       break;
     }
   }
-  for (const bar of recent.slice(-8)) {
-    if (priorLow && bar.low < priorLow.price && bar.close > priorLow.price) {
+  for (let idx = sweepStartIdx; idx < recent.length; idx++) {
+    const bar = recent[idx];
+    const refLow = priorLow?.price ?? keySessionLevels.pdl;
+    if (refLow && bar.low < refLow && bar.close > refLow) {
+      const displaced = recent
+        .slice(idx)
+        .some((b) => b.close - b.open >= avgBody * 1.15);
       liquiditySweeps.push({
         side: "sell_side",
-        level: round(priorLow.price),
+        level: round(refLow),
+        wickExtreme: round(bar.low),
+        hasDisplacement: displaced,
         time: bar.time,
-        description: `Wick swept sell-side liquidity below ${priorLow.price.toFixed(2)} and reclaimed higher.`,
+        description: `Wick swept sell-side liquidity below ${refLow.toFixed(2)} (low ${bar.low.toFixed(2)}) and reclaimed higher${displaced ? " with bullish displacement" : ""}.`,
       });
       break;
     }
   }
 
-  // 5. Wyckoff Phase Classifier
+  // 6. Dealing Range (Premium / Discount Equilibrium) & Wyckoff Phase
   const hiAll = Math.max(...recent.map((b) => b.high));
   const loAll = Math.min(...recent.map((b) => b.low));
   const posInRange =
     hiAll > loAll ? (last.close - loAll) / (hiAll - loAll) : 0.5;
+  const equilibrium = round((hiAll + loAll) / 2);
+  const dealingZone: "discount" | "premium" | "equilibrium" =
+    posInRange <= 0.45
+      ? "discount"
+      : posInRange >= 0.55
+        ? "premium"
+        : "equilibrium";
 
   let wyckoffPhase: WyckoffPhase;
   if (currentTrend === "bullish" && posInRange > 0.45) {
@@ -346,12 +574,8 @@ export function analyzeSmc(bars: OhlcvBar[]): SmcAnalysisReport {
   }
 
   // Keep most relevant active/recent zones
-  const activeObs = orderBlocks
-    .filter((o) => !o.mitigated)
-    .slice(-4);
-  const activeFvgs = fairValueGaps
-    .filter((f) => !f.filled)
-    .slice(-4);
+  const activeObs = orderBlocks.filter((o) => !o.mitigated).slice(-4);
+  const activeFvgs = fairValueGaps.filter((f) => !f.filled).slice(-4);
 
   return {
     marketStructure: currentTrend,
@@ -362,5 +586,14 @@ export function analyzeSmc(bars: OhlcvBar[]): SmcAnalysisReport {
     fairValueGaps: activeFvgs.length > 0 ? activeFvgs : fairValueGaps.slice(-3),
     supportResistanceZones,
     liquiditySweeps,
+    liquidityPools: liquidityPools.slice(0, 8),
+    keySessionLevels,
+    dealingRange: {
+      high: round(hiAll),
+      low: round(loAll),
+      equilibrium,
+      positionPct: Math.round(posInRange * 100),
+      zone: dealingZone,
+    },
   };
 }

@@ -13,18 +13,41 @@ export interface OrderBookSummaryDto {
   bidVolumeUsd: number;
   askVolumeUsd: number;
   bidRatioPercent: number;
+  /** Anti-spoof smoothed bid ratio after capping single outlier whale walls & blending recent snapshots */
+  smoothedBidRatioPercent?: number;
+  spoofWallFiltered?: boolean;
+  dataQuality?: "measured";
   imbalance: "buy_pressure" | "sell_pressure" | "balanced";
   topBidWall: { price: number; sizeUsd: number } | null;
   topAskWall: { price: number; sizeUsd: number } | null;
 }
+
+export type OiPriceRegime =
+  | "new_longs_entering"
+  | "new_shorts_building"
+  | "short_covering_squeeze"
+  | "long_liquidation_flush"
+  | "neutral_positioning";
+
+export type FundingExtremeState =
+  | "crowded_longs_squeeze_risk"
+  | "crowded_shorts_squeeze_fuel"
+  | "normal";
 
 export interface DerivativesMetricsDto {
   symbol: string;
   exchange: string;
   fundingRatePercent: number | null;
   fundingBias: "longs_paying" | "shorts_paying" | "neutral";
+  fundingExtreme?: FundingExtremeState;
   openInterestUsd: number | null;
+  oiChange4hPercent?: number | null;
+  oiChange24hPercent?: number | null;
+  priceChange24hPercent?: number | null;
+  oiPriceRegime?: OiPriceRegime;
+  longShortAccountRatio?: number | null;
   markPrice: number | null;
+  dataQuality?: "measured";
 }
 
 export interface FearGreedDto {
@@ -156,6 +179,56 @@ export async function fetchOrderBookSummary(
   return null;
 }
 
+// Rolling 15-minute order-book ratio cache per symbol to filter transient spoofed walls
+const rollingBookHistory = new Map<
+  string,
+  Array<{ ts: number; ratio: number }>
+>();
+
+export function classifyOiPriceRegime(
+  oiChangePct: number | null | undefined,
+  priceChangePct: number | null | undefined
+): OiPriceRegime {
+  if (
+    oiChangePct === null ||
+    oiChangePct === undefined ||
+    priceChangePct === null ||
+    priceChangePct === undefined ||
+    !Number.isFinite(oiChangePct) ||
+    !Number.isFinite(priceChangePct)
+  ) {
+    return "neutral_positioning";
+  }
+  if (oiChangePct >= 1.5 && priceChangePct >= 0.5) {
+    return "new_longs_entering";
+  }
+  if (oiChangePct >= 1.5 && priceChangePct <= -0.5) {
+    return "new_shorts_building";
+  }
+  if (oiChangePct <= -1.5 && priceChangePct >= 0.5) {
+    return "short_covering_squeeze";
+  }
+  if (oiChangePct <= -1.5 && priceChangePct <= -0.5) {
+    return "long_liquidation_flush";
+  }
+  return "neutral_positioning";
+}
+
+export function classifyFundingExtreme(
+  fundingRatePercent: number | null | undefined
+): FundingExtremeState {
+  if (
+    fundingRatePercent === null ||
+    fundingRatePercent === undefined ||
+    !Number.isFinite(fundingRatePercent)
+  ) {
+    return "normal";
+  }
+  if (fundingRatePercent >= 0.035) return "crowded_longs_squeeze_risk";
+  if (fundingRatePercent <= -0.025) return "crowded_shorts_squeeze_fuel";
+  return "normal";
+}
+
 function summarizeBook(
   symbol: string,
   exchange: string,
@@ -167,22 +240,26 @@ function summarizeBook(
   const spreadPercent =
     bestBid > 0 ? round(((bestAsk - bestBid) / bestBid) * 100, 4) : 0;
 
+  const bidLevels: number[] = [];
   let bidVolUsd = 0;
   let topBidWall: { price: number; sizeUsd: number } | null = null;
   for (const [pStr, sStr] of bids) {
     const p = Number(pStr);
     const usd = p * Number(sStr);
+    bidLevels.push(usd);
     bidVolUsd += usd;
     if (!topBidWall || usd > topBidWall.sizeUsd) {
       topBidWall = { price: round(p, 4), sizeUsd: Math.round(usd) };
     }
   }
 
+  const askLevels: number[] = [];
   let askVolUsd = 0;
   let topAskWall: { price: number; sizeUsd: number } | null = null;
   for (const [pStr, sStr] of asks) {
     const p = Number(pStr);
     const usd = p * Number(sStr);
+    askLevels.push(usd);
     askVolUsd += usd;
     if (!topAskWall || usd > topAskWall.sizeUsd) {
       topAskWall = { price: round(p, 4), sizeUsd: Math.round(usd) };
@@ -191,10 +268,46 @@ function summarizeBook(
 
   const total = bidVolUsd + askVolUsd || 1;
   const bidRatioPercent = round((bidVolUsd / total) * 100, 1);
+
+  // Anti-spoof filter: cap any single resting order level that exceeds 35% of its side's total visible book
+  const bidCap = Math.max(1, bidVolUsd * 0.35);
+  const askCap = Math.max(1, askVolUsd * 0.35);
+  let spoofWallFiltered = false;
+  const filteredBidVol = bidLevels.reduce((s, v) => {
+    if (v > bidCap && bidLevels.length >= 5) {
+      spoofWallFiltered = true;
+      return s + bidCap;
+    }
+    return s + v;
+  }, 0);
+  const filteredAskVol = askLevels.reduce((s, v) => {
+    if (v > askCap && askLevels.length >= 5) {
+      spoofWallFiltered = true;
+      return s + askCap;
+    }
+    return s + v;
+  }, 0);
+  const instantFilteredRatio =
+    ((filteredBidVol || 1) / ((filteredBidVol + filteredAskVol) || 2)) * 100;
+
+  // Smooth with rolling 15-minute memory buffer so 1-second flashes don't whipsaw imbalance
+  const key = symbol.toUpperCase();
+  const now = Date.now();
+  const prev = (rollingBookHistory.get(key) ?? []).filter(
+    (x) => now - x.ts <= 15 * 60 * 1000
+  );
+  prev.push({ ts: now, ratio: instantFilteredRatio });
+  const trimmed = prev.slice(-4);
+  rollingBookHistory.set(key, trimmed);
+  const smoothedBidRatioPercent = round(
+    trimmed.reduce((s, x) => s + x.ratio, 0) / trimmed.length,
+    1
+  );
+
   const imbalance: OrderBookSummaryDto["imbalance"] =
-    bidRatioPercent >= 56
+    smoothedBidRatioPercent >= 56
       ? "buy_pressure"
-      : bidRatioPercent <= 44
+      : smoothedBidRatioPercent <= 44
         ? "sell_pressure"
         : "balanced";
 
@@ -207,6 +320,9 @@ function summarizeBook(
     bidVolumeUsd: Math.round(bidVolUsd),
     askVolumeUsd: Math.round(askVolUsd),
     bidRatioPercent,
+    smoothedBidRatioPercent,
+    spoofWallFiltered,
+    dataQuality: "measured",
     imbalance,
     topBidWall,
     topAskWall,
@@ -217,23 +333,33 @@ export async function fetchDerivativesMetrics(
   symbol: string
 ): Promise<DerivativesMetricsDto | null> {
   const dash = toDash(symbol);
+  const baseCcy = dash.split("-")[0] || "BTC";
   const swapInst = `${dash}-SWAP`;
 
   try {
-    const [fundRes, oiRes, tickerRes] = await Promise.allSettled([
-      fetch(
-        `https://www.okx.com/api/v5/public/funding-rate?instId=${encodeURIComponent(swapInst)}`,
-        { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } }
-      ),
-      fetch(
-        `https://www.okx.com/api/v5/public/open-interest?instType=SWAP&instId=${encodeURIComponent(swapInst)}`,
-        { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } }
-      ),
-      fetch(
-        `https://www.okx.com/api/v5/market/ticker?instId=${encodeURIComponent(swapInst)}`,
-        { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } }
-      ),
-    ]);
+    const [fundRes, oiRes, tickerRes, oiHistRes, lsRatioRes] =
+      await Promise.allSettled([
+        fetch(
+          `https://www.okx.com/api/v5/public/funding-rate?instId=${encodeURIComponent(swapInst)}`,
+          { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } }
+        ),
+        fetch(
+          `https://www.okx.com/api/v5/public/open-interest?instType=SWAP&instId=${encodeURIComponent(swapInst)}`,
+          { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } }
+        ),
+        fetch(
+          `https://www.okx.com/api/v5/market/ticker?instId=${encodeURIComponent(swapInst)}`,
+          { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } }
+        ),
+        fetch(
+          `https://www.okx.com/api/v5/rubik/stat/contracts/open-interest-volume?ccy=${encodeURIComponent(baseCcy)}&period=1H`,
+          { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } }
+        ),
+        fetch(
+          `https://www.okx.com/api/v5/rubik/stat/contracts/long-short-account-ratio?ccy=${encodeURIComponent(baseCcy)}&period=1H`,
+          { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } }
+        ),
+      ]);
 
     let fundingRatePercent: number | null = null;
     if (fundRes.status === "fulfilled" && fundRes.value.ok) {
@@ -245,12 +371,19 @@ export async function fetchDerivativesMetrics(
     }
 
     let markPrice: number | null = null;
+    let priceChange24hPercent: number | null = null;
     if (tickerRes.status === "fulfilled" && tickerRes.value.ok) {
       const tJson = (await tickerRes.value.json()) as {
-        data?: Array<{ last?: string }>;
+        data?: Array<{ last?: string; open24h?: string }>;
       };
       const p = Number(tJson.data?.[0]?.last);
-      if (!Number.isNaN(p) && p > 0) markPrice = round(p, 4);
+      const o24 = Number(tJson.data?.[0]?.open24h);
+      if (!Number.isNaN(p) && p > 0) {
+        markPrice = round(p, 4);
+        if (!Number.isNaN(o24) && o24 > 0) {
+          priceChange24hPercent = round(((p - o24) / o24) * 100, 2);
+        }
+      }
     }
 
     let openInterestUsd: number | null = null;
@@ -269,6 +402,38 @@ export async function fetchDerivativesMetrics(
       }
     }
 
+    let oiChange4hPercent: number | null = null;
+    let oiChange24hPercent: number | null = null;
+    if (oiHistRes.status === "fulfilled" && oiHistRes.value.ok) {
+      const hJson = (await oiHistRes.value.json()) as {
+        data?: Array<[string, string, string]>;
+      };
+      const rows = hJson.data ?? [];
+      if (rows.length >= 5) {
+        // OKX rubik returns newest first: [ts, oiUsd, volUsd]
+        const newestOi = Number(rows[0]?.[1]);
+        const oi4hAgo = Number(rows[Math.min(4, rows.length - 1)]?.[1]);
+        const oi24hAgo = Number(rows[Math.min(24, rows.length - 1)]?.[1]);
+        if (newestOi > 0 && oi4hAgo > 0) {
+          oiChange4hPercent = round(((newestOi - oi4hAgo) / oi4hAgo) * 100, 2);
+        }
+        if (newestOi > 0 && oi24hAgo > 0) {
+          oiChange24hPercent = round(((newestOi - oi24hAgo) / oi24hAgo) * 100, 2);
+        }
+      }
+    }
+
+    let longShortAccountRatio: number | null = null;
+    if (lsRatioRes.status === "fulfilled" && lsRatioRes.value.ok) {
+      const lsJson = (await lsRatioRes.value.json()) as {
+        data?: Array<[string, string]>;
+      };
+      const latestRatio = Number(lsJson.data?.[0]?.[1]);
+      if (!Number.isNaN(latestRatio) && latestRatio > 0) {
+        longShortAccountRatio = round(latestRatio, 2);
+      }
+    }
+
     const fundingBias: DerivativesMetricsDto["fundingBias"] =
       fundingRatePercent === null
         ? "neutral"
@@ -277,15 +442,31 @@ export async function fetchDerivativesMetrics(
           : fundingRatePercent <= -0.005
             ? "shorts_paying"
             : "neutral";
+    const fundingExtreme = classifyFundingExtreme(fundingRatePercent);
+    const oiPriceRegime = classifyOiPriceRegime(
+      oiChange24hPercent ?? oiChange4hPercent,
+      priceChange24hPercent
+    );
 
-    if (fundingRatePercent !== null || openInterestUsd !== null || markPrice !== null) {
+    if (
+      fundingRatePercent !== null ||
+      openInterestUsd !== null ||
+      markPrice !== null
+    ) {
       return {
         symbol,
         exchange: "OKX Perp",
         fundingRatePercent,
         fundingBias,
+        fundingExtreme,
         openInterestUsd,
+        oiChange4hPercent,
+        oiChange24hPercent,
+        priceChange24hPercent,
+        oiPriceRegime,
+        longShortAccountRatio,
         markPrice,
+        dataQuality: "measured",
       };
     }
   } catch {

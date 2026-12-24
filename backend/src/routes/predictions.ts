@@ -8,6 +8,7 @@ import {
   type MarketCategory,
   type Timeframe,
 } from "../schemas/market";
+import { SUPPORTED_AI_MODEL_IDS } from "../services/ai/gemini";
 import { runLiveBacktestForSymbol } from "../services/ai/backtest";
 import {
   evaluateOpenPredictions,
@@ -34,6 +35,7 @@ const AnalyzePredictionSchema = z.object({
   market: z.enum(MARKET_CATEGORIES).default("spot"),
   timeframe: z.enum(SUPPORTED_TIMEFRAMES).default("1h"),
   minRiskReward: z.coerce.number().min(1).max(5).optional(),
+  model: z.enum(SUPPORTED_AI_MODEL_IDS).optional(),
   forceRefresh: z.boolean().optional(),
 });
 
@@ -43,6 +45,7 @@ const ChatPredictionSchema = z.object({
   timeframe: z.enum(SUPPORTED_TIMEFRAMES).default("1h"),
   message: z.string().trim().min(1).max(1200),
   minRiskReward: z.coerce.number().min(1).max(5).optional(),
+  model: z.enum(SUPPORTED_AI_MODEL_IDS).optional(),
   history: z
     .array(
       z.object({
@@ -58,6 +61,7 @@ const ChatPredictionSchema = z.object({
 const SavedChatMessageSchema = z.object({
   message: z.string().trim().min(1).max(1200),
   minRiskReward: z.coerce.number().min(1).max(5).optional(),
+  model: z.enum(SUPPORTED_AI_MODEL_IDS).optional(),
 });
 
 const WhyNotSchema = z.object({
@@ -131,7 +135,7 @@ predictionsRoute.post("/analyze", async (c) => {
       market: parsed.data.market as MarketCategory,
       timeframe: parsed.data.timeframe as Timeframe,
       minRiskReward: parsed.data.minRiskReward ?? prefs.defaultMinRr,
-      preferredModel: prefs.preferredModel,
+      preferredModel: parsed.data.model ?? prefs.preferredModel,
       forceRefresh: parsed.data.forceRefresh ?? false,
       env: c.env,
     });
@@ -206,7 +210,7 @@ predictionsRoute.post("/chat", async (c) => {
       message: parsed.data.message,
       history: parsed.data.history,
       minRiskReward: parsed.data.minRiskReward ?? prefs.defaultMinRr,
-      preferredModel: prefs.preferredModel,
+      preferredModel: parsed.data.model ?? prefs.preferredModel,
       activePrediction:
         (parsed.data.activePrediction as PredictionDto | null | undefined) ??
         null,
@@ -477,7 +481,7 @@ predictionsRoute.post("/:id/chat", async (c) => {
       predictionId: id,
       message: parsed.data.message,
       minRiskReward: parsed.data.minRiskReward ?? prefs.defaultMinRr,
-      preferredModel: prefs.preferredModel,
+      preferredModel: parsed.data.model ?? prefs.preferredModel,
       env: c.env,
     });
     return c.json(result, 200);

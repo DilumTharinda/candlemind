@@ -2,7 +2,10 @@ import { Hono } from "hono";
 
 import { type AuthVariables, requireAuth } from "../middleware/auth";
 import { UpdateUserSettingsSchema, type UserProfile } from "../schemas/auth";
-import { AI_MODEL_CATALOG, DEFAULT_GEMINI_MODEL } from "../services/ai/gemini";
+import {
+  AI_MODEL_CATALOG,
+  normalizeGeminiModelId,
+} from "../services/ai/gemini";
 import {
   createAuthRepository,
   type UserRecord,
@@ -23,7 +26,7 @@ function toUserProfile(user: UserRecord): UserProfile {
     is_verified: user.is_verified,
     two_factor_enabled: user.two_factor_enabled,
     two_factor_method: user.two_factor_method,
-    preferred_ai_model: user.preferred_ai_model || DEFAULT_GEMINI_MODEL,
+    preferred_ai_model: normalizeGeminiModelId(user.preferred_ai_model),
     default_min_rr:
       Number.isFinite(parsedMinRr) && parsedMinRr >= 1 ? parsedMinRr : 1.5,
     available_models: AI_MODEL_CATALOG,

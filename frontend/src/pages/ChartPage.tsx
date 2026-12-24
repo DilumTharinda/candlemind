@@ -652,10 +652,12 @@ export function ChartPage() {
     fetchUserPredictions(accessToken, 20)
       .then((res) => {
         setPredictionHistory(res.predictions);
-        if (requestedPredId && (!activePrediction || activePrediction.id !== requestedPredId)) {
+        if (requestedPredId) {
           const match = res.predictions.find((p) => p.id === requestedPredId);
           if (match) {
-            setActivePrediction(match);
+            setActivePrediction((prev) =>
+              prev?.id === requestedPredId ? prev : match
+            );
             setShowPredictionOverlay(true);
             if (match.timeframe) setTimeframe(match.timeframe);
           }
@@ -733,7 +735,7 @@ export function ChartPage() {
         setActiveOscillators(["rsi"]);
       }
     }
-  }, [activeSymbol]);
+  }, [activeSymbol, searchParams]);
 
   // Clear stale errors when switching timeframe on the same symbol
   useEffect(() => {

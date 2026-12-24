@@ -122,12 +122,12 @@ import type {
   SmcOrderBlockDto,
 } from "../../lib/api";
 import type { LiveCandleTick } from "../../lib/exchangeWs";
+import { AiPredictionOverlay } from "./AiPredictionOverlay";
 import {
-  AiPredictionOverlay,
   findPredictionAnchorIndex,
   resolveEffectiveTargets,
   type PredictionOverlayData,
-} from "./AiPredictionOverlay";
+} from "./predictionOverlayUtils";
 import {
   type ChartDrawing,
   type CoordinateConverter,

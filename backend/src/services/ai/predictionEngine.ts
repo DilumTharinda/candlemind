@@ -1649,7 +1649,8 @@ export async function generateGroundedPrediction(options: {
       UNIFIED_CANDLE_LIMIT,
       market
     );
-  } catch {
+  } catch (err) {
+    console.warn(`Primary candle fetch failed for ${symbol} (${timeframe}, ${market}):`, err);
     primaryCandles = [];
   }
 

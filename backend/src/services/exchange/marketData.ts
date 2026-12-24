@@ -252,6 +252,10 @@ interface KucoinCandlesResponse {
   data?: Array<[string, string, string, string, string, string, string]>;
 }
 
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function fetchKucoinCandles(
   symbol: string,
   timeframe: Timeframe,
@@ -262,15 +266,37 @@ async function fetchKucoinCandles(
   const { type, seconds } = mapTimeframeToKucoin(timeframe);
   const endAt = endTime ?? Math.floor(Date.now() / 1000);
   const startAt = Math.max(0, endAt - seconds * Math.min(limit, 1500));
+  const path = `/api/v1/market/candles?symbol=${encodeURIComponent(kucoinSym)}&type=${encodeURIComponent(type)}&startAt=${startAt}&endAt=${endAt}`;
 
-  const res = await fetchJsonWithFallback<KucoinCandlesResponse>(
-    ["https://api.kucoin.com"],
-    `/api/v1/market/candles?symbol=${encodeURIComponent(kucoinSym)}&type=${encodeURIComponent(type)}&startAt=${startAt}&endAt=${endAt}`
-  );
+  let res: KucoinCandlesResponse | null = null;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const candidate = await fetchJsonWithFallback<KucoinCandlesResponse>(
+        ["https://api.kucoin.com"],
+        path
+      );
+      if (candidate.code === "429000" && attempt === 1) {
+        await sleepMs(350);
+        continue;
+      }
+      res = candidate;
+      break;
+    } catch (err) {
+      if (
+        attempt === 1 &&
+        err instanceof Error &&
+        err.message.includes("HTTP 429")
+      ) {
+        await sleepMs(350);
+        continue;
+      }
+      throw err;
+    }
+  }
 
-  const rows = res.data ?? [];
+  const rows = res?.data ?? [];
   if (rows.length === 0) {
-    throw new Error("KuCoin returned no candles");
+    throw new Error(`KuCoin returned no candles (code=${res?.code ?? "none"})`);
   }
 
   // KuCoin returns newest-first: [timeSec, open, close, high, low, volume, turnover]
@@ -285,6 +311,76 @@ async function fetchKucoinCandles(
         low: k[4],
         close: k[2],
         volume: k[5],
+      };
+    })
+    .sort((a, b) => a.time - b.time)
+    .slice(-limit);
+}
+
+function mapTimeframeToGate(tf: Timeframe): string {
+  switch (tf) {
+    case "1m":
+      return "1m";
+    case "3m":
+    case "5m":
+      return "5m";
+    case "15m":
+      return "15m";
+    case "30m":
+      return "30m";
+    case "1h":
+    case "2h":
+      return "1h";
+    case "4h":
+    case "6h":
+      return "4h";
+    case "8h":
+    case "12h":
+      return "8h";
+    case "1d":
+    case "3d":
+      return "1d";
+    case "1w":
+      return "7d";
+    case "1M":
+      return "30d";
+  }
+}
+
+async function fetchGateCandles(
+  symbol: string,
+  timeframe: Timeframe,
+  limit: number,
+  endTime?: number
+): Promise<CandleDto[]> {
+  const pair = toDashSymbol(symbol).replace("-", "_");
+  const interval = mapTimeframeToGate(timeframe);
+  const gateLimit = Math.min(limit, 1000);
+  const toParam = endTime ? `&to=${endTime}` : "";
+
+  // Gate.io returns oldest-first: [timeSec, quoteVol, close, high, low, open, baseVol, isClosed]
+  const rows = await fetchJsonWithFallback<
+    Array<[string, string, string, string, string, string, string?, string?]>
+  >(
+    ["https://api.gateio.ws"],
+    `/api/v4/spot/candlesticks?currency_pair=${encodeURIComponent(pair)}&interval=${encodeURIComponent(interval)}&limit=${gateLimit}${toParam}`
+  );
+
+  if (!Array.isArray(rows) || rows.length === 0) {
+    throw new Error("Gate.io returned no candles");
+  }
+
+  return rows
+    .map((k) => {
+      const t = Number(k[0]);
+      return {
+        timestamp: new Date(t * 1000).toISOString(),
+        time: t,
+        open: k[5],
+        high: k[3],
+        low: k[4],
+        close: k[2],
+        volume: k[6] ?? k[1],
       };
     })
     .sort((a, b) => a.time - b.time)
@@ -383,10 +479,17 @@ async function fetchCryptoCandles(
   try {
     return await fetchKucoinCandles(symbol, timeframe, limit, endTime);
   } catch (err) {
-    console.warn("KuCoin klines failed, falling back to OKX/Binance:", err);
+    console.warn("KuCoin klines failed, falling back to Gate.io/OKX/Binance:", err);
   }
 
-  // 2. Fallback: OKX global public API (UTC-aligned bars, Spot & Futures SWAP)
+  // 2. Fallback: Gate.io global public API (not US/Cloudflare geo-blocked, deep liquidity, UTC bars)
+  try {
+    return await fetchGateCandles(symbol, timeframe, limit, endTime);
+  } catch (err) {
+    console.warn("Gate.io klines failed, falling back to OKX/Binance:", err);
+  }
+
+  // 3. Fallback: OKX global public API (UTC-aligned bars, Spot & Futures SWAP)
   try {
     return await fetchOkxCandles(symbol, market, timeframe, limit, endTime);
   } catch (err) {

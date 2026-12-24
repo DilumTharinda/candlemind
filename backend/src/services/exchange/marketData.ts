@@ -145,12 +145,36 @@ export function isCryptoMarket(market: MarketCategory): boolean {
   return market === "spot" || market === "futures" || market === "margin";
 }
 
+/**
+ * Per-host geo-block circuit breaker (e.g. Binance HTTP 451 on Cloudflare Workers US edge).
+ * Once a host returns 451/403, skip it for 30 minutes with 0 fetch() calls so we never
+ * burn Cloudflare Workers' 50-subrequest budget on geo-blocked endpoints.
+ */
+const GEO_BLOCK_COOLDOWN_MS = 30 * 60 * 1000;
+const blockedHosts = new Map<string, number>();
+
+function isHostBlocked(baseUrl: string): boolean {
+  const until = blockedHosts.get(baseUrl);
+  if (!until) return false;
+  if (Date.now() < until) return true;
+  blockedHosts.delete(baseUrl);
+  return false;
+}
+
+function markHostBlocked(baseUrl: string): void {
+  blockedHosts.set(baseUrl, Date.now() + GEO_BLOCK_COOLDOWN_MS);
+}
+
 async function fetchJsonWithFallback<T>(
   baseUrls: string[],
   pathWithQuery: string
 ): Promise<T> {
   let lastError: Error | null = null;
   for (const baseUrl of baseUrls) {
+    if (isHostBlocked(baseUrl)) {
+      lastError = new Error(`Market data API (${baseUrl}) skipped (geo-blocked)`);
+      continue;
+    }
     try {
       const res = await fetch(`${baseUrl}${pathWithQuery}`, {
         headers: {
@@ -160,6 +184,9 @@ async function fetchJsonWithFallback<T>(
       });
       if (res.ok) {
         return (await res.json()) as T;
+      }
+      if (res.status === 451 || res.status === 403) {
+        markHostBlocked(baseUrl);
       }
       lastError = new Error(
         `Market data API (${baseUrl}) returned HTTP ${res.status}`
@@ -353,13 +380,11 @@ async function fetchCryptoCandles(
 ): Promise<CandleDto[]> {
   const binanceSymbol = toBinanceSymbol(symbol);
   const endpoints =
-    market === "futures"
-      ? [...BINANCE_FUTURES_ENDPOINTS, ...BINANCE_SPOT_ENDPOINTS]
-      : BINANCE_SPOT_ENDPOINTS;
+    market === "futures" ? BINANCE_FUTURES_ENDPOINTS : BINANCE_SPOT_ENDPOINTS;
   const apiPrefix = market === "futures" ? "/fapi/v1/klines" : "/api/v3/klines";
   const endParam = endTime ? `&endTime=${endTime * 1000}` : "";
 
-  // 1. Try Binance endpoints first (fast when not geo-blocked)
+  // 1. Try Binance endpoints first (fast when not geo-blocked; 0 subrequests once muted via 451)
   try {
     const raw = await fetchJsonWithFallback<BinanceKline[]>(
       endpoints,
@@ -393,22 +418,22 @@ async function fetchCryptoCandles(
         return mapped;
       }
       console.warn(
-        `Binance klines returned flat zero-volume tail for ${symbol}; falling back to KuCoin/OKX`
+        `Binance klines returned flat zero-volume tail for ${symbol}; falling back to OKX/KuCoin`
       );
     }
   } catch (err) {
-    console.warn("Binance klines failed, falling back to KuCoin/OKX:", err);
+    console.warn("Binance klines failed, falling back to OKX/KuCoin:", err);
   }
 
-  // 2. Fallback to KuCoin (never US/Cloudflare geo-blocked, up to 1,500 candles)
+  // 2. Fallback to OKX first (global public API, deep Spot & Futures SWAP liquidity matching Binance)
   try {
-    return await fetchKucoinCandles(symbol, timeframe, limit, endTime);
+    return await fetchOkxCandles(symbol, market, timeframe, limit, endTime);
   } catch (err) {
-    console.warn("KuCoin klines failed, falling back to OKX:", err);
+    console.warn("OKX klines failed, falling back to KuCoin:", err);
   }
 
-  // 3. Final fallback to OKX (global public API, supports Spot & Futures SWAP)
-  return fetchOkxCandles(symbol, market, timeframe, limit, endTime);
+  // 3. Final fallback to KuCoin (never US/Cloudflare geo-blocked, up to 1,500 candles)
+  return fetchKucoinCandles(symbol, timeframe, limit, endTime);
 }
 
 function mapTimeframeToYahoo(tf: Timeframe): {
@@ -529,6 +554,9 @@ async function fetchYahooCandles(
   return candles.slice(-limit);
 }
 
+const CANDLE_CACHE_TTL_MS = 45 * 1000;
+const candleCache = new Map<string, { expiresAt: number; candles: CandleDto[] }>();
+
 export async function fetchCandlesFromExchange(
   symbol: string,
   timeframe: Timeframe,
@@ -536,16 +564,34 @@ export async function fetchCandlesFromExchange(
   market: MarketCategory = "spot",
   endTime?: number
 ): Promise<CandleDto[]> {
-  if (isCryptoMarket(market)) {
-    return fetchCryptoCandles(
-      symbol,
-      market as "spot" | "futures" | "margin",
-      timeframe,
-      limit,
-      endTime
-    );
+  const cacheKey = `${symbol.toUpperCase()}|${market}|${timeframe}|${limit}|${endTime ?? "live"}`;
+  const cached = candleCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.candles;
   }
-  return fetchYahooCandles(symbol, market, timeframe, limit, endTime);
+
+  const candles = isCryptoMarket(market)
+    ? await fetchCryptoCandles(
+        symbol,
+        market as "spot" | "futures" | "margin",
+        timeframe,
+        limit,
+        endTime
+      )
+    : await fetchYahooCandles(symbol, market, timeframe, limit, endTime);
+
+  if (candles.length > 0) {
+    if (candleCache.size > 120) {
+      const oldestKey = candleCache.keys().next().value;
+      if (oldestKey) candleCache.delete(oldestKey);
+    }
+    candleCache.set(cacheKey, {
+      expiresAt: Date.now() + CANDLE_CACHE_TTL_MS,
+      candles,
+    });
+  }
+
+  return candles;
 }
 
 export async function persistCandlesToDb(

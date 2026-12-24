@@ -1639,20 +1639,21 @@ export async function generateGroundedPrediction(options: {
     (market === "spot" || market === "futures" || market === "margin") &&
     !symbol.toUpperCase().startsWith("BTC/");
 
-  // 1. Gather real Phase 5 + Phase 6 inputs (+ live BTC market-leader candles for altcoins) in parallel
-  const [candlesR, mtfR, assetNewsR, macroNewsR, supportingR, btcCandlesR] =
-    await Promise.allSettled([
-      fetchCandlesFromExchange(symbol, timeframe, UNIFIED_CANDLE_LIMIT, market),
-      analyzeMultiTimeframeAlignment(symbol, market),
-      fetchAggregatedNews({ env, symbol, limit: UNIFIED_ASSET_NEWS_LIMIT }),
-      fetchAggregatedNews({ env, limit: UNIFIED_MACRO_NEWS_LIMIT }),
-      fetchSupportingMarketData(symbol, env),
-      isAltCrypto
-        ? fetchCandlesFromExchange("BTC/USDT", timeframe, UNIFIED_CANDLE_LIMIT, market)
-        : Promise.resolve([]),
-    ]);
+  // 1a. Fetch primary candles first so any geo-blocked exchange host is muted BEFORE
+  // fanning out MTF + BTC + supporting calls (prevents blowing Cloudflare's 50-subrequest limit).
+  let primaryCandles: Awaited<ReturnType<typeof fetchCandlesFromExchange>> = [];
+  try {
+    primaryCandles = await fetchCandlesFromExchange(
+      symbol,
+      timeframe,
+      UNIFIED_CANDLE_LIMIT,
+      market
+    );
+  } catch {
+    primaryCandles = [];
+  }
 
-  if (candlesR.status !== "fulfilled" || candlesR.value.length < 30) {
+  if (primaryCandles.length < 30) {
     const err = new Error(
       `Insufficient live market data to analyze ${symbol} (${timeframe}).`
     );
@@ -1661,9 +1662,22 @@ export async function generateGroundedPrediction(options: {
   }
 
   // Phase B: Strip live unclosed candle so indicators, SMC & patterns only evaluate closed bars
-  const rawBars = dtoToBars(candlesR.value);
+  const rawBars = dtoToBars(primaryCandles);
   const { closedBars } = dropFormingCandle(rawBars, timeframe);
   const bars = closedBars.length >= 30 ? closedBars : rawBars;
+
+  // 1b. Gather MTF (reusing primary bars!), news, supporting data & BTC leader in parallel
+  const [mtfR, assetNewsR, macroNewsR, supportingR, btcCandlesR] =
+    await Promise.allSettled([
+      analyzeMultiTimeframeAlignment(symbol, market, { timeframe, bars }),
+      fetchAggregatedNews({ env, symbol, limit: UNIFIED_ASSET_NEWS_LIMIT }),
+      fetchAggregatedNews({ env, limit: UNIFIED_MACRO_NEWS_LIMIT }),
+      fetchSupportingMarketData(symbol, env),
+      isAltCrypto
+        ? fetchCandlesFromExchange("BTC/USDT", timeframe, UNIFIED_CANDLE_LIMIT, market)
+        : Promise.resolve([]),
+    ]);
+
   const latestCandleTime =
     bars[bars.length - 1]?.time ?? Math.floor(Date.now() / 1000);
   const signals = analyzeTechnicalSignals(symbol, market, timeframe, bars);

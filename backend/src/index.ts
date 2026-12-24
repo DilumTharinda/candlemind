@@ -12,6 +12,7 @@ import { watchlistRoute } from "./routes/watchlist";
 import type { RootResponse } from "./schemas/health";
 import { evaluateOpenPredictions } from "./services/ai/outcomeEvaluator";
 import { checkAndTriggerAlerts } from "./services/alerts";
+import { purgeOldNewsData } from "./services/users/preferences";
 import type { Env } from "./types/env";
 
 const app = new Hono<{ Bindings: Env }>();
@@ -72,6 +73,7 @@ const worker = Object.assign(app, {
       Promise.allSettled([
         evaluateOpenPredictions({ env, limit: 15 }),
         checkAndTriggerAlerts({ env }),
+        purgeOldNewsData({ env }),
       ])
     );
   },

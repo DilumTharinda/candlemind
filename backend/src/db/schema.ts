@@ -266,6 +266,37 @@ export const alerts = pgTable(
   ]
 );
 
+export const user_preferences = pgTable("user_preferences", {
+  user_id: uuid("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  preferred_ai_model: text("preferred_ai_model")
+    .notNull()
+    .default("gemini-3.5-flash-lite"),
+  default_min_rr: numeric("default_min_rr").notNull().default("1.5"),
+  default_market: text("default_market").notNull().default("spot"),
+  default_exchange: text("default_exchange").notNull().default("auto"),
+  default_timeframe: text("default_timeframe").notNull().default("1h"),
+  news_retention_days: integer("news_retention_days").notNull().default(14),
+  candles_retention_days: integer("candles_retention_days").notNull().default(30),
+  risk_account_balance: numeric("risk_account_balance").notNull().default("10000"),
+  risk_per_trade_percent: numeric("risk_per_trade_percent").notNull().default("1.0"),
+  daily_loss_limit_percent: numeric("daily_loss_limit_percent").notNull().default("3.0"),
+  theme: text("theme").notNull().default("dark"),
+  timezone: text("timezone").notNull().default("auto"),
+  chart_auto_zoom_ai: boolean("chart_auto_zoom_ai").notNull().default(true),
+  show_entry_checklist: boolean("show_entry_checklist").notNull().default(true),
+  email_alerts_enabled: boolean("email_alerts_enabled").notNull().default(true),
+  alert_default_proximity_pct: numeric("alert_default_proximity_pct")
+    .notNull()
+    .default("1.0"),
+  notify_on_tp_sl_hit: boolean("notify_on_tp_sl_hit").notNull().default(true),
+  dashboard_config: jsonb("dashboard_config"),
+  updated_at: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
 export type UserRow = typeof users.$inferSelect;
 export type RefreshTokenRow = typeof refresh_tokens.$inferSelect;
 export type EmailOtpCodeRow = typeof email_otp_codes.$inferSelect;
@@ -278,3 +309,4 @@ export type PredictionChatMessageRow =
   typeof prediction_chat_messages.$inferSelect;
 export type PredictionOutcomeRow = typeof prediction_outcomes.$inferSelect;
 export type AlertRow = typeof alerts.$inferSelect;
+export type UserPreferencesRow = typeof user_preferences.$inferSelect;

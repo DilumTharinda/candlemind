@@ -185,6 +185,11 @@ export function ChartPage() {
       : "spot";
   }, [searchParams]);
 
+  const activeExchange = useMemo(() => {
+    const ex = searchParams.get("exchange")?.trim().toLowerCase();
+    return ex && ex !== "auto" ? ex : undefined;
+  }, [searchParams]);
+
   const activeSymbol = useMemo(() => {
     if (!symbolParam) return "BTC/USDT";
     const decoded = decodeURIComponent(symbolParam).toUpperCase();
@@ -479,8 +484,8 @@ export function ChartPage() {
     setSignalsLoading(true);
     setSignalsError(null);
     Promise.all([
-      fetchMarketSignals(activeSymbol, timeframe, activeMarket),
-      fetchMtfAlignment(activeSymbol, activeMarket),
+      fetchMarketSignals(activeSymbol, timeframe, activeMarket, activeExchange),
+      fetchMtfAlignment(activeSymbol, activeMarket, activeExchange),
     ])
       .then(([sig, mtf]) => {
         setSignalsData(sig);
@@ -492,7 +497,7 @@ export function ChartPage() {
         );
       })
       .finally(() => setSignalsLoading(false));
-  }, [activeSymbol, timeframe, activeMarket]);
+  }, [activeSymbol, timeframe, activeMarket, activeExchange]);
 
   useEffect(() => {
     if (signalsOpen || showSmcOverlay) {
@@ -652,10 +657,12 @@ export function ChartPage() {
     fetchUserPredictions(accessToken, 20)
       .then((res) => {
         setPredictionHistory(res.predictions);
-        if (requestedPredId && (!activePrediction || activePrediction.id !== requestedPredId)) {
+        if (requestedPredId) {
           const match = res.predictions.find((p) => p.id === requestedPredId);
           if (match) {
-            setActivePrediction(match);
+            setActivePrediction((prev) =>
+              prev?.id === requestedPredId ? prev : match
+            );
             setShowPredictionOverlay(true);
             if (match.timeframe) setTimeframe(match.timeframe);
           }
@@ -733,7 +740,7 @@ export function ChartPage() {
         setActiveOscillators(["rsi"]);
       }
     }
-  }, [activeSymbol]);
+  }, [activeSymbol, searchParams]);
 
   // Clear stale errors when switching timeframe on the same symbol
   useEffect(() => {
@@ -812,7 +819,9 @@ export function ChartPage() {
             activeSymbol,
             timeframe,
             1000,
-            activeMarket
+            activeMarket,
+            undefined,
+            activeExchange
           );
         } catch {
           await new Promise((r) => setTimeout(r, 700));
@@ -820,7 +829,9 @@ export function ChartPage() {
             activeSymbol,
             timeframe,
             500,
-            activeMarket
+            activeMarket,
+            undefined,
+            activeExchange
           );
         }
       };
@@ -884,7 +895,7 @@ export function ChartPage() {
       active = false;
       if (pollId) clearInterval(pollId);
     };
-  }, [activeSymbol, timeframe, activeMarket]);
+  }, [activeSymbol, timeframe, activeMarket, activeExchange]);
 
   // Infinite Scroll-Back: automatically fetch older 1,000-candle chunk when user scrolls left
   const handleLoadMoreHistory = useCallback(() => {
@@ -1068,10 +1079,21 @@ export function ChartPage() {
     writeStored("candlemind_chart_templates", next);
   }
 
-  async function handleModalSelect(sym: string, market: MarketCategory) {
+  async function handleModalSelect(
+    sym: string,
+    market: MarketCategory,
+    exchange?: string
+  ) {
     if (searchModalMode === "compare") {
       try {
-        const res = await fetchMarketCandles(sym, timeframe, 500, market);
+        const res = await fetchMarketCandles(
+          sym,
+          timeframe,
+          500,
+          market,
+          undefined,
+          exchange
+        );
         setCompareData({
           symbol: sym,
           candles: res.candles.map((c) => ({
@@ -1094,7 +1116,11 @@ export function ChartPage() {
       return;
     }
     const slug = encodeURIComponent(sym.replace("/", "-"));
-    navigate(`/chart/${slug}?market=${market}`);
+    const exParam =
+      exchange && exchange !== "auto"
+        ? `&exchange=${encodeURIComponent(exchange)}`
+        : "";
+    navigate(`/chart/${slug}?market=${market}${exParam}`);
   }
 
   function handleSnapshot() {
@@ -1121,12 +1147,20 @@ export function ChartPage() {
 
   async function handleToggleWatchlist(
     targetSymbol: string,
-    targetMarket: MarketCategory
+    targetMarket: MarketCategory,
+    targetExchange?: string
   ) {
     if (!accessToken) return;
     const symUpper = targetSymbol.toUpperCase();
     const mktUpper = targetMarket.toUpperCase();
-    const scopedKey = `${symUpper}:${mktUpper}`;
+    const exUpper =
+      isCryptoMarket(targetMarket) && targetExchange
+        ? targetExchange.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "")
+        : "";
+    const scopedKey = exUpper
+      ? `${symUpper}:${mktUpper}:${exUpper}`
+      : `${symUpper}:${mktUpper}`;
+    const legacyTwoPart = `${symUpper}:${mktUpper}`;
     const isDefaultLegacyMarket =
       (symUpper.includes("/") && mktUpper === "SPOT") ||
       (!symUpper.includes("/") && mktUpper === "STOCKS");
@@ -1134,7 +1168,13 @@ export function ChartPage() {
     const matchingStored = pinnedSymbols.find((s) => {
       const up = s.toUpperCase();
       if (up === scopedKey) return true;
-      if (isDefaultLegacyMarket && up === symUpper) return true;
+      // Match legacy 2-part or bare keys only for default exchange (KuCoin) or non-crypto
+      if (
+        (!exUpper || exUpper === "KUCOIN") &&
+        (up === legacyTwoPart || (isDefaultLegacyMarket && up === symUpper))
+      ) {
+        return true;
+      }
       return false;
     });
 
@@ -2177,6 +2217,7 @@ export function ChartPage() {
                 timeframe,
                 minRiskReward,
                 model: selectedAiModel,
+                exchange: activeExchange,
                 forceRefresh: Boolean(forceRefresh),
               })
                 .then((res) => {
@@ -2417,13 +2458,14 @@ export function ChartPage() {
         activeMarket={
           searchModalMode === "secondary" ? secondaryMarket : activeMarket
         }
+        activeExchange={activeExchange}
         favoriteSymbols={pinnedSymbols}
-        onToggleFavorite={(sym, mkt) => {
-          void handleToggleWatchlist(sym, mkt);
+        onToggleFavorite={(sym, mkt, exch) => {
+          void handleToggleWatchlist(sym, mkt, exch);
         }}
         onClose={() => setSearchModalMode(null)}
-        onSelect={(sym, mkt) => {
-          void handleModalSelect(sym, mkt);
+        onSelect={(sym, mkt, exch) => {
+          void handleModalSelect(sym, mkt, exch);
         }}
       />
 

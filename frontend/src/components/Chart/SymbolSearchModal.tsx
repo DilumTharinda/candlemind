@@ -11,20 +11,117 @@ interface SymbolSearchModalProps {
   symbols: MarketSymbolInfo[];
   activeSymbol: string;
   activeMarket: MarketCategory;
+  activeExchange?: string;
   favoriteSymbols?: string[];
-  onToggleFavorite?: (symbol: string, market: MarketCategory) => void;
-  onSelect: (symbol: string, market: MarketCategory) => void;
+  onToggleFavorite?: (
+    symbol: string,
+    market: MarketCategory,
+    exchange?: string
+  ) => void;
+  onSelect: (symbol: string, market: MarketCategory, exchange?: string) => void;
   onClose: () => void;
+  title?: string;
 }
 
-function toFavoriteKey(symbol: string, market: MarketCategory): string {
-  return `${symbol.toUpperCase()}:${market.toUpperCase()}`;
+function isCryptoCategory(market: MarketCategory): boolean {
+  return market === "spot" || market === "futures" || market === "margin";
+}
+
+function toFavoriteKey(
+  symbol: string,
+  market: MarketCategory,
+  exchangeId?: string
+): string {
+  const sym = symbol.toUpperCase();
+  const mkt = market.toUpperCase();
+  const ex = exchangeId?.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
+  if (isCryptoCategory(market) && ex) {
+    return `${sym}:${mkt}:${ex}`;
+  }
+  return `${sym}:${mkt}`;
 }
 
 function normalizeStoredFavoriteKey(raw: string): string {
-  const upper = raw.trim().toUpperCase();
-  if (upper.includes(":")) return upper;
-  return `${upper}:${upper.includes("/") ? "SPOT" : "STOCKS"}`;
+  const parts = raw.trim().toUpperCase().split(":");
+  const sym = parts[0] ?? "";
+  const mkt = parts[1] || (sym.includes("/") ? "SPOT" : "STOCKS");
+  const ex = parts[2];
+  if (
+    ex &&
+    (mkt === "SPOT" || mkt === "FUTURES" || mkt === "MARGIN")
+  ) {
+    return `${sym}:${mkt}:${ex}`;
+  }
+  return `${sym}:${mkt}`;
+}
+
+function isItemFavorited(
+  item: MarketSymbolInfo,
+  favoriteSet: Set<string>
+): boolean {
+  const exactKey = toFavoriteKey(item.symbol, item.market, item.exchange_id);
+  if (favoriteSet.has(exactKey)) return true;
+  // Backward compatibility: legacy 2-part crypto keys (BTC/USDT:SPOT) match only the default KuCoin row
+  if (
+    isCryptoCategory(item.market) &&
+    (!item.exchange_id || item.exchange_id.toLowerCase() === "kucoin")
+  ) {
+    return favoriteSet.has(`${item.symbol.toUpperCase()}:${item.market.toUpperCase()}`);
+  }
+  return false;
+}
+
+const VALID_MARKET_CATEGORIES = new Set<MarketCategory>([
+  "spot",
+  "futures",
+  "margin",
+  "stocks",
+  "indices",
+  "forex",
+  "commodities",
+  "etfs",
+  "bonds",
+]);
+
+function favoriteKeyToSymbolInfo(raw: string): MarketSymbolInfo | null {
+  const parts = raw.trim().toUpperCase().split(":");
+  const symbol = parts[0];
+  if (!symbol) return null;
+  const rawMkt = parts[1]?.toLowerCase() as MarketCategory | undefined;
+  const market: MarketCategory =
+    rawMkt && VALID_MARKET_CATEGORIES.has(rawMkt)
+      ? rawMkt
+      : symbol.includes("/")
+        ? "spot"
+        : "stocks";
+  const exchId = parts[2]?.toLowerCase() || (isCryptoCategory(market) ? "kucoin" : market);
+  const exchDisplay =
+    exchId === "binance"
+      ? "Binance"
+      : exchId === "kucoin"
+        ? "KuCoin"
+        : exchId === "gateio"
+          ? "Gate.io"
+          : exchId === "mexc"
+            ? "MEXC"
+            : exchId === "kraken"
+              ? "Kraken"
+              : exchId.toUpperCase();
+  const [base, quote = "USD"] = symbol.includes("/")
+    ? symbol.split("/")
+    : [symbol, "USD"];
+  return {
+    symbol,
+    market,
+    exchange: exchDisplay,
+    exchange_id: exchId,
+    base,
+    quote,
+    name: `${base} · ${marketLabel(market)}`,
+    price: null,
+    change_24h_percent: null,
+    volume_24h: null,
+  };
 }
 
 const CATEGORY_TABS: Array<{
@@ -33,15 +130,24 @@ const CATEGORY_TABS: Array<{
 }> = [
   { id: "all", label: "All" },
   { id: "favorites", label: "★ Favorites" },
-  { id: "spot", label: "Spot" },
+  { id: "spot", label: "Crypto Spot" },
   { id: "futures", label: "Futures" },
   { id: "margin", label: "Margin" },
-  { id: "stocks", label: "Shares" },
-  { id: "indices", label: "Indices" },
+  { id: "stocks", label: "Stocks" },
+  { id: "etfs", label: "ETFs / Funds" },
   { id: "forex", label: "Forex" },
+  { id: "indices", label: "Indices" },
   { id: "commodities", label: "Commodities" },
-  { id: "etfs", label: "ETFs" },
   { id: "bonds", label: "Bonds" },
+];
+
+const CRYPTO_EXCHANGE_FILTERS: Array<{ id: string; label: string }> = [
+  { id: "all", label: "All Exchanges" },
+  { id: "binance", label: "Binance" },
+  { id: "kucoin", label: "KuCoin" },
+  { id: "gateio", label: "Gate.io" },
+  { id: "mexc", label: "MEXC" },
+  { id: "kraken", label: "Kraken" },
 ];
 
 const MARKET_BADGE_COLORS: Record<MarketCategory, string> = {
@@ -56,11 +162,30 @@ const MARKET_BADGE_COLORS: Record<MarketCategory, string> = {
   bonds: "bg-slate-500/15 text-slate-600 dark:text-slate-300",
 };
 
+const EXCHANGE_BADGE_TONE: Record<string, string> = {
+  binance: "border-amber-500/40 bg-amber-500/12 text-amber-400",
+  kucoin: "border-emerald-500/35 bg-emerald-500/10 text-emerald-400",
+  gateio: "border-sky-500/35 bg-sky-500/10 text-sky-400",
+  mexc: "border-cyan-500/35 bg-cyan-500/10 text-cyan-400",
+  kraken: "border-violet-500/35 bg-violet-500/10 text-violet-400",
+  nasdaq: "border-indigo-500/35 bg-indigo-500/10 text-indigo-400",
+  nyse: "border-blue-500/35 bg-blue-500/10 text-blue-400",
+};
+
+function marketLabel(market: MarketCategory): string {
+  if (market === "stocks") return "STOCK";
+  if (market === "etfs") return "ETF";
+  if (market === "spot") return "SPOT CRYPTO";
+  if (market === "futures") return "PERP FUTURES";
+  return market.toUpperCase();
+}
+
 export function SymbolSearchModal({
   open,
   symbols,
   activeSymbol,
   activeMarket,
+  activeExchange,
   favoriteSymbols = [],
   onToggleFavorite,
   onSelect,
@@ -70,8 +195,15 @@ export function SymbolSearchModal({
   const [category, setCategory] = useState<
     MarketCategory | "all" | "favorites"
   >("all");
+  const [exchangeFilter, setExchangeFilter] = useState<string>("all");
   const [remoteResults, setRemoteResults] = useState<MarketSymbolInfo[]>([]);
   const [searchingRemote, setSearchingRemote] = useState(false);
+
+  const showExchangeFilters =
+    category === "all" ||
+    category === "spot" ||
+    category === "futures" ||
+    category === "margin";
 
   useEffect(() => {
     if (!open) return;
@@ -82,7 +214,7 @@ export function SymbolSearchModal({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, onClose]);
 
-  // Debounced live server search across all Binance Spot/Futures pairs + Yahoo Finance global symbols
+  // Debounced live server search across multi-exchange crypto (KuCoin, Gate.io, MEXC, Kraken) + global Yahoo Finance
   useEffect(() => {
     const trimmed = query.trim();
     if (!open || trimmed.length < 2 || category === "favorites") {
@@ -94,7 +226,13 @@ export function SymbolSearchModal({
     let cancelled = false;
     setSearchingRemote(true);
     const timer = window.setTimeout(() => {
-      fetchMarketSymbols(category === "all" ? "all" : category, trimmed)
+      fetchMarketSymbols(
+        category === "all" ? "all" : category,
+        trimmed,
+        showExchangeFilters && exchangeFilter !== "all"
+          ? exchangeFilter
+          : undefined
+      )
         .then((res) => {
           if (!cancelled) {
             setRemoteResults(res.symbols ?? []);
@@ -106,13 +244,13 @@ export function SymbolSearchModal({
         .finally(() => {
           if (!cancelled) setSearchingRemote(false);
         });
-    }, 220);
+    }, 200);
 
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [open, query, category]);
+  }, [open, query, category, exchangeFilter, showExchangeFilters]);
 
   const favoriteSet = useMemo(
     () => new Set(favoriteSymbols.map(normalizeStoredFavoriteKey)),
@@ -121,12 +259,55 @@ export function SymbolSearchModal({
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const localMatches = symbols.filter((item) => {
-      if (category === "favorites") {
-        if (!favoriteSet.has(toFavoriteKey(item.symbol, item.market))) {
-          return false;
+
+    if (category === "favorites") {
+      // Build favorites list from both the loaded catalog AND any custom/exchange-specific starred entries
+      const favMap = new Map<string, MarketSymbolInfo>();
+      for (const item of symbols) {
+        if (isItemFavorited(item, favoriteSet)) {
+          const key = toFavoriteKey(item.symbol, item.market, item.exchange_id);
+          favMap.set(key, item);
         }
-      } else if (category !== "all" && item.market !== category) {
+      }
+      for (const rawFav of favoriteSymbols) {
+        const parsed = favoriteKeyToSymbolInfo(rawFav);
+        if (!parsed) continue;
+        const key = toFavoriteKey(parsed.symbol, parsed.market, parsed.exchange_id);
+        if (!favMap.has(key)) {
+          const catalogMatch = symbols.find(
+            (s) =>
+              s.symbol.toUpperCase() === parsed.symbol &&
+              s.market === parsed.market
+          );
+          favMap.set(key, {
+            ...parsed,
+            name: catalogMatch?.name ?? parsed.name,
+            price: catalogMatch?.price ?? null,
+            change_24h_percent: catalogMatch?.change_24h_percent ?? null,
+          });
+        }
+      }
+      const list = Array.from(favMap.values());
+      if (!q) return list;
+      return list.filter(
+        (item) =>
+          item.symbol.toLowerCase().includes(q) ||
+          item.name.toLowerCase().includes(q) ||
+          item.base.toLowerCase().includes(q) ||
+          item.exchange.toLowerCase().includes(q) ||
+          item.market.toLowerCase().includes(q)
+      );
+    }
+
+    const localMatches = symbols.filter((item) => {
+      if (category !== "all" && item.market !== category) {
+        return false;
+      }
+      if (
+        showExchangeFilters &&
+        exchangeFilter !== "all" &&
+        (item.exchange_id ?? "").toLowerCase() !== exchangeFilter
+      ) {
         return false;
       }
       if (!q) return true;
@@ -139,20 +320,30 @@ export function SymbolSearchModal({
       );
     });
 
-    if (remoteResults.length === 0 || category === "favorites") {
+    if (remoteResults.length === 0) {
       return localMatches;
     }
 
     const merged = new Map<string, MarketSymbolInfo>();
-    for (const item of [...localMatches, ...remoteResults]) {
-      const key = toFavoriteKey(item.symbol, item.market);
+    for (const item of [...remoteResults, ...localMatches]) {
+      const exchKey = (item.exchange_id ?? item.exchange).toLowerCase();
+      const key = `${item.symbol.toUpperCase()}:${item.market.toUpperCase()}:${exchKey}`;
       const existing = merged.get(key);
       if (!existing || (!existing.price && item.price)) {
         merged.set(key, item);
       }
     }
     return Array.from(merged.values());
-  }, [symbols, remoteResults, query, category, favoriteSet]);
+  }, [
+    symbols,
+    remoteResults,
+    query,
+    category,
+    exchangeFilter,
+    showExchangeFilters,
+    favoriteSet,
+    favoriteSymbols,
+  ]);
 
   if (!open) return null;
 
@@ -163,10 +354,14 @@ export function SymbolSearchModal({
       : trimmedQuery.includes("/")
         ? "spot"
         : "stocks";
+  const customExchange =
+    showExchangeFilters && exchangeFilter !== "all"
+      ? exchangeFilter
+      : undefined;
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 px-4 pt-14 backdrop-blur-sm sm:pt-20"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 px-4 pt-12 backdrop-blur-sm sm:pt-16"
       onClick={onClose}
     >
       <div
@@ -192,9 +387,18 @@ export function SymbolSearchModal({
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search symbol (e.g. BTC/USDT, AAPL, EUR/USD, GC=F, ^GSPC)..."
+            placeholder="Search any crypto, stock, ETF, forex, index, or commodity (e.g. ATOM, TRUMP, AAPL, EUR/USD)..."
             className="w-full bg-transparent text-sm text-ink placeholder-ink-muted focus:outline-none"
           />
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery("")}
+              className="text-xs text-ink-muted hover:text-ink"
+            >
+              Clear
+            </button>
+          )}
           <button
             type="button"
             onClick={onClose}
@@ -222,29 +426,57 @@ export function SymbolSearchModal({
           ))}
         </div>
 
+        {/* Exchange Filter Bar for Crypto */}
+        {showExchangeFilters && (
+          <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto border-b border-subtle bg-surface-muted/20 px-4 py-1.5">
+            <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+              Exchange:
+            </span>
+            {CRYPTO_EXCHANGE_FILTERS.map((ex) => (
+              <button
+                key={ex.id}
+                type="button"
+                onClick={() => setExchangeFilter(ex.id)}
+                className={`shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
+                  exchangeFilter === ex.id
+                    ? "bg-brand/20 text-brand-text ring-1 ring-brand/40"
+                    : "text-ink-muted hover:bg-surface-muted hover:text-ink"
+                }`}
+              >
+                {ex.label}
+              </button>
+            ))}
+          </div>
+        )}
+
         {/* Results List */}
         <div className="max-h-[55vh] overflow-y-auto divide-y divide-subtle">
           {searchingRemote && filtered.length === 0 && (
             <div className="flex items-center justify-center gap-2 px-4 py-6 text-xs text-ink-muted">
               <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-brand/30 border-t-brand" />
-              Searching live crypto &amp; global markets for &ldquo;{trimmedQuery}&rdquo;...
+              Searching multi-exchange crypto &amp; global markets for &ldquo;
+              {trimmedQuery}&rdquo;...
             </div>
           )}
           {filtered.map((item) => {
+            const exchId = item.exchange_id?.toLowerCase();
             const isSelected =
-              item.symbol === activeSymbol && item.market === activeMarket;
-            const isFav = favoriteSet.has(
-              toFavoriteKey(item.symbol, item.market)
-            );
+              item.symbol === activeSymbol &&
+              item.market === activeMarket &&
+              (!activeExchange || !exchId || activeExchange === exchId);
+            const isFav = isItemFavorited(item, favoriteSet);
             const priceNum = item.price ? Number(item.price) : null;
             const changeNum = item.change_24h_percent
               ? Number(item.change_24h_percent)
               : null;
             const isUp = changeNum !== null && changeNum >= 0;
+            const exchTone =
+              (exchId && EXCHANGE_BADGE_TONE[exchId]) ||
+              "border-subtle bg-surface-muted/60 text-ink-secondary";
 
             return (
               <div
-                key={`${item.symbol}-${item.market}`}
+                key={`${item.symbol}-${item.market}-${exchId ?? item.exchange}`}
                 className={`flex w-full items-center justify-between px-4 py-2.5 transition hover:bg-surface-muted/70 ${
                   isSelected ? "bg-brand/10" : ""
                 }`}
@@ -254,7 +486,13 @@ export function SymbolSearchModal({
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      onToggleFavorite(item.symbol, item.market);
+                      onToggleFavorite(
+                        item.symbol,
+                        item.market,
+                        isCryptoCategory(item.market)
+                          ? item.exchange_id
+                          : undefined
+                      );
                     }}
                     title={
                       isFav ? "Remove from Favorites" : "Add to Favorites"
@@ -264,10 +502,8 @@ export function SymbolSearchModal({
                         ? `Remove ${item.symbol} from favorites`
                         : `Add ${item.symbol} to favorites`
                     }
-                    className={`mr-3 shrink-0 rounded p-1 text-base leading-none transition ${
-                      isFav
-                        ? "text-brand"
-                        : "text-ink-muted hover:text-brand"
+                    className={`mr-2.5 shrink-0 rounded p-1 text-base leading-none transition ${
+                      isFav ? "text-brand" : "text-ink-muted hover:text-brand"
                     }`}
                   >
                     {isFav ? "★" : "☆"}
@@ -277,51 +513,68 @@ export function SymbolSearchModal({
                 <button
                   type="button"
                   onClick={() => {
-                    onSelect(item.symbol, item.market);
+                    onSelect(
+                      item.symbol,
+                      item.market,
+                      item.market === "spot" ||
+                        item.market === "futures" ||
+                        item.market === "margin"
+                        ? item.exchange_id
+                        : undefined
+                    );
                     onClose();
                   }}
-                  className="flex min-w-0 flex-1 items-center justify-between text-left"
+                  className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left"
                 >
-                  <div className="min-w-0 pr-3">
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-bold text-ink">
-                        {item.symbol}
-                      </span>
-                      <span
-                        className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${MARKET_BADGE_COLORS[item.market]}`}
-                      >
-                        {item.market === "stocks" ? "shares" : item.market}
-                      </span>
-                      <span className="hidden text-[11px] text-ink-muted sm:inline">
-                        {item.exchange}
-                      </span>
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-subtle bg-surface-muted font-mono text-[10px] font-bold text-ink-secondary">
+                      {item.base.replace(/[^A-Z0-9]/gi, "").slice(0, 3).toUpperCase()}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-sm font-bold text-ink">
+                          {item.symbol}
+                        </span>
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${MARKET_BADGE_COLORS[item.market]}`}
+                        >
+                          {marketLabel(item.market)}
+                        </span>
+                      </div>
+                      <p className="truncate text-xs text-ink-secondary">
+                        {item.name}
+                      </p>
                     </div>
-                    <p className="truncate text-xs text-ink-secondary">
-                      {item.name}
-                    </p>
                   </div>
 
-                  <div className="shrink-0 text-right font-mono">
-                    <p className="text-xs font-semibold text-ink">
-                      {priceNum !== null
-                        ? priceNum.toLocaleString(undefined, {
+                  <div className="flex shrink-0 items-center gap-3">
+                    {priceNum !== null && (
+                      <div className="text-right font-mono">
+                        <p className="text-xs font-semibold text-ink">
+                          {priceNum.toLocaleString(undefined, {
                             minimumFractionDigits: 2,
-                            maximumFractionDigits: 4,
-                          })
-                        : "—"}
-                    </p>
-                    {changeNum !== null && (
-                      <p
-                        className={`text-[11px] font-medium ${
-                          isUp
-                            ? "text-emerald-600 dark:text-emerald-400"
-                            : "text-rose-500"
-                        }`}
-                      >
-                        {isUp ? "+" : ""}
-                        {changeNum.toFixed(2)}%
-                      </p>
+                            maximumFractionDigits: priceNum < 1 ? 5 : 2,
+                          })}
+                        </p>
+                        {changeNum !== null && (
+                          <p
+                            className={`text-[11px] font-medium ${
+                              isUp
+                                ? "text-emerald-600 dark:text-emerald-400"
+                                : "text-rose-500"
+                            }`}
+                          >
+                            {isUp ? "+" : ""}
+                            {changeNum.toFixed(2)}%
+                          </p>
+                        )}
+                      </div>
                     )}
+                    <span
+                      className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${exchTone}`}
+                    >
+                      {item.exchange}
+                    </span>
                   </div>
                 </button>
               </div>
@@ -332,7 +585,7 @@ export function SymbolSearchModal({
             <button
               type="button"
               onClick={() => {
-                onSelect(trimmedQuery, customMarket);
+                onSelect(trimmedQuery, customMarket, customExchange);
                 onClose();
               }}
               className="flex w-full items-center justify-between bg-surface-muted/30 px-4 py-3 text-left text-xs transition hover:bg-surface-muted"
@@ -341,8 +594,9 @@ export function SymbolSearchModal({
                 Open custom symbol{" "}
                 <strong className="text-ink">{trimmedQuery}</strong> in{" "}
                 <strong className="uppercase text-brand-text">
-                  {customMarket === "stocks" ? "shares" : customMarket}
+                  {customMarket === "stocks" ? "stocks" : customMarket}
                 </strong>
+                {customExchange ? ` (${customExchange.toUpperCase()})` : ""}
               </span>
               <span className="font-semibold text-brand-text">Open →</span>
             </button>
@@ -350,8 +604,8 @@ export function SymbolSearchModal({
 
           {filtered.length === 0 && trimmedQuery.length < 2 && (
             <div className="px-4 py-8 text-center text-xs text-ink-muted">
-              No symbols match your filter. Type any ticker (e.g. BTC/USDT,
-              NVDA, EUR/USD) to open it directly.
+              No symbols match your filter. Type any ticker (e.g. ATOM, TRUMP,
+              NVDA, EUR/USD) to search across all exchanges.
             </div>
           )}
         </div>

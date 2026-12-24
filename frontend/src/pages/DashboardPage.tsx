@@ -1,21 +1,31 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { AppShell } from "../components/AppShell";
+import { AutoNewsCarousel } from "../components/Dashboard/AutoNewsCarousel";
+import { LiveHeroLineChart } from "../components/Dashboard/LiveHeroLineChart";
 import { CompactNewsSkeleton } from "../components/LoadingSkeletons";
 import { useAuth } from "../context/AuthContext";
 import {
+  type DashboardConfigDto,
+  type DashboardMarketOverviewDto,
+  type DashboardSectionKey,
   type MarketCategory,
   type MarketSymbolInfo,
   type NewsArticleDto,
   type PredictionDto,
   type TrackRecordResponseDto,
+  fetchDashboardMarketOverview,
   fetchMarketCandles,
   fetchMarketSymbols,
   fetchNewsFeed,
   fetchTrackRecord,
   fetchUserPredictions,
+  fetchUserPreferences,
   fetchWatchlist,
+  normalizeDashboardSectionOrder,
+  readLocalDashboardConfig,
+  writeLocalDashboardConfig,
 } from "../lib/api";
 
 const DEFAULT_WATCHLIST_SYMBOLS = [
@@ -253,13 +263,38 @@ export function DashboardPage() {
   const [sparklines, setSparklines] = useState<Record<string, number[]>>({});
   const [sparklinesLoading, setSparklinesLoading] = useState(false);
 
+  // Live Dashboard Market Overview + User Dashboard Layout Config
+  const [overview, setOverview] = useState<DashboardMarketOverviewDto | null>(
+    null
+  );
+  const [overviewLoading, setOverviewLoading] = useState(true);
+  const [dashConfig, setDashConfig] = useState<DashboardConfigDto>(() =>
+    readLocalDashboardConfig()
+  );
+
   useEffect(() => {
-    fetchMarketSymbols()
-      .then((res) => setSymbols(res.symbols))
-      .catch(() => {});
-    fetchNewsFeed({ limit: 4 })
+    const refreshLiveData = (initial = false) => {
+      if (!initial && document.visibilityState !== "visible") return;
+      fetchMarketSymbols()
+        .then((res) => setSymbols(res.symbols))
+        .catch(() => {});
+      fetchDashboardMarketOverview()
+        .then((res) => setOverview(res))
+        .catch(() => {})
+        .finally(() => {
+          if (initial) setOverviewLoading(false);
+        });
+    };
+
+    setOverviewLoading(true);
+    refreshLiveData(true);
+    fetchNewsFeed({ limit: 8 })
       .then((res) => setRecentNews(res.articles))
       .catch(() => {});
+
+    // Auto-refresh top category lists & watchlist quotes every 30s while tab is visible
+    const intervalId = window.setInterval(() => refreshLiveData(false), 30_000);
+    return () => window.clearInterval(intervalId);
   }, []);
 
   useEffect(() => {
@@ -270,6 +305,18 @@ export function DashboardPage() {
     setPredictionsLoading(true);
     fetchWatchlist(accessToken)
       .then((res) => setWatchlistSymbols(res.items.map((i) => i.symbol)))
+      .catch(() => {});
+    fetchUserPreferences(accessToken)
+      .then((res) => {
+        if (res.preferences.dashboard_config) {
+          const merged = {
+            ...readLocalDashboardConfig(),
+            ...res.preferences.dashboard_config,
+          };
+          setDashConfig(merged);
+          writeLocalDashboardConfig(merged);
+        }
+      })
       .catch(() => {});
     Promise.all([
       fetchUserPredictions(accessToken, 5).catch(() => null),
@@ -403,10 +450,13 @@ export function DashboardPage() {
   const hitRatePercent =
     trackRecord && decidedCount > 0 ? trackRecord.stats.win_rate_percent : null;
 
-  return (
-    <AppShell title="Dashboard" fullWidth>
-      {/* Top 4 KPI Cards (2×2 on mobile, 4-column on desktop) */}
-      <section className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+  const orderedSections = useMemo(
+    () => normalizeDashboardSectionOrder(dashConfig.section_order),
+    [dashConfig.section_order]
+  );
+
+  const kpiCardsNode = dashConfig.show_kpi_cards ? (
+    <section className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
         {/* KPI 1: AI Predictions */}
         <div className="relative overflow-hidden rounded-xl border border-subtle bg-surface p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition hover:border-brand/40 sm:p-5 dark:shadow-none">
           <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-ink-muted sm:text-[11px]">
@@ -554,11 +604,14 @@ export function DashboardPage() {
           </p>
         </div>
       </section>
+  ) : null;
 
-      {/* Main 2-Column Workspace Grid */}
-      <section className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-12">
+  const predictionsWatchlistNode =
+    dashConfig.show_recent_predictions || dashConfig.show_watchlist ? (
+      <section className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         {/* Left: Recent AI Predictions with Real Animated Sparklines */}
-        <div className="flex flex-col justify-between rounded-xl border border-subtle bg-surface p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-6 lg:col-span-7 dark:shadow-none">
+        {dashConfig.show_recent_predictions && (
+        <div className={`flex flex-col justify-between rounded-xl border border-subtle bg-surface p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-6 dark:shadow-none ${dashConfig.show_watchlist ? "lg:col-span-7" : "lg:col-span-12"}`}>
           <div>
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
@@ -699,19 +752,27 @@ export function DashboardPage() {
             Not financial advice — decision support only
           </p>
         </div>
+        )}
 
-        {/* Right: Live Watchlist (with Avatars & Real Sparklines) + Recent News */}
-        <div className="flex flex-col gap-5 lg:col-span-5">
-          <div className="rounded-xl border border-subtle bg-surface p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-6 dark:shadow-none">
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold text-ink">Watchlist</h2>
-              <Link
-                to="/chart/BTC-USDT"
-                className="text-xs font-semibold text-brand-text hover:underline"
-              >
-                Open Charts →
-              </Link>
-            </div>
+        {/* Right: Live Watchlist (stretches to match Recent AI Predictions height — no empty gap) */}
+        {dashConfig.show_watchlist && (
+        <div className={`flex flex-col ${dashConfig.show_recent_predictions ? "lg:col-span-5" : "lg:col-span-12"}`}>
+          <div className="flex h-full flex-col justify-between rounded-xl border border-subtle bg-surface p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-6 dark:shadow-none">
+            <div>
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-base font-bold text-ink">Watchlist</h2>
+                  <p className="mt-0.5 text-xs text-ink-muted">
+                    Live prices auto-refresh every 30s
+                  </p>
+                </div>
+                <Link
+                  to="/chart/BTC-USDT"
+                  className="text-xs font-semibold text-brand-text hover:underline"
+                >
+                  Open Charts →
+                </Link>
+              </div>
 
             <div className="mt-3 divide-y divide-subtle/70">
               {activeWatchlist.map((rawEntry) => {
@@ -803,82 +864,160 @@ export function DashboardPage() {
                 );
               })}
             </div>
-          </div>
+            </div>
 
-          <div className="rounded-xl border border-subtle bg-surface p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-6 dark:shadow-none">
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold text-ink">Recent News</h2>
+            <div className="mt-4 flex items-center justify-between border-t border-subtle/60 pt-3 text-[11px] text-ink-muted">
+              <span>{activeWatchlist.length} tracked assets</span>
               <Link
-                to="/news"
-                className="text-xs font-semibold text-brand-text hover:underline"
+                to="/screener"
+                className="font-semibold text-brand-text hover:underline"
               >
-                View all →
+                Screen Watchlist →
               </Link>
             </div>
-            {recentNews.length === 0 ? (
-              <div className="mt-4">
-                <CompactNewsSkeleton count={3} />
-              </div>
-            ) : (
-              <div className="mt-3.5 space-y-2.5">
-                {recentNews.map((item) => (
-                  <a
-                    key={item.id}
-                    href={item.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex items-start gap-2.5 rounded-lg px-2 py-1.5 transition hover:bg-surface-muted/60"
-                  >
-                    <span
-                      className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
-                        item.sentiment_label === "bullish"
-                          ? "bg-emerald-500"
-                          : item.sentiment_label === "bearish"
-                            ? "bg-rose-500"
-                            : "bg-amber-400"
-                      }`}
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="line-clamp-2 text-xs font-semibold text-ink">
-                        {item.title}
-                      </p>
-                      <p className="mt-0.5 text-[10px] text-ink-muted">
-                        {item.publisher}
-                      </p>
-                    </div>
-                  </a>
-                ))}
-              </div>
-            )}
           </div>
         </div>
+        )}
       </section>
+    ) : null;
 
-      {/* Bottom: Monitored Open Trades */}
-      <section className="mt-5 rounded-xl border border-subtle bg-surface p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-6 dark:shadow-none">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-base font-bold text-ink">
-              Monitored Open Trades
-            </h2>
-            <p className="mt-0.5 text-xs text-ink-muted">
-              From your linked, read-only exchange accounts — alerts only, no
-              auto-trading
+  const newsSectionNode = dashConfig.show_news_carousel ? (
+    <div className="space-y-4">
+      <AutoNewsCarousel
+        articles={recentNews}
+        autoRotate={dashConfig.news_auto_rotate}
+        rotateSeconds={dashConfig.news_rotate_seconds}
+      />
+
+      {/* Recent News directly under the News Carousel */}
+      <section className="rounded-2xl border border-subtle bg-surface p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5 dark:shadow-none">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-bold text-ink sm:text-base">
+            Recent News
+          </h2>
+          <Link
+            to="/news"
+            className="text-xs font-semibold text-brand-text hover:underline"
+          >
+            View all →
+          </Link>
+        </div>
+        {recentNews.length === 0 ? (
+          <div className="mt-4">
+            <CompactNewsSkeleton count={4} />
+          </div>
+        ) : (
+          <div className="mt-3.5 grid grid-cols-1 gap-2.5 md:grid-cols-2">
+            {recentNews.slice(0, 6).map((item) => (
+              <a
+                key={item.id}
+                href={item.url}
+                target="_blank"
+                rel="noreferrer"
+                className="flex items-start gap-2.5 rounded-xl border border-subtle/60 bg-surface-muted/20 p-2.5 transition hover:border-brand/40 hover:bg-surface-muted/50"
+              >
+                <span
+                  className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
+                    item.sentiment_label === "bullish"
+                      ? "bg-emerald-500"
+                      : item.sentiment_label === "bearish"
+                        ? "bg-rose-500"
+                        : "bg-amber-400"
+                  }`}
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="line-clamp-2 text-xs font-semibold text-ink">
+                    {item.title}
+                  </p>
+                  <p className="mt-0.5 text-[10px] text-ink-muted">
+                    {item.publisher}
+                  </p>
+                </div>
+              </a>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  ) : null;
+
+  const sectionRenderers: Record<DashboardSectionKey, ReactNode> = {
+    kpi_cards: kpiCardsNode,
+    predictions_watchlist: predictionsWatchlistNode,
+    top_coins: dashConfig.show_top_coins ? (
+      <LiveHeroLineChart
+        title="Top Coins"
+        badge="Crypto Spot"
+        items={overview?.categories.crypto ?? []}
+        loadingItems={overviewLoading}
+        showChart={dashConfig.show_live_hero_chart}
+      />
+    ) : null,
+    top_shares: dashConfig.show_top_shares ? (
+      <LiveHeroLineChart
+        title="Top Shares"
+        badge="US Equities"
+        items={overview?.categories.stocks ?? []}
+        loadingItems={overviewLoading}
+        showChart={dashConfig.show_live_hero_chart}
+      />
+    ) : null,
+    news_section: newsSectionNode,
+    oil_commodities: dashConfig.show_oil_commodities ? (
+      <LiveHeroLineChart
+        title="Oil & Commodities"
+        badge="Energy & Metals"
+        items={overview?.categories.oil ?? []}
+        loadingItems={overviewLoading}
+        showChart={dashConfig.show_live_hero_chart}
+      />
+    ) : null,
+    forex_indices: dashConfig.show_forex_indices ? (
+      <LiveHeroLineChart
+        title="Forex & Indices"
+        badge="Global Macro"
+        items={overview?.categories.forex_indices ?? []}
+        loadingItems={overviewLoading}
+        showChart={dashConfig.show_live_hero_chart}
+      />
+    ) : null,
+  };
+
+  return (
+    <AppShell title="Dashboard" fullWidth>
+      <div className="w-full space-y-5">
+        {orderedSections.map((secKey) => {
+          const node = sectionRenderers[secKey];
+          if (!node) return null;
+          return <div key={secKey}>{node}</div>;
+        })}
+
+        {/* Bottom: Monitored Open Trades */}
+        <section className="rounded-xl border border-subtle bg-surface p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-6 dark:shadow-none">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold text-ink">
+                Monitored Open Trades
+              </h2>
+              <p className="mt-0.5 text-xs text-ink-muted">
+                From your linked, read-only exchange accounts — alerts only, no
+                auto-trading
+              </p>
+            </div>
+            <span className="rounded-full border border-subtle bg-surface-muted px-2.5 py-1 text-[11px] font-medium text-ink-secondary">
+              Coming Soon
+            </span>
+          </div>
+
+          <div className="mt-4 rounded-xl border border-dashed border-subtle bg-surface-muted/40 px-5 py-6 text-center">
+            <p className="text-xs text-ink-secondary">
+              No exchange accounts linked yet. Signed in as{" "}
+              <span className="font-semibold text-ink">{user?.email}</span> (
+              {user?.auth_provider}).
             </p>
           </div>
-          <span className="rounded-full border border-subtle bg-surface-muted px-2.5 py-1 text-[11px] font-medium text-ink-secondary">
-            Coming Soon
-          </span>
-        </div>
-
-        <div className="mt-4 rounded-xl border border-dashed border-subtle bg-surface-muted/40 px-5 py-6 text-center">
-          <p className="text-xs text-ink-secondary">
-            No exchange accounts linked yet. Signed in as{" "}
-            <span className="font-semibold text-ink">{user?.email}</span> (
-            {user?.auth_provider}).
-          </p>
-        </div>
-      </section>
+        </section>
+      </div>
     </AppShell>
   );
 }

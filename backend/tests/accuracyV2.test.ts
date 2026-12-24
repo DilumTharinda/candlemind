@@ -63,7 +63,7 @@ describe("Accuracy Engine v2 (Phases A–F)", () => {
   });
 
   it("calibrates confidence conservatively and detects cold streaks (Phase D)", () => {
-    expect(ENGINE_VERSION).toBe("v2.0-regime-calibrated");
+    expect(ENGINE_VERSION).toBe("v3.0-institutional-smc-calibrated");
 
     const cal = calibrateConfidence({
       compositeScore: 60,

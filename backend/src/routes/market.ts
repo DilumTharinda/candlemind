@@ -1,5 +1,7 @@
 import { Hono } from "hono";
 
+import { createRateLimiter } from "../middleware/rateLimit";
+
 import {
   CandlesQuerySchema,
   MARKET_CATEGORIES,
@@ -26,6 +28,15 @@ import {
 import type { Env } from "../types/env";
 
 export const marketRoute = new Hono<{ Bindings: Env }>();
+
+marketRoute.use(
+  "*",
+  createRateLimiter({
+    keyPrefix: "market-public",
+    maxRequests: 180,
+    windowMs: 60_000,
+  })
+);
 
 marketRoute.get("/dashboard-overview", async (c) => {
   try {

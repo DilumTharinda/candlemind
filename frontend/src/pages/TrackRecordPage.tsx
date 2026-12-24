@@ -7,6 +7,7 @@ import {
   TrackRecordSkeleton,
 } from "../components/LoadingSkeletons";
 import { useAuth } from "../context/AuthContext";
+import { fmtPrice } from "../lib/format";
 import {
   ApiError,
   checkAlerts,
@@ -32,13 +33,6 @@ const STATUS_TABS = [
   { id: "losses", label: "Losses (SL)" },
   { id: "no_trade", label: "No Trade" },
 ] as const;
-
-function fmtPrice(n: number | null): string {
-  if (n === null || !Number.isFinite(n)) return "—";
-  if (Math.abs(n) >= 1000) return n.toLocaleString(undefined, { maximumFractionDigits: 2 });
-  if (Math.abs(n) >= 1) return n.toFixed(2);
-  return n.toFixed(4);
-}
 
 function statusBadge(entry: TrackRecordEntryDto): { label: string; cls: string } {
   const s = entry.outcome?.outcome_status ?? entry.status;

@@ -1,3 +1,4 @@
+import { fetchWithTimeout } from "../../lib/http";
 import type { Env } from "../../types/env";
 
 export const EMAIL_OTP_TTL_SECONDS = 10 * 60; // 10 minutes
@@ -31,19 +32,23 @@ export async function sendEmailOtp(
     return { delivered: false };
   }
 
-  const res = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
+  const res = await fetchWithTimeout(
+    "https://api.resend.com/emails",
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from,
+        to: [email],
+        subject: subjectMap[purpose],
+        text: `Your CandleMind verification code is: ${code}\n\nThis code expires in 10 minutes. If you did not request this code, you can safely ignore this email.`,
+      }),
     },
-    body: JSON.stringify({
-      from,
-      to: [email],
-      subject: subjectMap[purpose],
-      text: `Your CandleMind verification code is: ${code}\n\nThis code expires in 10 minutes. If you did not request this code, you can safely ignore this email.`,
-    }),
-  });
+    10_000
+  );
 
   if (!res.ok) {
     const details = await res.text().catch(() => "");

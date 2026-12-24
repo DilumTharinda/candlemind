@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 
 import { requireAuth, type AuthVariables } from "../middleware/auth";
+import { createRateLimiter } from "../middleware/rateLimit";
 import {
   MARKET_CATEGORIES,
   SUPPORTED_TIMEFRAMES,
@@ -96,6 +97,25 @@ export const predictionsRoute = new Hono<{
 }>();
 
 predictionsRoute.use("*", requireAuth);
+
+const aiGenerateLimiter = createRateLimiter({
+  keyPrefix: "ai-generate",
+  maxRequests: 25,
+  windowMs: 5 * 60_000,
+  byUser: true,
+});
+
+const aiScreenerLimiter = createRateLimiter({
+  keyPrefix: "ai-screener",
+  maxRequests: 35,
+  windowMs: 5 * 60_000,
+  byUser: true,
+});
+
+predictionsRoute.use("/analyze", aiGenerateLimiter);
+predictionsRoute.use("/chat", aiGenerateLimiter);
+predictionsRoute.use("/screener", aiScreenerLimiter);
+predictionsRoute.use("/screener/*", aiScreenerLimiter);
 
 predictionsRoute.post("/analyze", async (c) => {
   let rawBody: unknown;

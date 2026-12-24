@@ -1,3 +1,4 @@
+import { fetchWithTimeout } from "../../lib/http";
 import type { Env } from "../../types/env";
 
 export interface GoogleUserInfo {
@@ -44,17 +45,21 @@ export async function exchangeGoogleCodeForUser(
     throw new Error("Google OAuth is not configured on the server");
   }
 
-  const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      code,
-      client_id: clientId,
-      client_secret: clientSecret,
-      redirect_uri: redirectUri,
-      grant_type: "authorization_code",
-    }).toString(),
-  });
+  const tokenRes = await fetchWithTimeout(
+    "https://oauth2.googleapis.com/token",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        code,
+        client_id: clientId,
+        client_secret: clientSecret,
+        redirect_uri: redirectUri,
+        grant_type: "authorization_code",
+      }).toString(),
+    },
+    10_000
+  );
 
   if (!tokenRes.ok) {
     throw new Error("Failed to exchange Google authorization code");
@@ -65,11 +70,12 @@ export async function exchangeGoogleCodeForUser(
     throw new Error("Google token response missing access_token");
   }
 
-  const userRes = await fetch(
+  const userRes = await fetchWithTimeout(
     "https://openidconnect.googleapis.com/v1/userinfo",
     {
       headers: { Authorization: `Bearer ${tokenData.access_token}` },
-    }
+    },
+    10_000
   );
 
   if (!userRes.ok) {

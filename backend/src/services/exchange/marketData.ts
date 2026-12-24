@@ -1,4 +1,5 @@
 import { createSupabaseAdminClient } from "../../db/supabase";
+import { TtlCache } from "../../lib/ttlCache";
 import type {
   CandleDto,
   MarketCategory,
@@ -842,7 +843,7 @@ async function fetchYahooCandles(
 }
 
 const CANDLE_CACHE_TTL_MS = 45 * 1000;
-const candleCache = new Map<string, { expiresAt: number; candles: CandleDto[] }>();
+const candleCache = new TtlCache<string, CandleDto[]>(150);
 
 export async function fetchCandlesFromExchange(
   symbol: string,
@@ -855,8 +856,8 @@ export async function fetchCandlesFromExchange(
   const exchKey = normalizeCryptoExchangeId(preferredExchange) ?? "auto";
   const cacheKey = `${symbol.toUpperCase()}|${market}|${exchKey}|${timeframe}|${limit}|${endTime ?? "live"}`;
   const cached = candleCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now()) {
-    return cached.candles;
+  if (cached) {
+    return cached;
   }
 
   const candles = isCryptoMarket(market)
@@ -871,14 +872,7 @@ export async function fetchCandlesFromExchange(
     : await fetchYahooCandles(symbol, market, timeframe, limit, endTime);
 
   if (candles.length > 0) {
-    if (candleCache.size > 120) {
-      const oldestKey = candleCache.keys().next().value;
-      if (oldestKey) candleCache.delete(oldestKey);
-    }
-    candleCache.set(cacheKey, {
-      expiresAt: Date.now() + CANDLE_CACHE_TTL_MS,
-      candles,
-    });
+    candleCache.set(cacheKey, candles, CANDLE_CACHE_TTL_MS);
   }
 
   return candles;

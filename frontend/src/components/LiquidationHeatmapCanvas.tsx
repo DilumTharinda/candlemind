@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { OhlcvCandle } from "./Chart/indicators";
+import { fmtPrice } from "../lib/format";
 import {
   type LiquidationHeatmapDto,
   type MarketCandleDto,
@@ -34,13 +35,6 @@ function fmtUsd(val: number | null): string {
   if (val >= 1_000_000) return `$${(val / 1_000_000).toFixed(2)}M`;
   if (val >= 1_000) return `$${(val / 1_000).toFixed(1)}K`;
   return `$${val.toFixed(0)}`;
-}
-
-function fmtPrice(p: number): string {
-  if (!Number.isFinite(p)) return "—";
-  if (p >= 1000) return p.toLocaleString(undefined, { maximumFractionDigits: 2 });
-  if (p >= 1) return p.toFixed(2);
-  return p.toFixed(4);
 }
 
 function fmtTime(sec: number, tf: string): string {

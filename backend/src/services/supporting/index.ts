@@ -1,3 +1,5 @@
+import { fetchWithTimeout } from "../../lib/http";
+import { TtlCache } from "../../lib/ttlCache";
 import type { Env } from "../../types/env";
 import { fetchAggregatedNews } from "../news";
 
@@ -137,14 +139,8 @@ const NULL_SUPPORTING_CACHE_TTL_MS = 20_000;
 const FEAR_GREED_CACHE_TTL_MS = 5 * 60_000;
 const MACRO_ONCHAIN_CACHE_TTL_MS = 2 * 60_000;
 
-const orderBookCache = new Map<
-  string,
-  { expiresAt: number; value: OrderBookSummaryDto | null }
->();
-const derivativesCache = new Map<
-  string,
-  { expiresAt: number; value: DerivativesMetricsDto | null }
->();
+const orderBookCache = new TtlCache<string, OrderBookSummaryDto | null>(150);
+const derivativesCache = new TtlCache<string, DerivativesMetricsDto | null>(150);
 let fearGreedCache: { expiresAt: number; value: FearGreedDto | null } | null =
   null;
 let macroOnChainCache: { expiresAt: number; value: MacroOnChainDto } | null =
@@ -154,17 +150,17 @@ export async function fetchOrderBookSummary(
   symbol: string
 ): Promise<OrderBookSummaryDto | null> {
   const dash = toDash(symbol);
-  const now = Date.now();
   const cached = orderBookCache.get(dash);
-  if (cached && cached.expiresAt > now) {
-    return cached.value;
+  if (cached !== undefined) {
+    return cached;
   }
 
   // 1. KuCoin public order book (no Cloudflare geo-block)
   try {
-    const res = await fetch(
+    const res = await fetchWithTimeout(
       `https://api.kucoin.com/api/v1/market/orderbook/level2_20?symbol=${encodeURIComponent(dash)}`,
-      { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } }
+      { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } },
+      6_000
     );
     if (res.ok) {
       const json = (await res.json()) as {
@@ -174,10 +170,7 @@ export async function fetchOrderBookSummary(
       const asks = json.data?.asks ?? [];
       if (bids.length > 0 && asks.length > 0) {
         const result = summarizeBook(symbol, "KuCoin", bids, asks);
-        orderBookCache.set(dash, {
-          expiresAt: Date.now() + ORDER_BOOK_CACHE_TTL_MS,
-          value: result,
-        });
+        orderBookCache.set(dash, result, ORDER_BOOK_CACHE_TTL_MS);
         return result;
       }
     }
@@ -187,9 +180,10 @@ export async function fetchOrderBookSummary(
 
   // 2. OKX public order book
   try {
-    const res = await fetch(
+    const res = await fetchWithTimeout(
       `https://www.okx.com/api/v5/market/books?instId=${encodeURIComponent(dash)}&sz=20`,
-      { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } }
+      { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } },
+      6_000
     );
     if (res.ok) {
       const json = (await res.json()) as {
@@ -201,10 +195,7 @@ export async function fetchOrderBookSummary(
       const book = json.data?.[0];
       if (book?.bids?.length && book?.asks?.length) {
         const result = summarizeBook(symbol, "OKX", book.bids, book.asks);
-        orderBookCache.set(dash, {
-          expiresAt: Date.now() + ORDER_BOOK_CACHE_TTL_MS,
-          value: result,
-        });
+        orderBookCache.set(dash, result, ORDER_BOOK_CACHE_TTL_MS);
         return result;
       }
     }
@@ -212,18 +203,15 @@ export async function fetchOrderBookSummary(
     // ignore
   }
 
-  orderBookCache.set(dash, {
-    expiresAt: Date.now() + NULL_SUPPORTING_CACHE_TTL_MS,
-    value: null,
-  });
+  orderBookCache.set(dash, null, NULL_SUPPORTING_CACHE_TTL_MS);
   return null;
 }
 
 // Rolling 15-minute order-book ratio cache per symbol to filter transient spoofed walls
-const rollingBookHistory = new Map<
+const rollingBookHistory = new TtlCache<
   string,
   Array<{ ts: number; ratio: number }>
->();
+>(150);
 
 export function classifyOiPriceRegime(
   oiChangePct: number | null | undefined,
@@ -338,7 +326,7 @@ function summarizeBook(
   );
   prev.push({ ts: now, ratio: instantFilteredRatio });
   const trimmed = prev.slice(-4);
-  rollingBookHistory.set(key, trimmed);
+  rollingBookHistory.set(key, trimmed, 15 * 60 * 1000, now);
   const smoothedBidRatioPercent = round(
     trimmed.reduce((s, x) => s + x.ratio, 0) / trimmed.length,
     1
@@ -373,10 +361,9 @@ export async function fetchDerivativesMetrics(
   symbol: string
 ): Promise<DerivativesMetricsDto | null> {
   const dash = toDash(symbol);
-  const now = Date.now();
   const cached = derivativesCache.get(dash);
-  if (cached && cached.expiresAt > now) {
-    return cached.value;
+  if (cached !== undefined) {
+    return cached;
   }
 
   const baseCcy = dash.split("-")[0] || "BTC";
@@ -385,25 +372,30 @@ export async function fetchDerivativesMetrics(
   try {
     const [fundRes, oiRes, tickerRes, oiHistRes, lsRatioRes] =
       await Promise.allSettled([
-        fetch(
+        fetchWithTimeout(
           `https://www.okx.com/api/v5/public/funding-rate?instId=${encodeURIComponent(swapInst)}`,
-          { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } }
+          { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } },
+          6_000
         ),
-        fetch(
+        fetchWithTimeout(
           `https://www.okx.com/api/v5/public/open-interest?instType=SWAP&instId=${encodeURIComponent(swapInst)}`,
-          { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } }
+          { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } },
+          6_000
         ),
-        fetch(
+        fetchWithTimeout(
           `https://www.okx.com/api/v5/market/ticker?instId=${encodeURIComponent(swapInst)}`,
-          { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } }
+          { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } },
+          6_000
         ),
-        fetch(
+        fetchWithTimeout(
           `https://www.okx.com/api/v5/rubik/stat/contracts/open-interest-volume?ccy=${encodeURIComponent(baseCcy)}&period=1H`,
-          { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } }
+          { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } },
+          6_000
         ),
-        fetch(
+        fetchWithTimeout(
           `https://www.okx.com/api/v5/rubik/stat/contracts/long-short-account-ratio?ccy=${encodeURIComponent(baseCcy)}&period=1H`,
-          { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } }
+          { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } },
+          6_000
         ),
       ]);
 
@@ -514,20 +506,14 @@ export async function fetchDerivativesMetrics(
         markPrice,
         dataQuality: "measured",
       };
-      derivativesCache.set(dash, {
-        expiresAt: Date.now() + DERIVATIVES_CACHE_TTL_MS,
-        value: result,
-      });
+      derivativesCache.set(dash, result, DERIVATIVES_CACHE_TTL_MS);
       return result;
     }
   } catch {
     // ignore
   }
 
-  derivativesCache.set(dash, {
-    expiresAt: Date.now() + NULL_SUPPORTING_CACHE_TTL_MS,
-    value: null,
-  });
+  derivativesCache.set(dash, null, NULL_SUPPORTING_CACHE_TTL_MS);
   return null;
 }
 
@@ -536,9 +522,11 @@ export async function fetchFearAndGreedIndex(): Promise<FearGreedDto | null> {
     return fearGreedCache.value;
   }
   try {
-    const res = await fetch("https://api.alternative.me/fng/?limit=7", {
-      headers: { Accept: "application/json", "User-Agent": BROWSER_UA },
-    });
+    const res = await fetchWithTimeout(
+      "https://api.alternative.me/fng/?limit=7",
+      { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } },
+      6_000
+    );
     if (!res.ok) return null;
     const json = (await res.json()) as {
       data?: Array<{
@@ -574,9 +562,10 @@ async function fetchYahooQuote(
   ticker: string
 ): Promise<{ price: number; changePercent: number } | null> {
   try {
-    const res = await fetch(
+    const res = await fetchWithTimeout(
       `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?interval=1d&range=5d`,
-      { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } }
+      { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } },
+      6_000
     );
     if (!res.ok) return null;
     const json = (await res.json()) as {
@@ -616,15 +605,17 @@ export async function fetchMacroAndOnChain(
 
   const [cgRes, dxy, sp500, oil, mempoolRes, feesRes, heightRes] =
     await Promise.allSettled([
-      fetch("https://api.coingecko.com/api/v3/global", {
-        headers: cgHeaders,
-      }),
+      fetchWithTimeout(
+        "https://api.coingecko.com/api/v3/global",
+        { headers: cgHeaders },
+        6_000
+      ),
       fetchYahooQuote("DX-Y.NYB"),
       fetchYahooQuote("^GSPC"),
       fetchYahooQuote("CL=F"),
-      fetch("https://mempool.space/api/mempool"),
-      fetch("https://mempool.space/api/v1/fees/recommended"),
-      fetch("https://mempool.space/api/blocks/tip/height"),
+      fetchWithTimeout("https://mempool.space/api/mempool", {}, 6_000),
+      fetchWithTimeout("https://mempool.space/api/v1/fees/recommended", {}, 6_000),
+      fetchWithTimeout("https://mempool.space/api/blocks/tip/height", {}, 6_000),
     ]);
 
   let btcDominance: number | null = null;

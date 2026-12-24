@@ -1,3 +1,12 @@
+import {
+  API_BASE_URL,
+  ApiError,
+  registerAuthRefreshHandler,
+  request,
+} from "./apiClient";
+
+export { ApiError, registerAuthRefreshHandler };
+
 export interface HealthStatus {
   status: string;
   service: string;
@@ -237,54 +246,8 @@ export interface Enable2FAEmailResponse {
 
 export type Enable2FAResponse = Enable2FATotpResponse | Enable2FAEmailResponse;
 
-interface ApiErrorBody {
-  error?: {
-    code?: string;
-    message?: string;
-  };
-}
-
-export class ApiError extends Error {
-  code: string;
-  status: number;
-
-  constructor(message: string, code: string, status: number) {
-    super(message);
-    this.name = "ApiError";
-    this.code = code;
-    this.status = status;
-  }
-}
-
-const API_BASE_URL = (import.meta.env.VITE_API_URL ?? "").replace(/\/$/, "");
-
 export function getGoogleAuthUrl(): string {
   return `${API_BASE_URL}/api/v1/auth/google`;
-}
-
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...(init.headers ?? {}),
-    },
-  });
-
-  if (!response.ok) {
-    let message = "Something went wrong. Please try again.";
-    let code = "REQUEST_FAILED";
-    try {
-      const body = (await response.json()) as ApiErrorBody;
-      if (body.error?.message) message = body.error.message;
-      if (body.error?.code) code = body.error.code;
-    } catch {
-      // ignore non-JSON error bodies
-    }
-    throw new ApiError(message, code, response.status);
-  }
-
-  return response.json() as Promise<T>;
 }
 
 export function fetchHealth(): Promise<HealthStatus> {

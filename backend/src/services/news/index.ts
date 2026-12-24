@@ -1,5 +1,8 @@
 import { createSupabaseAdminClient } from "../../db/supabase";
+import { fetchWithTimeout } from "../../lib/http";
 import type { Env } from "../../types/env";
+
+const NEWS_FETCH_TIMEOUT_MS = 7_000;
 
 export type SentimentLabel = "bullish" | "bearish" | "neutral";
 
@@ -227,12 +230,16 @@ async function fetchRssFeed(
   publisherName: string,
   limit = 15
 ): Promise<NewsArticleDto[]> {
-  const res = await fetch(url, {
-    headers: {
-      Accept: "application/rss+xml, application/xml, text/xml, */*",
-      "User-Agent": BROWSER_UA,
+  const res = await fetchWithTimeout(
+    url,
+    {
+      headers: {
+        Accept: "application/rss+xml, application/xml, text/xml, */*",
+        "User-Agent": BROWSER_UA,
+      },
     },
-  });
+    NEWS_FETCH_TIMEOUT_MS
+  );
   if (!res.ok) throw new Error(`${publisherName} RSS HTTP ${res.status}`);
   const xml = await res.text();
   const itemMatches = xml.match(/<item\b[^>]*>[\s\S]*?<\/item>/gi) ?? [];
@@ -287,9 +294,10 @@ async function fetchRssFeed(
 /* ───────────────────────── API Key Providers (Finnhub, NewsAPI, Marketaux, AlphaVantage, CryptoPanic) ───────────────────────── */
 
 async function fetchCryptoPanicNews(apiKey: string): Promise<NewsArticleDto[]> {
-  const res = await fetch(
+  const res = await fetchWithTimeout(
     `https://cryptopanic.com/api/v1/posts/?auth_token=${encodeURIComponent(apiKey)}&public=true&kind=news`,
-    { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } }
+    { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } },
+    NEWS_FETCH_TIMEOUT_MS
   );
   if (!res.ok) throw new Error(`CryptoPanic HTTP ${res.status}`);
   const data = (await res.json()) as {
@@ -329,9 +337,10 @@ async function fetchNewsApiArticles(apiKey: string): Promise<NewsArticleDto[]> {
   const query = encodeURIComponent(
     'bitcoin OR crypto OR ethereum OR "stock market" OR nvidia OR gold'
   );
-  const res = await fetch(
+  const res = await fetchWithTimeout(
     `https://newsapi.org/v2/everything?q=${query}&language=en&sortBy=publishedAt&pageSize=20&apiKey=${encodeURIComponent(apiKey)}`,
-    { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } }
+    { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } },
+    NEWS_FETCH_TIMEOUT_MS
   );
   if (!res.ok) {
     const body = await res.text().catch(() => "");
@@ -379,9 +388,10 @@ async function fetchFinnhubNews(apiKey: string): Promise<NewsArticleDto[]> {
   const categories = ["crypto", "general", "forex"];
   const settled = await Promise.allSettled(
     categories.map(async (cat) => {
-      const res = await fetch(
+      const res = await fetchWithTimeout(
         `https://finnhub.io/api/v1/news?category=${cat}&token=${encodeURIComponent(apiKey)}`,
-        { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } }
+        { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } },
+        NEWS_FETCH_TIMEOUT_MS
       );
       if (!res.ok) throw new Error(`Finnhub ${cat} HTTP ${res.status}`);
       return (await res.json()) as Array<{
@@ -430,9 +440,10 @@ async function fetchFinnhubNews(apiKey: string): Promise<NewsArticleDto[]> {
 }
 
 async function fetchMarketauxNews(apiKey: string): Promise<NewsArticleDto[]> {
-  const res = await fetch(
+  const res = await fetchWithTimeout(
     `https://api.marketaux.com/v1/news/all?language=en&limit=10&api_token=${encodeURIComponent(apiKey)}`,
-    { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } }
+    { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } },
+    NEWS_FETCH_TIMEOUT_MS
   );
   if (!res.ok) {
     const body = await res.text().catch(() => "");
@@ -495,9 +506,10 @@ async function fetchMarketauxNews(apiKey: string): Promise<NewsArticleDto[]> {
 }
 
 async function fetchAlphaVantageNews(apiKey: string): Promise<NewsArticleDto[]> {
-  const res = await fetch(
+  const res = await fetchWithTimeout(
     `https://www.alphavantage.co/query?function=NEWS_SENTIMENT&limit=15&apikey=${encodeURIComponent(apiKey)}`,
-    { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } }
+    { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } },
+    NEWS_FETCH_TIMEOUT_MS
   );
   if (!res.ok) throw new Error(`AlphaVantage HTTP ${res.status}`);
   const json = (await res.json()) as {
@@ -791,9 +803,10 @@ async function fetchBybitListings(
   type: "new_crypto" | "delistings",
   limit = 10
 ): Promise<NewsArticleDto[]> {
-  const res = await fetch(
+  const res = await fetchWithTimeout(
     `https://api.bybit.com/v5/announcements/index?locale=en-US&type=${type}&limit=${limit}`,
-    { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } }
+    { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } },
+    NEWS_FETCH_TIMEOUT_MS
   );
   if (!res.ok) throw new Error(`Bybit ${type} HTTP ${res.status}`);
   const json = (await res.json()) as {
@@ -840,9 +853,10 @@ async function fetchKuCoinListings(
   annType: "new-listings" | "delistings",
   limit = 10
 ): Promise<NewsArticleDto[]> {
-  const res = await fetch(
+  const res = await fetchWithTimeout(
     `https://api.kucoin.com/api/v3/announcements?annType=${annType}&lang=en_US&pageSize=${limit}`,
-    { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } }
+    { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } },
+    NEWS_FETCH_TIMEOUT_MS
   );
   if (!res.ok) throw new Error(`KuCoin ${annType} HTTP ${res.status}`);
   const json = (await res.json()) as {
@@ -890,9 +904,10 @@ async function fetchOkxListings(
   annType: "announcements-new-listings" | "announcements-delistings",
   limit = 10
 ): Promise<NewsArticleDto[]> {
-  const res = await fetch(
+  const res = await fetchWithTimeout(
     `https://www.okx.com/api/v5/support/announcements?annType=${annType}`,
-    { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } }
+    { headers: { Accept: "application/json", "User-Agent": BROWSER_UA } },
+    NEWS_FETCH_TIMEOUT_MS
   );
   if (!res.ok) throw new Error(`OKX ${annType} HTTP ${res.status}`);
   const json = (await res.json()) as {

@@ -1,6 +1,7 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 
 import { type AuthVariables, requireAuth } from "../middleware/auth";
+import { createRateLimiter } from "../middleware/rateLimit";
 import {
   type AuthTokenResponse,
   Confirm2FARequestSchema,
@@ -57,12 +58,73 @@ function toUserProfile(user: UserRecord): UserProfile {
   };
 }
 
+let warnedEncryptionFallback = false;
+
 function getEncryptionSecret(env?: Env): string {
-  const secret = env?.EXCHANGE_KEY_ENCRYPTION_SECRET || env?.JWT_SECRET;
+  if (env?.EXCHANGE_KEY_ENCRYPTION_SECRET && env.EXCHANGE_KEY_ENCRYPTION_SECRET.length >= 16) {
+    return env.EXCHANGE_KEY_ENCRYPTION_SECRET;
+  }
+  const secret = env?.JWT_SECRET;
   if (!secret || secret.length < 16) {
     throw new Error("Encryption secret is not configured");
   }
+  if (!warnedEncryptionFallback) {
+    warnedEncryptionFallback = true;
+    console.warn(
+      "[security] EXCHANGE_KEY_ENCRYPTION_SECRET is not set; falling back to JWT_SECRET. Configure a dedicated 32+ char secret in production."
+    );
+  }
   return secret;
+}
+
+const REFRESH_COOKIE_NAME = "cm_refresh_token";
+
+function setRefreshCookie(
+  c: Context<{ Bindings: Env; Variables: AuthVariables }>,
+  refreshToken: string
+): void {
+  const isSecure = c.req.url.startsWith("https://");
+  const attrs = [
+    `${REFRESH_COOKIE_NAME}=${encodeURIComponent(refreshToken)}`,
+    "HttpOnly",
+    "Path=/api/v1/auth",
+    `Max-Age=${REFRESH_TOKEN_TTL_SECONDS}`,
+    isSecure ? "SameSite=None" : "SameSite=Lax",
+    ...(isSecure ? ["Secure"] : []),
+  ];
+  c.header("Set-Cookie", attrs.join("; "));
+}
+
+function clearRefreshCookie(
+  c: Context<{ Bindings: Env; Variables: AuthVariables }>
+): void {
+  const isSecure = c.req.url.startsWith("https://");
+  const attrs = [
+    `${REFRESH_COOKIE_NAME}=`,
+    "HttpOnly",
+    "Path=/api/v1/auth",
+    "Max-Age=0",
+    isSecure ? "SameSite=None" : "SameSite=Lax",
+    ...(isSecure ? ["Secure"] : []),
+  ];
+  c.header("Set-Cookie", attrs.join("; "));
+}
+
+function readRefreshCookie(
+  c: Context<{ Bindings: Env; Variables: AuthVariables }>
+): string | null {
+  const cookieHeader = c.req.header("Cookie");
+  if (!cookieHeader) return null;
+  for (const part of cookieHeader.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx <= 0) continue;
+    const name = part.slice(0, idx).trim();
+    if (name === REFRESH_COOKIE_NAME) {
+      const val = part.slice(idx + 1).trim();
+      return val ? decodeURIComponent(val) : null;
+    }
+  }
+  return null;
 }
 
 function resolveFrontendUrl(requestUrl: string, env?: Env): string {
@@ -159,6 +221,25 @@ export const authRoute = new Hono<{
   Variables: AuthVariables;
 }>();
 
+const authStrictLimiter = createRateLimiter({
+  keyPrefix: "auth-strict",
+  maxRequests: 15,
+  windowMs: 5 * 60_000,
+});
+
+const authRefreshLimiter = createRateLimiter({
+  keyPrefix: "auth-refresh",
+  maxRequests: 40,
+  windowMs: 5 * 60_000,
+});
+
+authRoute.use("/signup", authStrictLimiter);
+authRoute.use("/login", authStrictLimiter);
+authRoute.use("/2fa/verify", authStrictLimiter);
+authRoute.use("/2fa/confirm", authStrictLimiter);
+authRoute.use("/2fa/disable", authStrictLimiter);
+authRoute.use("/refresh", authRefreshLimiter);
+
 authRoute.post("/signup", async (c) => {
   let body: unknown;
   try {
@@ -212,6 +293,7 @@ authRoute.post("/signup", async (c) => {
   });
 
   const tokens = await issueSessionTokens(user, c.env, repo);
+  setRefreshCookie(c, tokens.refresh_token);
   return c.json(tokens, 201);
 });
 
@@ -293,26 +375,31 @@ authRoute.post("/login", async (c) => {
   }
 
   const tokens = await issueSessionTokens(user, c.env, repo);
+  setRefreshCookie(c, tokens.refresh_token);
   return c.json(tokens, 200);
 });
 
 authRoute.post("/refresh", async (c) => {
-  let body: unknown;
+  let body: unknown = {};
   try {
     body = await c.req.json();
   } catch {
-    return c.json(
-      {
-        error: {
-          code: "INVALID_JSON",
-          message: "Request body must be valid JSON.",
-        },
-      },
-      400
-    );
+    body = {};
   }
 
-  const parsed = RefreshRequestSchema.safeParse(body);
+  const cookieToken = readRefreshCookie(c);
+  const bodyObj =
+    typeof body === "object" && body !== null
+      ? (body as Record<string, unknown>)
+      : {};
+  const candidateToken =
+    typeof bodyObj.refresh_token === "string" && bodyObj.refresh_token.trim()
+      ? bodyObj.refresh_token
+      : cookieToken ?? "";
+
+  const parsed = RefreshRequestSchema.safeParse({
+    refresh_token: candidateToken,
+  });
   if (!parsed.success) {
     return c.json(
       {
@@ -370,26 +457,31 @@ authRoute.post("/refresh", async (c) => {
   }
 
   const tokens = await issueSessionTokens(user, c.env, repo);
+  setRefreshCookie(c, tokens.refresh_token);
   return c.json(tokens, 200);
 });
 
 authRoute.post("/logout", requireAuth, async (c) => {
-  let body: unknown;
+  let body: unknown = {};
   try {
     body = await c.req.json();
   } catch {
-    return c.json(
-      {
-        error: {
-          code: "INVALID_JSON",
-          message: "Request body must be valid JSON.",
-        },
-      },
-      400
-    );
+    body = {};
   }
 
-  const parsed = LogoutRequestSchema.safeParse(body);
+  const cookieToken = readRefreshCookie(c);
+  const bodyObj =
+    typeof body === "object" && body !== null
+      ? (body as Record<string, unknown>)
+      : {};
+  const candidateToken =
+    typeof bodyObj.refresh_token === "string" && bodyObj.refresh_token.trim()
+      ? bodyObj.refresh_token
+      : cookieToken ?? "";
+
+  const parsed = LogoutRequestSchema.safeParse({
+    refresh_token: candidateToken,
+  });
   if (!parsed.success) {
     return c.json(
       {
@@ -406,6 +498,7 @@ authRoute.post("/logout", requireAuth, async (c) => {
   const repo = createAuthRepository(c.env);
   const tokenHash = await hashToken(parsed.data.refresh_token);
   await repo.deleteRefreshTokenByHash(tokenHash);
+  clearRefreshCookie(c);
 
   return c.json({ message: "Signed out successfully." }, 200);
 });
@@ -511,6 +604,7 @@ authRoute.get("/google/callback", async (c) => {
     }
 
     const tokens = await issueSessionTokens(user, c.env, repo);
+    setRefreshCookie(c, tokens.refresh_token);
     const hashParams = new URLSearchParams({
       refresh_token: tokens.refresh_token,
     });
@@ -860,6 +954,7 @@ authRoute.post("/2fa/verify", async (c) => {
   }
 
   const tokens = await issueSessionTokens(user, c.env, repo);
+  setRefreshCookie(c, tokens.refresh_token);
   return c.json(tokens, 200);
 });
 

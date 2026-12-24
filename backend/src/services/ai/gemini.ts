@@ -1,5 +1,9 @@
 import { z } from "zod";
 
+import { fetchWithTimeout } from "../../lib/http";
+
+const GEMINI_TIMEOUT_MS = 28_000;
+
 export const AiRiskReviewSchema = z.object({
   decision: z.enum(["approve", "downgrade", "veto"]).default("approve"),
   confidence_adjustment: z.number().min(-25).max(15).default(0),
@@ -166,14 +170,18 @@ async function postGeminiWithFallback(
     const maxAttempts = model === primaryModel ? 2 : 1;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      const aiStudioRes = await fetch(buildAiStudioEndpoint(model), {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": cleanKey,
+      const aiStudioRes = await fetchWithTimeout(
+        buildAiStudioEndpoint(model),
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": cleanKey,
+          },
+          body: JSON.stringify(body),
         },
-        body: JSON.stringify(body),
-      });
+        GEMINI_TIMEOUT_MS
+      );
 
       if (aiStudioRes.ok) {
         return { res: aiStudioRes, modelUsed: model };
@@ -209,13 +217,14 @@ async function postGeminiWithFallback(
     cleanKey.startsWith("AQ.") &&
     (lastRes.status === 401 || lastRes.status === 403)
   ) {
-    const vertexRes = await fetch(
+    const vertexRes = await fetchWithTimeout(
       buildVertexExpressEndpoint(cleanKey, primaryModel),
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
-      }
+      },
+      GEMINI_TIMEOUT_MS
     );
     if (vertexRes.ok) {
       return { res: vertexRes, modelUsed: primaryModel };
@@ -385,27 +394,32 @@ async function fetchGeminiModelOnce(
   body: Record<string, unknown>
 ): Promise<Response> {
   const cleanKey = apiKey.trim();
-  const aiStudioRes = await fetch(buildAiStudioEndpoint(model), {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-goog-api-key": cleanKey,
+  const aiStudioRes = await fetchWithTimeout(
+    buildAiStudioEndpoint(model),
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": cleanKey,
+      },
+      body: JSON.stringify(body),
     },
-    body: JSON.stringify(body),
-  });
+    GEMINI_TIMEOUT_MS
+  );
 
   if (
     !aiStudioRes.ok &&
     cleanKey.startsWith("AQ.") &&
     (aiStudioRes.status === 401 || aiStudioRes.status === 403)
   ) {
-    const vertexRes = await fetch(
+    const vertexRes = await fetchWithTimeout(
       buildVertexExpressEndpoint(cleanKey, model),
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
-      }
+      },
+      GEMINI_TIMEOUT_MS
     );
     if (vertexRes.ok) {
       return vertexRes;

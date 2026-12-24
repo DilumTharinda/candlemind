@@ -7,6 +7,8 @@ import type {
 } from "lightweight-charts";
 import { useEffect, useState } from "react";
 
+import { fmtPrice } from "../../lib/format";
+
 import {
   findPredictionAnchorIndex,
   resolveEffectiveTargets,
@@ -93,13 +95,6 @@ interface Props {
   chartHeight: number;
   /** Bumped on every scroll/zoom/resize frame */
   renderTick: number;
-}
-
-function fmtPrice(v: number): string {
-  if (!Number.isFinite(v)) return "—";
-  if (Math.abs(v) >= 1000) return v.toLocaleString(undefined, { maximumFractionDigits: 2 });
-  if (Math.abs(v) >= 1) return v.toFixed(2);
-  return v.toFixed(4);
 }
 
 /** Resolve vertical collisions so callout badges never overlap each other */

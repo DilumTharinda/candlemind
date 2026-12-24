@@ -14,6 +14,7 @@ import {
   loginUser,
   logoutUser,
   refreshSession,
+  registerAuthRefreshHandler,
   signupUser,
   verifyTwoFactorLogin,
 } from "../lib/api";
@@ -54,6 +55,42 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAccessToken(null);
     localStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY);
   }, []);
+
+  useEffect(() => {
+    registerAuthRefreshHandler(async () => {
+      const storedRefresh = localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY);
+      if (!storedRefresh) {
+        clearSession();
+        return null;
+      }
+      try {
+        const session = await refreshSession(storedRefresh);
+        applySession(session);
+        return session.access_token;
+      } catch {
+        clearSession();
+        return null;
+      }
+    });
+    return () => {
+      registerAuthRefreshHandler(null);
+    };
+  }, [applySession, clearSession]);
+
+  // Proactive silent refresh every 12 minutes (access tokens expire at 15 min)
+  useEffect(() => {
+    if (!accessToken) return;
+    const interval = window.setInterval(() => {
+      const storedRefresh = localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY);
+      if (!storedRefresh) return;
+      void refreshSession(storedRefresh)
+        .then((session) => applySession(session))
+        .catch(() => {
+          // 401 retry handler will clear session if refresh token is no longer valid
+        });
+    }, 12 * 60_000);
+    return () => window.clearInterval(interval);
+  }, [accessToken, applySession]);
 
   useEffect(() => {
     let active = true;

@@ -53,16 +53,11 @@ interface DrawingOverlayProps {
   onToolComplete: () => void;
 }
 
+import { fmtPrice } from "../../lib/format";
+
 const FIB_RATIOS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
 const FIB_EXT_RATIOS = [0, 0.618, 1, 1.272, 1.618, 2.0, 2.618];
 const GANN_SLOPES = [0.5, 1, 2];
-
-function fmtPrice(value: number): string {
-  const abs = Math.abs(value);
-  if (abs >= 1) return value.toFixed(2);
-  if (abs >= 0.01) return value.toFixed(4);
-  return value.toFixed(6);
-}
 
 function toDashArray(style: DrawingLineStyle): string | undefined {
   if (style === "dashed") return "6 4";

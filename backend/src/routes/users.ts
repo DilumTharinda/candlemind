@@ -10,6 +10,12 @@ import {
   createAuthRepository,
   type UserRecord,
 } from "../services/auth/repository";
+import {
+  getUserPreferencesWithStats,
+  purgeOldNewsData,
+  updateUserPreferencesRecord,
+  UserPreferencesUpdateSchema,
+} from "../services/users/preferences";
 import type { Env } from "../types/env";
 
 export const usersRoute = new Hono<{
@@ -104,4 +110,62 @@ usersRoute.patch("/me", requireAuth, async (c) => {
   }
 
   return c.json(toUserProfile(updated), 200);
+});
+
+usersRoute.get("/preferences", requireAuth, async (c) => {
+  const authUser = c.get("authUser");
+  const result = await getUserPreferencesWithStats(authUser.id, c.env);
+  return c.json(result, 200);
+});
+
+usersRoute.patch("/preferences", requireAuth, async (c) => {
+  let rawBody: unknown;
+  try {
+    rawBody = await c.req.json();
+  } catch {
+    return c.json(
+      {
+        error: {
+          code: "INVALID_JSON",
+          message: "Request body must be valid JSON.",
+        },
+      },
+      400
+    );
+  }
+
+  const parsed = UserPreferencesUpdateSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return c.json(
+      {
+        error: {
+          code: "VALIDATION_ERROR",
+          message:
+            parsed.error.issues[0]?.message ?? "Invalid preferences update.",
+        },
+      },
+      400
+    );
+  }
+
+  const authUser = c.get("authUser");
+  const preferences = await updateUserPreferencesRecord(
+    authUser.id,
+    parsed.data,
+    c.env
+  );
+  const { storage } = await getUserPreferencesWithStats(authUser.id, c.env);
+  return c.json({ preferences, storage }, 200);
+});
+
+usersRoute.post("/preferences/cleanup-news", requireAuth, async (c) => {
+  const authUser = c.get("authUser");
+  const { preferences } = await getUserPreferencesWithStats(authUser.id, c.env);
+  const cleanup = await purgeOldNewsData({
+    retentionDays: preferences.news_retention_days,
+    candlesRetentionDays: preferences.candles_retention_days,
+    env: c.env,
+  });
+  const { storage } = await getUserPreferencesWithStats(authUser.id, c.env);
+  return c.json({ cleanup, storage }, 200);
 });

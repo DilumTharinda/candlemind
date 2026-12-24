@@ -16,8 +16,6 @@ import {
   type TradeExecutionPlan,
 } from "../signals";
 import {
-  fetchDerivativesMetrics,
-  fetchOrderBookSummary,
   fetchSupportingMarketData,
   type SupportingMarketDataDto,
 } from "../supporting";
@@ -611,8 +609,8 @@ export async function screenBestCoins(options: {
     }
   }
 
-  // Build dynamic liquid universe (16 top-volume pairs for crypto to fit cleanly inside Cloudflare Workers' 50-subrequest limit)
-  let universe = getDefaultUniverseForMarket(market).slice(0, 16);
+  // Build dynamic liquid universe (14 top-volume pairs for crypto to fit cleanly inside Cloudflare Workers' 50-subrequest limit)
+  let universe = getDefaultUniverseForMarket(market).slice(0, 14);
   if (market === "spot" || market === "futures" || market === "margin") {
     try {
       const liveTickers = await fetchSupportedSymbolsWithTickers(market);
@@ -620,12 +618,12 @@ export async function screenBestCoins(options: {
         const sorted = liveTickers
           .filter((t) => Number(t.volume_24h ?? 0) > 0 && !t.symbol.startsWith("USDC/"))
           .sort((a, b) => Number(b.volume_24h ?? 0) - Number(a.volume_24h ?? 0))
-          .slice(0, 16)
+          .slice(0, 14)
           .map((t) => t.symbol);
         if (sorted.length >= 6) {
           universe = Array.from(
             new Set(["BTC/USDT", "ETH/USDT", "SOL/USDT", ...sorted])
-          ).slice(0, 16);
+          ).slice(0, 14);
         }
       }
     } catch {
@@ -721,33 +719,25 @@ export async function screenBestCoins(options: {
   // so total Screener subrequests stay safely below Cloudflare Workers' 50-subrequest limit on cold isolates.
   const topFinalists = validStage1.slice(0, 4).map((c) => c.symbol);
   const finalistSet = new Set(topFinalists);
-  const flowFinalistSet = new Set(topFinalists.slice(0, 2));
 
-  // ── STAGE 2: Full evaluation (MTF reusing Stage 1 bars + order book/derivatives for top 2 + filtered macro news) ──
+  // ── STAGE 2: Full evaluation (MTF reusing Stage 1 bars + global macro/supporting context) ──
   const evaluated = await Promise.all(
     validStage1.map(async (item): Promise<ScreenerCandidateDto> => {
       const { symbol, bars, signals, trendEfficiency, relativeStrengthPct } = item;
       const isFinalist = finalistSet.has(symbol);
-      const needsOwnFlow = flowFinalistSet.has(symbol);
 
-      const [mtf, ownBook, ownDeriv] = isFinalist
-        ? await Promise.all([
-            analyzeMultiTimeframeAlignment(symbol, market, {
-              timeframe,
-              bars,
-            }).catch(() => null),
-            !needsOwnFlow
-              ? Promise.resolve(null)
-              : symbol === globalAnchor
-                ? Promise.resolve(rawAnchorSupporting?.orderBook ?? null)
-                : fetchOrderBookSummary(symbol).catch(() => null),
-            !needsOwnFlow
-              ? Promise.resolve(null)
-              : symbol === globalAnchor
-                ? Promise.resolve(rawAnchorSupporting?.derivatives ?? null)
-                : fetchDerivativesMetrics(symbol).catch(() => null),
-          ])
-        : [null, null, null];
+      const mtf = isFinalist
+        ? await analyzeMultiTimeframeAlignment(symbol, market, {
+            timeframe,
+            bars,
+          }).catch(() => null)
+        : null;
+      const ownBook =
+        symbol === globalAnchor ? (rawAnchorSupporting?.orderBook ?? null) : null;
+      const ownDeriv =
+        symbol === globalAnchor
+          ? (rawAnchorSupporting?.derivatives ?? null)
+          : null;
       const dedicatedAssetNews = null;
 
       // Merge per-asset orderBook & derivatives onto global macro context (identical to fetchSupportingMarketData!)
@@ -968,10 +958,12 @@ export async function screenBestCoins(options: {
     disclaimer: DISCLAIMER,
   };
 
-  screenerCache.set(cacheKey, {
-    expiresAt: Date.now() + SCREENER_CACHE_TTL_MS,
-    data: response,
-  });
+  if (evaluated.length > 0) {
+    screenerCache.set(cacheKey, {
+      expiresAt: Date.now() + SCREENER_CACHE_TTL_MS,
+      data: response,
+    });
+  }
 
   return response;
 }

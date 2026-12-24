@@ -5,6 +5,7 @@ import { AppShell } from "../components/AppShell";
 import { SymbolSearchModal } from "../components/Chart/SymbolSearchModal";
 import { ModalAnalysisSkeleton } from "../components/LoadingSkeletons";
 import { useAuth } from "../context/AuthContext";
+import { fmtPrice, symbolToRouteParam } from "../lib/format";
 import {
   ApiError,
   addWatchlistSymbol,
@@ -45,17 +46,6 @@ const SCREENER_EXCHANGE_OPTIONS: Array<{ value: string; label: string }> = [
 
 const TIMEFRAME_OPTIONS = ["15m", "1h", "4h", "1d"] as const;
 const RR_OPTIONS = [1.5, 2.0, 2.5, 3.0] as const;
-
-function fmtPrice(n: number | null): string {
-  if (n === null || !Number.isFinite(n)) return "—";
-  if (n >= 1000) return n.toLocaleString(undefined, { maximumFractionDigits: 2 });
-  if (n >= 1) return n.toFixed(2);
-  return n.toFixed(4);
-}
-
-function symbolToRouteParam(symbol: string): string {
-  return encodeURIComponent(symbol.replace(/\//g, "-"));
-}
 
 function extractBaseTicker(symbol: string): string {
   return symbol.split("/")[0]?.replace(/[^A-Z0-9]/gi, "").toUpperCase() || symbol.slice(0, 3).toUpperCase();
@@ -436,6 +426,15 @@ export function ScreenerPage() {
   useEffect(() => {
     void loadScreener();
   }, [loadScreener]);
+
+  useEffect(() => {
+    if (!whyNotOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setWhyNotOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [whyNotOpen]);
 
   async function openWhyNot(
     symbol: string,
@@ -1484,6 +1483,9 @@ export function ScreenerPage() {
       {/* FR-17 "Why Not?" Modal */}
       {whyNotOpen && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Setup qualification review"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
           onClick={() => setWhyNotOpen(false)}
         >

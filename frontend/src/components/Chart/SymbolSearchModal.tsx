@@ -361,6 +361,9 @@ export function SymbolSearchModal({
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Search markets and symbols"
       className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 px-4 pt-12 backdrop-blur-sm sm:pt-16"
       onClick={onClose}
     >

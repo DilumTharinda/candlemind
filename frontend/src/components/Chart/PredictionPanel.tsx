@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { PredictionCardSkeleton } from "../LoadingSkeletons";
+import { fmtPrice } from "../../lib/format";
 import {
   DEFAULT_AI_MODELS,
   type AiModelOption,
@@ -48,13 +49,6 @@ const QUICK_PROMPTS = [
   "Compare BTC, ETH, and SOL technical setups",
   "What invalidates the active chart setup?",
 ];
-
-function fmtPrice(n: number | null): string {
-  if (n === null || !Number.isFinite(n)) return "—";
-  if (n >= 1000) return n.toLocaleString(undefined, { maximumFractionDigits: 2 });
-  if (n >= 1) return n.toFixed(2);
-  return n.toFixed(4);
-}
 
 function fmtPctDelta(entry: number, target: number | null): string | null {
   if (!Number.isFinite(entry) || entry <= 0 || target === null || !Number.isFinite(target)) {

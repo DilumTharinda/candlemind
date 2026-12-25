@@ -1,6 +1,14 @@
 export interface PredictionOverlayData {
   id: string;
   direction: "long" | "short" | "no_trade";
+  status?:
+    | "pending_confirmation"
+    | "active"
+    | "skipped_low_rr"
+    | "hit_tp"
+    | "hit_sl"
+    | "expired"
+    | "untriggered";
   entry: number;
   stopLoss: number | null;
   targets: Array<{ label: string; price: number; risk_reward: number }>;
@@ -28,6 +36,16 @@ export interface PredictionOverlayData {
       label: string;
       retestLevel: number;
       confirmationPrice: number;
+      postConfirmationEntryPrice?: number;
+      entryActionSummary?: string;
+      zoneLow?: number;
+      zoneHigh?: number;
+      stopLoss?: number;
+      minConfirmVolumeRatio?: number;
+      maxPullbackVolumeRatio?: number;
+      maxConfirmationBars?: number;
+      expiresAtEpochSec?: number;
+      stopHuntBufferAtr?: number;
       trendline: {
         p1: { time: number; price: number };
         p2: { time: number; price: number };
@@ -43,19 +61,86 @@ export interface PredictionOverlayData {
       type: "bullish" | "bearish";
       top: number;
       bottom: number;
+      time?: number;
       mitigated: boolean;
     }>;
     fairValueGaps: Array<{
       type: "bullish" | "bearish";
       top: number;
       bottom: number;
+      time?: number;
       filled: boolean;
+    }>;
+    supplyDemandZones?: Array<{
+      type: "demand" | "supply";
+      pattern: "DBR" | "RBR" | "RBD" | "DBD";
+      top: number;
+      bottom: number;
+      time: number;
+      fresh: boolean;
+      testCount: number;
+      strength: "strong" | "moderate";
     }>;
     supportResistance: Array<{
       type: "support" | "resistance";
       price: number;
       strength: string;
     }>;
+    fibonacci?: {
+      direction: "uptrend" | "downtrend";
+      swingHigh: number;
+      swingLow: number;
+      level50: number;
+      oteTop: number;
+      oteBottom: number;
+      inGoldenPocket: boolean;
+    } | null;
+    structureEvent?: {
+      type: "BOS" | "CHoCH";
+      bias: "bullish" | "bearish";
+      level: number;
+      time: number;
+    } | null;
+    liquidityPools?: Array<{
+      label: string;
+      side: "buy_side" | "sell_side";
+      price: number;
+    }>;
+    liquiditySweep?: {
+      side: "buy_side" | "sell_side";
+      level: number;
+      wickExtreme: number;
+      hasDisplacement: boolean;
+    } | null;
+    dealingRange?: {
+      high: number;
+      low: number;
+      equilibrium: number;
+      zone: "discount" | "premium" | "equilibrium";
+    } | null;
+    chartPattern?: {
+      name: string;
+      bias: "bullish" | "bearish" | "neutral";
+      confidence: number;
+    } | null;
+    regressionChannel?: {
+      startTime: number;
+      endTime: number;
+      midStart: number;
+      midEnd: number;
+      upperStart: number;
+      upperEnd: number;
+      lowerStart: number;
+      lowerEnd: number;
+      r: number;
+    } | null;
+    fibExtensions?: Array<{ ratio: number; price: number }> | null;
+    pivots?: { p: number; r1: number; s1: number } | null;
+    vpvrPoc?: number | null;
+    supertrend?: { value: number; direction: "bullish" | "bearish" } | null;
+    parabolicSar?: { value: number; direction: "bullish" | "bearish" } | null;
+    swingWave?: Array<{ time: number; price: number; label: string }> | null;
+    activeIndicatorsUsed?: string[];
   } | null;
 }
 

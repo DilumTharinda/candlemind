@@ -202,7 +202,7 @@ Acceptance criteria:
 
 ---
 
-## Phase 9.5 — Prototype Hardening, QA & Stabilization *(Final Phase of Sprint 1)*
+## Phase 9.5 — Prototype Hardening, QA & Stabilization *(Completed — Final Phase of Sprint 1)*
 
 **Depends on:** Phases 0–9.
 **Goal:** stabilize and polish the prototype web application before Sprint 1 delivery.
@@ -216,7 +216,16 @@ Acceptance criteria:
 - Architecture fixes
 
 **Completed fixes & verification:**
-- _Reserved — to be updated with actual fixes and verification results after this phase is completed._
+- [x] **Cloudflare Parity & Multi-Exchange Market Data:** UTC-aligned OKX/KuCoin/Gate.io/MEXC fallback chain with Binance 451 circuit breaker, 8s upstream timeouts, automatic chart retry, universal multi-exchange search, and per-market Watchlist starring.
+- [x] **Security & Reliability Hardening:** Rate limiting, security headers, HttpOnly refresh cookie, silent 401 token refresh, bounded TTL caches, `ErrorBoundary`, and unified price/number formatters.
+- [x] **Settings, Storage & Dashboard Upgrades:** Persistent `user_preferences` table, Storage Management cleanup (7d/14d/30d news retention & cache cleanup), customizable Dashboard live category line charts with auto-swapping news carousel & 30s auto-refresh, priority-ordered Settings tabs (default `AI & Analysis`), custom themed dropdowns, and mobile-first responsive layouts.
+- [x] **TradingView Pro Charting Suite:** All **30 indicators** (live chart + backend AI scoring & Gemini prompt), **30 drawing tools** with sidebar-integrated 4-side drag-and-drop toolbar & viewport-pinned bottom dock, **20 chart types** preserving zoom/timeframe, Light Mode crisp vector rendering (no black drop-shadow blur), synchronous 60fps pan/zoom/price-scale overlay sync, slimmer oscillator sub-panes (`115px` default / `18%` auto-fit) with taller main chart (`560px` default), and unified single chart-only top bar.
+- [x] **AI Prediction & Real-Market Confirmation v2:** SMC Supply & Demand Zones (`DBR`/`RBR`/`RBD`/`DBD`), single canonical post-confirmation entry with adjusted R:R box, **dual-path real-market confirmation** (1-bar directional expansion at `~85%` volume + 2-bar sustained acceptance), fixed one-shot breakout lockout bug, near-zone/FVG front-run retest tolerance, unified top-left HUD & bottom-left live status pill, anti-clutter priority budget for linked AI drawing overlays, and smart live/historical prediction auto-fit zoom.
+- [x] **Seasonal Ambient Effects:** Scheduled holiday animations (`christmas_snow`, `new_year_fireworks`, `spring_blossom`, `vesak_lanterns`, autumn leaves) with per-effect toggles, intensity control, preview mode, and chart-pause setting.
+- [x] **Modular Architecture Refactor & Performance Optimization:** Split all 7 >1,000-line backend files into focused modules behind thin barrels (`services/ai/prediction/`, `outcome/`, `screener/`, `exchange/marketData/`, `signals/`, `news/`, `routes/auth/`); split frontend `lib/api/`, created `features/ai-prediction/` and `pages/{chart,settings,screener,news,dashboard,track-record}/`; lazy-loaded public routes, Chart modals/drawers, `LiquidationHeatmapCanvas`, and `SecurityTab` (`qrcode.react`); wrapped heavy chart subtrees in `React.memo`; removed 11 re-export stubs, 3 redundant `.gitkeep` files, and 1 unused barrel.
+  - Bundle reductions: `ChartPage` **`368.81 kB → 273.16 kB` (−26%)**, `SettingsPage` **`70.16 kB → 48.53 kB` (−30.8%)**, `index.js` **`264.87 kB → 239.73 kB` (−9.5%)**.
+- [x] **Mobile UI Polish:** Auto-collapsed mobile checklist HUD, hidden narrow-screen countdown overlap, adaptive non-overlapping Liquidation Heatmap X-axis timestamps, wrapped `PredictionPanel` mobile header & smooth scrolling, and unified custom dropdowns across `ScreenerPage`, `ChartMenus`, and `SettingsPage`.
+- [x] **Final Verification:** Backend `tsc --noEmit` (**0 errors**), `vitest run` (**15/15 test files, 85/85 tests passed** including Confirmation v2), Frontend `eslint .` (**0 errors, 0 warnings**), and `tsc -b && vite build` (**clean production build in 3.64s**).
 
 ---
 

@@ -72,3 +72,21 @@ flowchart TD
 ```
 
 The built React (Vite) frontend is hosted on **Cloudflare Pages** (free tier, unlimited bandwidth, automatic PR previews). The TypeScript **Hono** backend runs on **Cloudflare Workers** with **Cron Triggers** for scheduled background jobs, connecting to **Supabase PostgreSQL** via Drizzle ORM and the Supavisor transaction pooler. See `DEPLOYMENT.md` for CI/CD and `INFRASTRUCTURE_SETUP.md` for one-time setup.
+
+## 5. Modular Codebase Layout & Performance Architecture
+
+Following Phase 9.5 hardening, all large monolithic files were decomposed into small, focused domain modules with zero runtime or API regressions:
+
+### Backend (`backend/src/`)
+- **`services/ai/prediction/`** (`types.ts`, `prompts.ts`, `deterministicVerdict.ts`, `riskGateAndAssembly.ts`, `orchestrator.ts`, `repository.ts`, `chatAnalyst.ts`) — re-exported by thin `services/ai/predictionEngine.ts` barrel.
+- **`services/ai/outcome/`** (`rules.ts` with Real-Market Confirmation v2 dual-path rules, `evaluator.ts`) — re-exported by `services/ai/outcomeEvaluator.ts`.
+- **`services/ai/screener/`** (`universes.ts`, `scanner.ts`, `whyNot.ts`) — re-exported by `services/ai/screener.ts`.
+- **`services/exchange/marketData/`** (`catalogs.ts`, `cryptoAdapters.ts`, `yahooAdapter.ts`, `candlesService.ts`) — re-exported by `services/exchange/marketData.ts`.
+- **`services/signals/`** (`types.ts`, `scoring.ts`, `mtfAlignment.ts`, `index.ts`) and **`services/news/`** (`classifier.ts`, `fetchers.ts`, `repository.ts`, `index.ts`).
+- **`routes/auth/`** (`helpers.ts`, `credentials.ts`, `oauth.ts`, `twoFactor.ts`) mounted by `routes/auth.ts`.
+
+### Frontend (`frontend/src/`)
+- **`features/ai-prediction/`** — isolated AI prediction domain (`entryConfirmationEvaluator.ts`, `overlay/{helpers.ts,AiPredictionOverlay.tsx}`, `panel/{panelHelpers.ts,PredictionIcons.tsx,PredictionPanel.tsx}`).
+- **`lib/api/`** — split domain API modules (`auth`, `preferences`, `market`, `news`, `predictions`, `screener`, `trackRecord`, `index.ts`).
+- **`pages/{chart,settings,screener,news,dashboard,track-record}/`** — page-scoped folders with lazy-loaded heavy modals/drawers (`ChartSettingsModal`, `DrawingSettingsModal`, `SymbolSearchModal`, `PredictionPanel`, `SignalsDrawer`, `LiquidationHeatmapCanvas`, `SecurityTab` isolating `qrcode.react`) and lazy-loaded public routes (`HomePage`, `LoginPage`, `SignupPage`).
+- **Rendering Performance:** Heavy chart subtrees (`TradingChart`, `DrawingOverlay`, `AiPredictionOverlay`, `ChartDrawingToolbar`, `PredictionPanel`, `SignalsDrawer`) are wrapped in `React.memo`, while `TradingChart` drives synchronous `renderTick` updates on pan, zoom, and vertical price-scale drags for crisp 60fps overlay alignment.

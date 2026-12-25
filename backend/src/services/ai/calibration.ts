@@ -331,3 +331,79 @@ export function computePositionSizingPlan(params: {
     summary: `Risk ${effectiveRiskPercent}% ($${riskAmountUsd} on $${accountEquityUsd.toLocaleString("en-US")}) across ${stopDistancePercent}% stop → ${positionUnits} units ($${positionNotionalUsd.toLocaleString("en-US")} notional, max ${suggestedMaxLeverage}x leverage).`,
   };
 }
+
+export interface ExpectancyGateResult {
+  sampleCount: number;
+  winRatePercent: number | null;
+  avgR: number | null;
+  convictionThresholdDelta: number;
+  warning: string | null;
+}
+
+/**
+ * Self-Calibrating Expectancy Gate:
+ * Evaluates closed historical outcomes for a given (timeframe × regime) bucket.
+ * Requires at least 8 closed trades so small-sample variance never distorts decisions.
+ * When realized expectancy is negative (<-0.15R) or win rate < 35%, raises the required
+ * conviction threshold by +6 and surfaces a transparent warning.
+ */
+export function evaluateHistoricalExpectancyGate(
+  historicalSamples: CalibrationOutcomeSample[],
+  context: { timeframe: string; regime: string }
+): ExpectancyGateResult {
+  const closed = historicalSamples.filter(
+    (s) => s.status === "hit_tp" || s.status === "hit_sl"
+  );
+  const regimeMatched = closed.filter(
+    (s) =>
+      s.timeframe === context.timeframe &&
+      (!s.regime || s.regime === context.regime)
+  );
+  const bucket =
+    regimeMatched.length >= 8
+      ? regimeMatched
+      : closed.filter((s) => s.timeframe === context.timeframe);
+
+  if (bucket.length < 8) {
+    return {
+      sampleCount: bucket.length,
+      winRatePercent: null,
+      avgR: null,
+      convictionThresholdDelta: 0,
+      warning: null,
+    };
+  }
+
+  const wins = bucket.filter((s) => s.status === "hit_tp").length;
+  const winRate = wins / bucket.length;
+  const rValues = bucket
+    .map((s) =>
+      s.realizedR !== null && Number.isFinite(s.realizedR)
+        ? s.realizedR
+        : s.status === "hit_tp"
+          ? 1.5
+          : -1.0
+    );
+  const avgR =
+    rValues.reduce((sum, r) => sum + r, 0) / Math.max(1, rValues.length);
+  const winRatePercent = Math.round(winRate * 100);
+  const roundedAvgR = Number(avgR.toFixed(2));
+
+  if (roundedAvgR < -0.15 || winRate < 0.35) {
+    return {
+      sampleCount: bucket.length,
+      winRatePercent,
+      avgR: roundedAvgR,
+      convictionThresholdDelta: 6,
+      warning: `Self-calibration guard: historical ${context.timeframe} ${context.regime.replace(/_/g, " ")} bucket has ${winRatePercent}% win rate (${roundedAvgR >= 0 ? "+" : ""}${roundedAvgR}R over ${bucket.length} trades) — conviction bar raised +6.`,
+    };
+  }
+
+  return {
+    sampleCount: bucket.length,
+    winRatePercent,
+    avgR: roundedAvgR,
+    convictionThresholdDelta: 0,
+    warning: null,
+  };
+}

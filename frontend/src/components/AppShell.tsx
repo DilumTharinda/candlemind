@@ -8,6 +8,9 @@ import { CandleMindLogo } from "./CandleMindLogo";
 interface AppShellProps {
   title: string;
   fullWidth?: boolean;
+  leftSidebarOverride?: ReactNode;
+  headerContent?: ReactNode;
+  compactLogo?: boolean;
   children: ReactNode;
 }
 
@@ -162,6 +165,9 @@ const NAV_ITEMS: NavItem[] = [
 export function AppShell({
   title,
   fullWidth = false,
+  leftSidebarOverride,
+  headerContent,
+  compactLogo = false,
   children,
 }: AppShellProps) {
   const { user, accessToken, logout } = useAuth();
@@ -188,6 +194,15 @@ export function AppShell({
     };
   }, [accessToken, location.pathname]);
 
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileNavOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [mobileNavOpen]);
+
   const initial = (user?.email?.charAt(0) ?? "U").toUpperCase();
 
   async function handleLogout() {
@@ -199,17 +214,27 @@ export function AppShell({
   return (
     <div className="flex min-h-screen flex-col bg-canvas text-ink">
       {/* Top Bar */}
-      <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-subtle bg-rail/95 px-4 backdrop-blur">
-        <div className="flex items-center gap-4">
+      <header
+        className={`sticky top-0 z-40 flex h-14 items-center justify-between gap-1.5 border-b border-subtle bg-rail/95 px-2 backdrop-blur sm:gap-2 sm:px-4 ${
+          compactLogo ? "md:pl-0" : ""
+        }`}
+      >
+        <div
+          className={`flex min-w-0 items-center ${
+            headerContent ? "flex-1 gap-1.5 sm:gap-3" : "gap-3 sm:gap-4"
+          }`}
+        >
           <button
             type="button"
             onClick={() => setMobileNavOpen((prev) => !prev)}
             aria-label="Toggle navigation menu"
-            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-subtle text-ink-secondary hover:text-ink md:hidden"
+            className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-subtle text-ink-secondary hover:text-ink sm:h-9 sm:w-9 md:hidden ${
+              compactLogo ? "ml-0.5 sm:ml-1" : ""
+            }`}
           >
             <svg
-              width="18"
-              height="18"
+              width="17"
+              height="17"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
@@ -219,17 +244,30 @@ export function AppShell({
             </svg>
           </button>
 
-          <Link to="/dashboard" className="flex items-center">
-            <CandleMindLogo />
+          <Link
+            to="/dashboard"
+            className={`shrink-0 items-center ${
+              compactLogo && headerContent ? "hidden sm:flex" : "flex"
+            } ${
+              compactLogo ? "md:h-14 md:w-16 md:justify-center md:border-r md:border-subtle" : ""
+            }`}
+          >
+            <CandleMindLogo compact={compactLogo} />
           </Link>
 
-          <span className="hidden h-4 w-px bg-subtle sm:inline-block" />
-          <span className="hidden text-sm font-semibold text-ink sm:inline-block">
-            {title}
-          </span>
+          {headerContent ? (
+            <div className="min-w-0 flex-1">{headerContent}</div>
+          ) : (
+            <>
+              <span className="hidden h-4 w-px bg-subtle sm:inline-block" />
+              <span className="hidden text-sm font-semibold text-ink sm:inline-block">
+                {title}
+              </span>
+            </>
+          )}
         </div>
 
-        <div className="relative flex items-center gap-2">
+        <div className="relative flex shrink-0 items-center gap-1.5 sm:gap-2">
           <Link
             to="/track-record#alerts"
             aria-label="SL/TP Proximity Alerts"
@@ -238,11 +276,11 @@ export function AppShell({
                 ? `${triggeredAlertsCount} triggered alert(s)`
                 : "View & manage SL/TP proximity alerts"
             }
-            className="relative inline-flex h-9 w-9 items-center justify-center rounded-full border border-subtle bg-surface-muted text-ink-secondary transition hover:border-brand/70 hover:text-ink"
+            className="relative inline-flex h-8 w-8 items-center justify-center rounded-full border border-subtle bg-surface-muted text-ink-secondary transition hover:border-brand/70 hover:text-ink sm:h-9 sm:w-9"
           >
             <svg
-              width="16"
-              height="16"
+              width="15"
+              height="15"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
@@ -264,7 +302,7 @@ export function AppShell({
             type="button"
             onClick={() => setMenuOpen((prev) => !prev)}
             aria-label="Account menu"
-            className="flex h-9 w-9 items-center justify-center rounded-full border border-subtle bg-surface-muted text-xs font-bold text-ink transition hover:border-brand/70"
+            className="flex h-8 w-8 items-center justify-center rounded-full border border-subtle bg-surface-muted text-xs font-bold text-ink transition hover:border-brand/70 sm:h-9 sm:w-9"
           >
             {initial}
           </button>
@@ -302,95 +340,134 @@ export function AppShell({
         </div>
       </header>
 
-      {/* Mobile Navigation Drawer */}
+      {/* Mobile Slide-Over Left Sidebar Drawer */}
       {mobileNavOpen && (
-        <nav className="border-b border-subtle bg-rail px-4 py-3 md:hidden">
-          <div className="space-y-1">
-            {NAV_ITEMS.map((item) => {
-              const isActive =
-                item.to &&
-                (location.pathname === item.to ||
-                  (item.to.startsWith("/chart") &&
-                    location.pathname.startsWith("/chart")));
-              if (!item.to) {
-                return (
-                  <div
-                    key={item.label}
-                    className="flex items-center justify-between rounded-lg px-3 py-2 text-xs text-ink-muted"
-                  >
-                    <span className="flex items-center gap-2.5">
-                      {item.icon}
-                      {item.label}
-                    </span>
-                    <span className="rounded bg-surface-muted px-1.5 py-0.5 text-[10px]">
-                      {item.phaseHint}
-                    </span>
-                  </div>
-                );
-              }
-              return (
-                <Link
-                  key={item.label}
-                  to={item.to}
-                  onClick={() => setMobileNavOpen(false)}
-                  className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium ${
-                    isActive
-                      ? "bg-brand/15 text-brand-text"
-                      : "text-ink-secondary hover:bg-surface-muted hover:text-ink"
-                  }`}
+        <div className="fixed inset-0 z-50 md:hidden" role="dialog" aria-modal="true" aria-label="Navigation menu">
+          <div
+            className="fixed inset-0 bg-black/60 backdrop-blur-[2px]"
+            onClick={() => setMobileNavOpen(false)}
+          />
+          <aside className="fixed inset-y-0 left-0 flex w-64 max-w-[82vw] flex-col border-r border-subtle bg-rail shadow-2xl">
+            <div className="flex h-14 items-center justify-between border-b border-subtle px-4">
+              <Link
+                to="/dashboard"
+                onClick={() => setMobileNavOpen(false)}
+                className="flex items-center"
+              >
+                <CandleMindLogo />
+              </Link>
+              <button
+                type="button"
+                onClick={() => setMobileNavOpen(false)}
+                aria-label="Close navigation menu"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-subtle text-ink-secondary hover:text-ink"
+              >
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
                 >
-                  {item.icon}
-                  {item.label}
-                </Link>
-              );
-            })}
-          </div>
-        </nav>
+                  <path d="M18 6 6 18M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+            <nav className="flex-1 space-y-1 overflow-y-auto p-3">
+              {NAV_ITEMS.map((item) => {
+                const isActive =
+                  item.to &&
+                  (location.pathname === item.to ||
+                    (item.to.startsWith("/chart") &&
+                      location.pathname.startsWith("/chart")));
+                if (!item.to) {
+                  return (
+                    <div
+                      key={item.label}
+                      className="flex items-center justify-between rounded-lg px-3 py-2.5 text-xs text-ink-muted"
+                    >
+                      <span className="flex items-center gap-3">
+                        {item.icon}
+                        {item.label}
+                      </span>
+                      <span className="rounded bg-surface-muted px-1.5 py-0.5 text-[10px]">
+                        {item.phaseHint}
+                      </span>
+                    </div>
+                  );
+                }
+                return (
+                  <Link
+                    key={item.label}
+                    to={item.to}
+                    onClick={() => setMobileNavOpen(false)}
+                    className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-xs font-medium transition ${
+                      isActive
+                        ? "bg-brand/15 text-brand-text"
+                        : "text-ink-secondary hover:bg-surface-muted hover:text-ink"
+                    }`}
+                  >
+                    {item.icon}
+                    {item.label}
+                  </Link>
+                );
+              })}
+            </nav>
+          </aside>
+        </div>
       )}
 
-      {/* Body: Locked Left Icon Rail + Main Content */}
+      {/* Body: Locked Left Icon Rail (or Chart Drawing Toolbar override) + Main Content */}
       <div className="flex flex-1">
-        <aside className="sticky top-14 hidden h-[calc(100vh-3.5rem)] w-16 shrink-0 flex-col items-center gap-2 overflow-y-auto border-r border-subtle bg-rail py-4 md:flex">
-          {NAV_ITEMS.map((item) => {
-            const isActive =
-              item.to &&
-              (location.pathname === item.to ||
-                (item.to.startsWith("/chart") &&
-                  location.pathname.startsWith("/chart")));
-            if (!item.to) {
-              return (
-                <div
-                  key={item.label}
-                  title={`${item.label} — Coming soon`}
-                  className="flex h-10 w-10 cursor-not-allowed items-center justify-center rounded-lg text-ink-muted/60"
-                >
-                  {item.icon}
-                </div>
-              );
-            }
-            return (
-              <Link
-                key={item.label}
-                to={item.to}
-                title={item.label}
-                aria-label={item.label}
-                className={`flex h-10 w-10 items-center justify-center rounded-lg border transition ${
-                  isActive
-                    ? "border-brand/60 bg-brand/15 text-brand-text"
-                    : "border-transparent text-ink-secondary hover:bg-surface-muted hover:text-ink"
-                }`}
-              >
-                {item.icon}
-              </Link>
-            );
-          })}
+        <aside
+          className={`sticky top-14 hidden h-[calc(100vh-3.5rem)] w-16 shrink-0 flex-col items-center overflow-y-auto border-r border-subtle bg-rail md:flex ${
+            leftSidebarOverride ? "py-2" : "gap-2 py-4"
+          }`}
+        >
+          {leftSidebarOverride
+            ? leftSidebarOverride
+            : NAV_ITEMS.map((item) => {
+                const isActive =
+                  item.to &&
+                  (location.pathname === item.to ||
+                    (item.to.startsWith("/chart") &&
+                      location.pathname.startsWith("/chart")));
+                if (!item.to) {
+                  return (
+                    <div
+                      key={item.label}
+                      title={`${item.label} — Coming soon`}
+                      className="flex h-10 w-10 cursor-not-allowed items-center justify-center rounded-lg text-ink-muted/60"
+                    >
+                      {item.icon}
+                    </div>
+                  );
+                }
+                return (
+                  <Link
+                    key={item.label}
+                    to={item.to}
+                    title={item.label}
+                    aria-label={item.label}
+                    className={`flex h-10 w-10 items-center justify-center rounded-lg border transition ${
+                      isActive
+                        ? "border-brand/60 bg-brand/15 text-brand-text"
+                        : "border-transparent text-ink-secondary hover:bg-surface-muted hover:text-ink"
+                    }`}
+                  >
+                    {item.icon}
+                  </Link>
+                );
+              })}
         </aside>
 
         <main
           className={
             fullWidth
-              ? "flex-1 overflow-x-hidden px-2 py-2 sm:px-3"
-              : "flex-1 overflow-x-hidden px-4 py-6 sm:px-6 lg:px-8"
+              ? "min-w-0 flex-1 overflow-x-clip px-2 py-2 sm:px-3"
+              : "min-w-0 flex-1 overflow-x-clip px-4 py-6 sm:px-6 lg:px-8"
           }
         >
           <div className={fullWidth ? "w-full" : "mx-auto max-w-6xl"}>

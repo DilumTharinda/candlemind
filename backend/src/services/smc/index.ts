@@ -24,6 +24,19 @@ export interface FairValueGapZone {
   filled: boolean;
 }
 
+export interface SupplyDemandZone {
+  type: "demand" | "supply";
+  pattern: "DBR" | "RBR" | "RBD" | "DBD";
+  top: number;
+  bottom: number;
+  time: number;
+  fresh: boolean;
+  testCount: number;
+  broken: boolean;
+  departureAtr: number;
+  strength: "strong" | "moderate";
+}
+
 export interface SupportResistanceZone {
   type: "support" | "resistance";
   price: number;
@@ -64,6 +77,7 @@ export interface SmcAnalysisReport {
   events: StructureEvent[];
   orderBlocks: OrderBlockZone[];
   fairValueGaps: FairValueGapZone[];
+  supplyDemandZones?: SupplyDemandZone[];
   supportResistanceZones: SupportResistanceZone[];
   liquiditySweeps: LiquiditySweep[];
   liquidityPools?: LiquidityPool[];
@@ -573,6 +587,135 @@ export function analyzeSmc(bars: OhlcvBar[]): SmcAnalysisReport {
     wyckoffPhase = "accumulation";
   }
 
+  // 7. Institutional Supply & Demand Zones (DBR / RBR Demand, RBD / DBD Supply)
+  const avgVol =
+    recent.reduce((sum, b) => sum + Math.max(0, Number(b.volume)), 0) /
+    Math.max(1, recent.length);
+  const rawSdZones: SupplyDemandZone[] = [];
+
+  for (let i = 3; i < recent.length - 2; i++) {
+    const localAtr = atrSeries[i] ?? avgBody * 1.5;
+    if (!Number.isFinite(localAtr) || localAtr <= 0) continue;
+
+    // Look for a tight 1–2 candle consolidation base (small bodies <= 0.85 * ATR)
+    const b1 = recent[i];
+    const b1Body = Math.abs(b1.close - b1.open);
+    if (b1Body > localAtr * 0.85) continue;
+
+    const b2 = recent[i - 1];
+    const b2Body = Math.abs(b2.close - b2.open);
+    const hasTwoCandleBase = b2Body <= localAtr * 0.85;
+    const baseBars = hasTwoCandleBase ? [b2, b1] : [b1];
+    const baseOriginTime = baseBars[0].time;
+    const baseLow = Math.min(...baseBars.map((b) => b.low));
+    const baseHigh = Math.max(...baseBars.map((b) => b.high));
+    const baseBodyHigh = Math.max(...baseBars.map((b) => Math.max(b.open, b.close)));
+    const baseBodyLow = Math.min(...baseBars.map((b) => Math.min(b.open, b.close)));
+
+    // Measure impulsive departure over the next 2 candles
+    const d1 = recent[i + 1];
+    const d2 = recent[i + 2];
+    const bullDeparture = Math.max(d1.close, d2.close) - baseHigh;
+    const bearDeparture = baseLow - Math.min(d1.close, d2.close);
+    const depVol = Math.max(Number(d1.volume), Number(d2.volume));
+    const hasVolBoost = avgVol <= 0 || depVol >= avgVol * 1.1;
+
+    // Prior leg direction (3 bars before base) to classify DBR vs RBR / RBD vs DBD
+    const preStart = recent[Math.max(0, i - (hasTwoCandleBase ? 4 : 3))];
+    const priorMove = baseBars[0].open - preStart.open;
+
+    if (bullDeparture >= localAtr * 1.65 && d1.close > d1.open) {
+      const top = round(baseBodyHigh > baseLow ? baseBodyHigh : baseHigh);
+      const bottom = round(baseLow);
+      if (top > bottom) {
+        let testCount = 0;
+        let broken = false;
+        for (let k = i + 3; k < recent.length; k++) {
+          const bar = recent[k];
+          if (bar.close < bottom) {
+            broken = true;
+            break;
+          }
+          if (bar.low <= top && bar.low >= bottom) {
+            testCount += 1;
+          }
+        }
+        if (!broken) {
+          const depAtr = Number((bullDeparture / localAtr).toFixed(2));
+          rawSdZones.push({
+            type: "demand",
+            pattern: priorMove < 0 ? "DBR" : "RBR",
+            top,
+            bottom,
+            time: baseOriginTime,
+            fresh: testCount === 0,
+            testCount,
+            broken: false,
+            departureAtr: depAtr,
+            strength: depAtr >= 2.2 && hasVolBoost && testCount === 0 ? "strong" : "moderate",
+          });
+        }
+      }
+    } else if (bearDeparture >= localAtr * 1.65 && d1.close < d1.open) {
+      const top = round(baseHigh);
+      const bottom = round(baseBodyLow < baseHigh ? baseBodyLow : baseLow);
+      if (top > bottom) {
+        let testCount = 0;
+        let broken = false;
+        for (let k = i + 3; k < recent.length; k++) {
+          const bar = recent[k];
+          if (bar.close > top) {
+            broken = true;
+            break;
+          }
+          if (bar.high >= bottom && bar.high <= top) {
+            testCount += 1;
+          }
+        }
+        if (!broken) {
+          const depAtr = Number((bearDeparture / localAtr).toFixed(2));
+          rawSdZones.push({
+            type: "supply",
+            pattern: priorMove > 0 ? "RBD" : "DBD",
+            top,
+            bottom,
+            time: baseOriginTime,
+            fresh: testCount === 0,
+            testCount,
+            broken: false,
+            departureAtr: depAtr,
+            strength: depAtr >= 2.2 && hasVolBoost && testCount === 0 ? "strong" : "moderate",
+          });
+        }
+      }
+    }
+  }
+
+  // Deduplicate overlapping Supply/Demand zones, keeping strongest/freshest
+  const latestAtr = atrSeries[atrSeries.length - 1] ?? avgBody * 1.5;
+  const dedupSdZones: SupplyDemandZone[] = [];
+  for (const z of rawSdZones.sort(
+    (a, b) =>
+      (b.fresh ? 1 : 0) - (a.fresh ? 1 : 0) ||
+      b.departureAtr - a.departureAtr ||
+      b.time - a.time
+  )) {
+    const mid = (z.top + z.bottom) / 2;
+    const overlaps = dedupSdZones.some(
+      (ex) =>
+        ex.type === z.type &&
+        Math.abs((ex.top + ex.bottom) / 2 - mid) <= latestAtr * 0.65
+    );
+    if (!overlaps) dedupSdZones.push(z);
+  }
+  const supplyDemandZones = dedupSdZones
+    .sort(
+      (a, b) =>
+        Math.abs((a.top + a.bottom) / 2 - last.close) -
+        Math.abs((b.top + b.bottom) / 2 - last.close)
+    )
+    .slice(0, 6);
+
   // Keep most relevant active/recent zones
   const activeObs = orderBlocks.filter((o) => !o.mitigated).slice(-4);
   const activeFvgs = fairValueGaps.filter((f) => !f.filled).slice(-4);
@@ -584,6 +727,7 @@ export function analyzeSmc(bars: OhlcvBar[]): SmcAnalysisReport {
     events: events.slice(-6),
     orderBlocks: activeObs.length > 0 ? activeObs : orderBlocks.slice(-3),
     fairValueGaps: activeFvgs.length > 0 ? activeFvgs : fairValueGaps.slice(-3),
+    supplyDemandZones,
     supportResistanceZones,
     liquiditySweeps,
     liquidityPools: liquidityPools.slice(0, 8),

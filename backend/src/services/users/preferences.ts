@@ -50,6 +50,7 @@ export const DashboardConfigSchema = z.object({
   section_order: z
     .array(z.enum(DASHBOARD_SECTION_KEYS))
     .default([...DASHBOARD_SECTION_KEYS]),
+  chart_settings: z.record(z.unknown()).optional(),
 });
 
 export type DashboardConfigDto = z.infer<typeof DashboardConfigSchema>;

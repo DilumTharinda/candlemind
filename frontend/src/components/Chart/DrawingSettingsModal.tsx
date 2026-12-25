@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import type { ChartDrawing } from "./DrawingOverlay";
+import type { ChartDrawing } from "../../pages/chart/drawing/DrawingOverlay";
 import {
   DEFAULT_DRAWING_STYLE,
   DEFAULT_VISIBILITY,

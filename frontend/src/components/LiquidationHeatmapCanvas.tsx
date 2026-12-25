@@ -37,10 +37,17 @@ function fmtUsd(val: number | null): string {
   return `$${val.toFixed(0)}`;
 }
 
-function fmtTime(sec: number, tf: string): string {
+function fmtTime(sec: number, tf: string, compact = false): string {
   const d = new Date(sec * 1000);
   if (tf.endsWith("d") || tf.endsWith("w") || tf.endsWith("M")) {
     return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  }
+  if (compact) {
+    return d.toLocaleTimeString(undefined, {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
   }
   return d.toLocaleString(undefined, {
     month: "short",
@@ -817,15 +824,21 @@ export function LiquidationHeatmapCanvas({
     ctx.fillStyle = "rgba(148, 163, 184, 0.85)";
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
-    const timeStep = Math.max(1, Math.floor(visCols / 6));
+    const compactTime = plotW < 440;
+    const minSpacing = compactTime ? 72 : 96;
+    const maxTicks = Math.max(2, Math.floor(plotW / Math.max(86, minSpacing)));
+    const timeStep = Math.max(1, Math.ceil(visCols / maxTicks));
+    let lastLabelX = -Infinity;
     for (let col = firstCol; col <= lastCol; col += timeStep) {
       const cx = colToX(col + 0.5);
       if (cx < PAD_LEFT + 28 || cx > PAD_LEFT + plotW - 28) continue;
+      if (cx - lastLabelX < minSpacing) continue;
       ctx.fillText(
-        fmtTime(matrix.candles[col].time, timeframe),
+        fmtTime(matrix.candles[col].time, timeframe, compactTime),
         cx,
         CANVAS_HEIGHT - PAD_BOTTOM + 8
       );
+      lastLabelX = cx;
     }
   }, [matrix, thermalBitmap, activeView, canvasWidth, timeframe, hover, dragging]);
 

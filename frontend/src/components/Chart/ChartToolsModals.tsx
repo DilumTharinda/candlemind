@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import type { ChartDrawing } from "./DrawingOverlay";
+import type { ChartDrawing } from "../../pages/chart/drawing/DrawingOverlay";
 import { getDrawingToolMeta } from "./chartConstants";
 import {
   OSCILLATOR_INDICATORS,

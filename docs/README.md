@@ -49,9 +49,9 @@ Full requirements are in [`SRS.md`](./SRS.md) (IEEE 830 format) — treat that a
 
 ## Project status
 
-**Sprint 1 (Prototype Web Delivery) — Phases 0 through 9 are complete** and deployed on Cloudflare Workers + Static Assets + Supabase (project skeleton, CI/CD, email/password auth, Google Sign-In, TOTP/Email OTP 2FA, Dark/Light UI design system + `AppShell`, TradingView-grade multi-market manual charting with auto-detected local timezone, deterministic Indicator/Pattern/SMC/Fibonacci/MTF Signal Engine, News & Market Intelligence with 2D Liquidation Heat Map, deterministic Gemini AI Prediction Engine v2 (`v2.0-regime-calibrated`) with pinned dashed footprints and Compare on Chart actual-path overlays, 5-agent reasoning pipeline, AI model selection, pre-check caching, Screener v2 with unified AI decision parity, persistent chat threads, Track Record & Backtest/Confidence Calibration Lab, Cloudflare Cron outcome evaluator, post-outcome AI reviews, SL/target proximity alerts, and polished professional UI copy).
+**Sprint 1 (Prototype Web Delivery) — Phases 0 through 9.5 are complete** and deployed on Cloudflare Workers + Static Assets + Supabase (auth, Google Sign-In, TOTP/Email OTP 2FA, Dark/Light UI design system, Cloudflare/multi-exchange data parity, security & rate-limit hardening, user preferences & Storage Management, customizable live Dashboard, TradingView-grade charting with 30 indicators / 30 drawing tools / 20 chart types, crisp Light Mode vectors & 60fps overlay sync, seasonal ambient animations, AI Prediction Engine v2 with 30-indicator scoring + SMC Supply/Demand + Real-Market Confirmation v2 + smart auto-fit zoom, Screener v2 with full parity, persistent chat threads, Track Record & Backtest Lab, Cron outcome evaluator, alerts, full Backend/Frontend modular architecture refactor with lazy-loading & `React.memo`, and mobile UI polish across all pages).
 
-**Next up (final phase of Sprint 1):** **Phase 9.5 — Prototype Hardening, QA & Stabilization** (UI, security, performance, QA testing, dead/duplicate code cleanup, and architecture fixes before Prototype web delivery). **Sprint 2** will follow with **Phases 10–13** (Exchange Linking & Open-Trade Monitoring, AI Mode & Automation Permissions, Trading Education / Learn Section, and Launch Readiness — see `DEVELOPMENT_ROADMAP.md`).
+**Next up (Sprint 2):** **Phases 10–13** (Exchange Linking & Open-Trade Monitoring, AI Mode & Automation Permissions, Trading Education / Learn Section, and Launch Readiness — see `DEVELOPMENT_ROADMAP.md`).
 
 ## Folder structure (see `ARCHITECTURE.md` Appendix D in SRS for full detail)
 
@@ -60,7 +60,18 @@ candlemind/
 ├── package.json            (npm workspaces root — single shared node_modules/, `npm run dev`)
 ├── docs/                   <- this folder
 ├── backend/                (TypeScript + Hono on Cloudflare Workers)
+│   └── src/
+│       ├── routes/auth/    (credentials, oauth, twoFactor)
+│       └── services/
+│           ├── ai/{prediction,outcome,screener}/
+│           ├── exchange/marketData/
+│           └── {indicators,smc,patterns,fibonacci,signals,news,supporting,alerts,users,auth,market}/
 └── frontend/               (React via Vite on Cloudflare Pages)
+    └── src/
+        ├── features/ai-prediction/   (entryConfirmationEvaluator, overlay/, panel/)
+        ├── lib/api/                  (domain API modules + barrel index.ts)
+        ├── components/               (AppShell, Chart/, Dashboard/, SeasonalEffectsLayer)
+        └── pages/{chart,dashboard,news,screener,settings,track-record}/
 ```
 
 ## Local development

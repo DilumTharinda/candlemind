@@ -147,14 +147,14 @@ describe("Institutional Accuracy Engine v3 (Phases A–G)", () => {
     expect(plan.entryConfirmation?.confirmationPrice).toBeGreaterThan(
       signals.tradeFraming.long.stopLoss
     );
-    expect(plan.entryConfirmation?.checklist).toHaveLength(3);
+    expect(plan.entryConfirmation?.checklist).toHaveLength(5);
 
     const shortPlan = signals.tradeFraming.short.executionPlan;
     expect(shortPlan.entryConfirmation).toBeDefined();
     expect(shortPlan.entryConfirmation?.confirmationPrice).toBeLessThan(
       signals.tradeFraming.short.stopLoss
     );
-    expect(shortPlan.entryConfirmation?.checklist).toHaveLength(3);
+    expect(shortPlan.entryConfirmation?.checklist).toHaveLength(5);
   });
 
   it("Phase C: enforces 1W/1D HTF gate (with sweep exception), session kill-zones, event blackout & correlation", () => {

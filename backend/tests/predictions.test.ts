@@ -78,8 +78,8 @@ describe("Phase 7 — AI Prediction Engine MVP (FR-11 to FR-15, FR-17 to FR-21)"
     });
 
     expect(result.direction).toBe("long");
-    expect(result.status).toBe("active");
-    expect(result.entry_price).toBe(signals.indicators.lastPrice);
+    expect(["active", "pending_confirmation"]).toContain(result.status);
+    expect(result.entry_price).toBe(signals.tradeFraming.long.entry);
     expect(result.stop_loss).toBe(signals.tradeFraming.long.stopLoss);
     expect(result.targets).toHaveLength(2);
     expect(result.targets[0].price).toBe(signals.tradeFraming.long.target1);

@@ -3,12 +3,30 @@ export type DrawingTool =
   | "eraser"
   | "trendline"
   | "ray"
+  | "extended_line"
+  | "info_line"
+  | "trend_angle"
   | "horizontal"
+  | "horizontal_ray"
   | "vertical"
   | "channel"
+  | "regression_trend"
+  | "disjoint_channel"
   | "fibonacci"
   | "fib_extension"
+  | "fib_ext_basic"
+  | "fib_fan"
+  | "fib_channel"
+  | "fib_time_zones"
+  | "fib_arc"
+  | "pitchfork"
+  | "schiff_pitchfork"
   | "gann"
+  | "gann_box"
+  | "elliott_impulse"
+  | "elliott_correction"
+  | "xabcd"
+  | "head_shoulders"
   | "rectangle"
   | "ellipse"
   | "triangle"
@@ -25,14 +43,31 @@ export type CreatableDrawingTool = Exclude<DrawingTool, "cursor" | "eraser">;
 
 export type ChartType =
   | "candles"
-  | "hollow"
-  | "bars"
   | "line"
+  | "bars"
   | "area"
-  | "baseline"
+  | "hollow"
   | "heikin_ashi"
   | "renko"
-  | "linebreak";
+  | "kagi"
+  | "point_figure"
+  | "linebreak"
+  | "range_bars"
+  | "tick"
+  | "volume_candles"
+  | "baseline"
+  | "high_low"
+  | "footprint"
+  | "volume_profile"
+  | "market_profile"
+  | "dom"
+  | "liquidity_heatmap";
+
+export type ChartTypeGroup =
+  | "Traditional Price Charts"
+  | "Advanced Candlestick & Price"
+  | "Price & Volatility Charts"
+  | "Advanced Trading & Order Flow";
 
 export type PriceScaleModeKey = "normal" | "log" | "percent";
 
@@ -45,6 +80,7 @@ export interface DrawingToolMeta {
     | "Navigation"
     | "Lines & Channels"
     | "Fibonacci & Gann"
+    | "Patterns & Waves"
     | "Shapes & Notes"
     | "Trading & Measure";
 }
@@ -77,16 +113,37 @@ export const DRAWING_TOOL_GROUPS: Array<{
     tools: [
       {
         id: "trendline",
-        label: "Trendline",
+        label: "Trend Line",
         short: "Trend",
         hint: "Click start and end points",
         group: "Lines & Channels",
       },
       {
         id: "ray",
-        label: "Ray (Extended Line)",
+        label: "Ray",
         short: "Ray",
         hint: "Click origin and direction point",
+        group: "Lines & Channels",
+      },
+      {
+        id: "extended_line",
+        label: "Extended Line",
+        short: "Ext Line",
+        hint: "Infinite line through two points",
+        group: "Lines & Channels",
+      },
+      {
+        id: "info_line",
+        label: "Info Line",
+        short: "Info",
+        hint: "Trendline with price, %, bars & angle stats",
+        group: "Lines & Channels",
+      },
+      {
+        id: "trend_angle",
+        label: "Trend Angle",
+        short: "Angle",
+        hint: "Trendline with degree angle arc",
         group: "Lines & Channels",
       },
       {
@@ -94,6 +151,13 @@ export const DRAWING_TOOL_GROUPS: Array<{
         label: "Horizontal Line",
         short: "H-Line",
         hint: "Click chart to place horizontal level",
+        group: "Lines & Channels",
+      },
+      {
+        id: "horizontal_ray",
+        label: "Horizontal Ray",
+        short: "H-Ray",
+        hint: "Click chart to extend horizontal line right",
         group: "Lines & Channels",
       },
       {
@@ -110,6 +174,20 @@ export const DRAWING_TOOL_GROUPS: Array<{
         hint: "Click start and end points of channel",
         group: "Lines & Channels",
       },
+      {
+        id: "regression_trend",
+        label: "Regression Trend",
+        short: "Reg Trend",
+        hint: "Click range start and end for linear regression channel",
+        group: "Lines & Channels",
+      },
+      {
+        id: "disjoint_channel",
+        label: "Disjoint Channel",
+        short: "Disjoint",
+        hint: "Click two points for diverging/converging channel",
+        group: "Lines & Channels",
+      },
     ],
   },
   {
@@ -123,18 +201,107 @@ export const DRAWING_TOOL_GROUPS: Array<{
         group: "Fibonacci & Gann",
       },
       {
+        id: "fib_ext_basic",
+        label: "Fibonacci Extension",
+        short: "Fib Ext",
+        hint: "Click swing origin and extension target",
+        group: "Fibonacci & Gann",
+      },
+      {
         id: "fib_extension",
         label: "Trend-Based Fib Extension",
-        short: "Fib Ext",
+        short: "Trend Fib",
         hint: "Click swing low/high and projection target",
+        group: "Fibonacci & Gann",
+      },
+      {
+        id: "fib_fan",
+        label: "Fibonacci Fan",
+        short: "Fib Fan",
+        hint: "Click pivot origin and trend swing",
+        group: "Fibonacci & Gann",
+      },
+      {
+        id: "fib_channel",
+        label: "Fibonacci Channel",
+        short: "Fib Ch",
+        hint: "Click start and end for Fib parallel levels",
+        group: "Fibonacci & Gann",
+      },
+      {
+        id: "fib_time_zones",
+        label: "Fibonacci Time Zones",
+        short: "Fib Time",
+        hint: "Click base interval start and end",
+        group: "Fibonacci & Gann",
+      },
+      {
+        id: "fib_arc",
+        label: "Fibonacci Arc",
+        short: "Fib Arc",
+        hint: "Click pivot center and swing radius",
+        group: "Fibonacci & Gann",
+      },
+      {
+        id: "pitchfork",
+        label: "Andrews' Pitchfork",
+        short: "Pitchfork",
+        hint: "Click 3 pivots (origin, high, low)",
+        group: "Fibonacci & Gann",
+      },
+      {
+        id: "schiff_pitchfork",
+        label: "Schiff Pitchfork",
+        short: "Schiff",
+        hint: "Click 3 pivots for shifted-origin pitchfork",
         group: "Fibonacci & Gann",
       },
       {
         id: "gann",
         label: "Gann Fan",
-        short: "Gann",
+        short: "Gann Fan",
         hint: "Click pivot origin and trend point",
         group: "Fibonacci & Gann",
+      },
+      {
+        id: "gann_box",
+        label: "Gann Box",
+        short: "Gann Box",
+        hint: "Click opposite corners for Gann price/time grid",
+        group: "Fibonacci & Gann",
+      },
+    ],
+  },
+  {
+    group: "Patterns & Waves",
+    tools: [
+      {
+        id: "elliott_impulse",
+        label: "Elliott Impulse Wave (1-5)",
+        short: "Impulse",
+        hint: "Click 6 points (0, 1, 2, 3, 4, 5)",
+        group: "Patterns & Waves",
+      },
+      {
+        id: "elliott_correction",
+        label: "Elliott Correction (A-B-C)",
+        short: "ABC Wave",
+        hint: "Click 4 points (0, A, B, C)",
+        group: "Patterns & Waves",
+      },
+      {
+        id: "xabcd",
+        label: "XABCD Harmonic Pattern",
+        short: "XABCD",
+        hint: "Click 5 points (X, A, B, C, D)",
+        group: "Patterns & Waves",
+      },
+      {
+        id: "head_shoulders",
+        label: "Head and Shoulders",
+        short: "H&S",
+        hint: "Click 7 points (L-Base, LS, N1, Head, N2, RS, R-Base)",
+        group: "Patterns & Waves",
       },
     ],
   },
@@ -261,16 +428,36 @@ export const ALL_TIMEFRAMES = [
   "1M",
 ];
 
-export const CHART_TYPES: Array<{ id: ChartType; label: string; short: string }> = [
-  { id: "candles", label: "Candles", short: "Candles" },
-  { id: "hollow", label: "Hollow Candles", short: "Hollow" },
-  { id: "bars", label: "OHLC Bars", short: "Bars" },
-  { id: "line", label: "Line", short: "Line" },
-  { id: "area", label: "Area", short: "Area" },
-  { id: "baseline", label: "Baseline", short: "Baseline" },
-  { id: "heikin_ashi", label: "Heikin Ashi", short: "Heikin Ashi" },
-  { id: "renko", label: "Renko Bricks (Pro)", short: "Renko" },
-  { id: "linebreak", label: "Line Break (Pro)", short: "Line Break" },
+export const CHART_TYPES: Array<{
+  id: ChartType;
+  label: string;
+  short: string;
+  group: ChartTypeGroup;
+}> = [
+  // 1. Traditional Price Charts
+  { id: "candles", label: "Japanese Candlestick Chart", short: "Candles", group: "Traditional Price Charts" },
+  { id: "line", label: "Line Chart", short: "Line", group: "Traditional Price Charts" },
+  { id: "bars", label: "Bar Chart (OHLC)", short: "Bars", group: "Traditional Price Charts" },
+  { id: "area", label: "Area Chart", short: "Area", group: "Traditional Price Charts" },
+  { id: "hollow", label: "Hollow Candlestick Chart", short: "Hollow", group: "Traditional Price Charts" },
+  // 2. Advanced Candlestick & Price
+  { id: "heikin_ashi", label: "Heikin Ashi Chart", short: "Heikin Ashi", group: "Advanced Candlestick & Price" },
+  { id: "renko", label: "Renko Chart", short: "Renko", group: "Advanced Candlestick & Price" },
+  { id: "kagi", label: "Kagi Chart", short: "Kagi", group: "Advanced Candlestick & Price" },
+  { id: "point_figure", label: "Point & Figure Chart", short: "P&F", group: "Advanced Candlestick & Price" },
+  { id: "linebreak", label: "Three Line Break Chart", short: "Line Break", group: "Advanced Candlestick & Price" },
+  // 3. Price & Volatility Charts
+  { id: "range_bars", label: "Range Bar Chart", short: "Range", group: "Price & Volatility Charts" },
+  { id: "tick", label: "Tick Chart", short: "Tick", group: "Price & Volatility Charts" },
+  { id: "volume_candles", label: "Volume Candlestick Chart", short: "Vol Candles", group: "Price & Volatility Charts" },
+  { id: "baseline", label: "Baseline Chart", short: "Baseline", group: "Price & Volatility Charts" },
+  { id: "high_low", label: "High-Low Chart", short: "High-Low", group: "Price & Volatility Charts" },
+  // 4. Advanced Trading & Order Flow
+  { id: "footprint", label: "Footprint Chart", short: "Footprint", group: "Advanced Trading & Order Flow" },
+  { id: "volume_profile", label: "Volume Profile", short: "Vol Profile", group: "Advanced Trading & Order Flow" },
+  { id: "market_profile", label: "Market Profile (TPO)", short: "TPO", group: "Advanced Trading & Order Flow" },
+  { id: "dom", label: "Depth of Market (DOM)", short: "DOM", group: "Advanced Trading & Order Flow" },
+  { id: "liquidity_heatmap", label: "Liquidity Heatmap", short: "Heatmap", group: "Advanced Trading & Order Flow" },
 ];
 
 export type DrawingLineStyle = "solid" | "dashed" | "dotted";
@@ -337,88 +524,185 @@ export const DRAWING_COLOR_PRESETS = [
   "#f8fafc",
 ];
 
+export type PerToolDrawingStyles = Partial<
+  Record<CreatableDrawingTool, DrawingStyle>
+>;
+
+export function resolveDrawingStyle(
+  tool: DrawingTool,
+  globalStyle: DrawingStyle,
+  perTool?: PerToolDrawingStyles
+): DrawingStyle {
+  if (tool === "cursor" || tool === "eraser" || !perTool) return globalStyle;
+  return perTool[tool] ?? globalStyle;
+}
+
 export interface IndicatorSettings {
+  // Trend (10)
+  wmaPeriod: number;
+  wmaColor: string;
   emaFast: number;
   emaSlow: number;
   emaFastColor: string;
   emaSlowColor: string;
   smaPeriod: number;
   smaColor: string;
-  bbPeriod: number;
-  bbMult: number;
-  bbColor: string;
-  kcPeriod: number;
-  kcMult: number;
-  kcColor: string;
-  vwapColor: string;
-  ichiTenkan: number;
-  ichiKijun: number;
-  ichiTenkanColor: string;
-  ichiKijunColor: string;
-  elliottLookback: number;
-  elliottColor: string;
-  rsiPeriod: number;
-  rsiOverbought: number;
-  rsiOversold: number;
-  rsiColor: string;
   macdFast: number;
   macdSlow: number;
   macdSignal: number;
   macdColor: string;
   macdSignalColor: string;
+  supertrendPeriod: number;
+  supertrendMult: number;
+  supertrendUpColor: string;
+  supertrendDownColor: string;
+  ichiTenkan: number;
+  ichiKijun: number;
+  ichiSenkouB: number;
+  ichiTenkanColor: string;
+  ichiKijunColor: string;
+  bbPeriod: number;
+  bbMult: number;
+  bbColor: string;
+  sarStep: number;
+  sarMax: number;
+  sarColor: string;
+  adxPeriod: number;
+  adxColor: string;
+  donchianPeriod: number;
+  donchianColor: string;
+  // Momentum (8)
+  rsiPeriod: number;
+  rsiOverbought: number;
+  rsiOversold: number;
+  rsiColor: string;
   stochPeriod: number;
+  stochD: number;
   stochColor: string;
+  stochRsiPeriod: number;
+  stochRsiColor: string;
   cciPeriod: number;
   cciColor: string;
   williamsPeriod: number;
   williamsColor: string;
+  rocPeriod: number;
+  rocColor: string;
+  momentumPeriod: number;
+  momentumColor: string;
+  tsiLong: number;
+  tsiShort: number;
+  tsiColor: string;
+  // Volume (6)
+  volumeUpColor: string;
+  volumeDownColor: string;
+  vwapColor: string;
+  obvColor: string;
+  mfiPeriod: number;
+  mfiColor: string;
+  cmfPeriod: number;
+  cmfColor: string;
+  adLineColor: string;
+  // Volatility (3)
   atrPeriod: number;
   atrColor: string;
-  adxPeriod: number;
-  adxColor: string;
-  obvColor: string;
+  kcPeriod: number;
+  kcMult: number;
+  kcColor: string;
+  stdDevPeriod: number;
+  stdDevColor: string;
+  // Support & Resistance (3)
+  autoFibLookback: number;
+  autoFibColor: string;
+  pivotColor: string;
+  vpvrRows: number;
+  vpvrPocColor: string;
+  // Legacy / Elliott
+  elliottLookback: number;
+  elliottColor: string;
 }
 
 export const DEFAULT_INDICATOR_SETTINGS: IndicatorSettings = {
+  // Trend (10)
+  wmaPeriod: 20,
+  wmaColor: "#22d3ee",
   emaFast: 20,
   emaSlow: 50,
   emaFastColor: "#f3a938",
   emaSlowColor: "#38bdf8",
   smaPeriod: 200,
   smaColor: "#a855f7",
-  bbPeriod: 20,
-  bbMult: 2,
-  bbColor: "#60a5fa",
-  kcPeriod: 20,
-  kcMult: 2,
-  kcColor: "#14b8a6",
-  vwapColor: "#ec4899",
-  ichiTenkan: 9,
-  ichiKijun: 26,
-  ichiTenkanColor: "#ef4444",
-  ichiKijunColor: "#3b82f6",
-  elliottLookback: 5,
-  elliottColor: "#facc15",
-  rsiPeriod: 14,
-  rsiOverbought: 70,
-  rsiOversold: 30,
-  rsiColor: "#f3a938",
   macdFast: 12,
   macdSlow: 26,
   macdSignal: 9,
   macdColor: "#38bdf8",
   macdSignalColor: "#f3a938",
+  supertrendPeriod: 10,
+  supertrendMult: 3,
+  supertrendUpColor: "#10b981",
+  supertrendDownColor: "#f43f5e",
+  ichiTenkan: 9,
+  ichiKijun: 26,
+  ichiSenkouB: 52,
+  ichiTenkanColor: "#ef4444",
+  ichiKijunColor: "#3b82f6",
+  bbPeriod: 20,
+  bbMult: 2,
+  bbColor: "#60a5fa",
+  sarStep: 0.02,
+  sarMax: 0.2,
+  sarColor: "#fbbf24",
+  adxPeriod: 14,
+  adxColor: "#10b981",
+  donchianPeriod: 20,
+  donchianColor: "#818cf8",
+  // Momentum (8)
+  rsiPeriod: 14,
+  rsiOverbought: 70,
+  rsiOversold: 30,
+  rsiColor: "#f3a938",
   stochPeriod: 14,
+  stochD: 3,
   stochColor: "#a855f7",
+  stochRsiPeriod: 14,
+  stochRsiColor: "#c084fc",
   cciPeriod: 20,
   cciColor: "#14b8a6",
   williamsPeriod: 14,
   williamsColor: "#ec4899",
+  rocPeriod: 12,
+  rocColor: "#38bdf8",
+  momentumPeriod: 10,
+  momentumColor: "#fb923c",
+  tsiLong: 25,
+  tsiShort: 13,
+  tsiColor: "#22d3ee",
+  // Volume (6)
+  volumeUpColor: "#10b981",
+  volumeDownColor: "#ef4444",
+  vwapColor: "#ec4899",
+  obvColor: "#38bdf8",
+  mfiPeriod: 14,
+  mfiColor: "#10b981",
+  cmfPeriod: 20,
+  cmfColor: "#14b8a6",
+  adLineColor: "#60a5fa",
+  // Volatility (3)
   atrPeriod: 14,
   atrColor: "#f59e0b",
-  adxPeriod: 14,
-  adxColor: "#10b981",
-  obvColor: "#38bdf8",
+  kcPeriod: 20,
+  kcMult: 2,
+  kcColor: "#14b8a6",
+  stdDevPeriod: 20,
+  stdDevColor: "#f97316",
+  // Support & Resistance (3)
+  autoFibLookback: 120,
+  autoFibColor: "#f3a938",
+  pivotColor: "#f3a938",
+  vpvrRows: 24,
+  vpvrPocColor: "#f5a623",
+  // Legacy / Elliott
+  elliottLookback: 5,
+  elliottColor: "#facc15",
 };
 
 export interface ChartAppearance {

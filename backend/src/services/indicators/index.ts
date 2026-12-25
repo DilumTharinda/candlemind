@@ -100,6 +100,30 @@ export interface IndicatorSummaryReport {
     s1: number;
     s2: number;
   } | null;
+  extended?: {
+    wma20: number | null;
+    supertrend: {
+      value: number | null;
+      direction: "bullish" | "bearish" | "neutral";
+    };
+    parabolicSar: {
+      value: number | null;
+      direction: "bullish" | "bearish" | "neutral";
+    };
+    donchian: {
+      upper: number | null;
+      lower: number | null;
+      breakout: "upper" | "lower" | "none";
+    };
+    stochRsiK: number | null;
+    roc12: number | null;
+    momentum10: number | null;
+    tsi: number | null;
+    mfi14: number | null;
+    cmf20: number | null;
+    adLineTrend: "rising" | "falling" | "flat";
+    stdDev20: number | null;
+  };
   divergences: DivergenceSignal[];
   regime: MarketRegimeReport;
   rating: {
@@ -572,6 +596,231 @@ export function computeIndicatorSummary(bars: OhlcvBar[]): IndicatorSummaryRepor
     };
   }
 
+  // --- Extended 12 Indicators (Full 30-Indicator TradingView Coverage) ---
+  // 1. WMA(20)
+  let wma20: number | null = null;
+  if (n >= 20) {
+    let num = 0;
+    let den = 0;
+    for (let i = 0; i < 20; i++) {
+      const w = i + 1;
+      num += closes[n - 20 + i] * w;
+      den += w;
+    }
+    wma20 = round(num / den);
+  }
+
+  // 2. Supertrend (ATR 10, mult 3)
+  let supertrendValue: number | null = null;
+  let supertrendDir: "bullish" | "bearish" | "neutral" = "neutral";
+  if (n >= 15) {
+    const atr10S = calcAtrSeries(bars, 10);
+    let upperBand = 0;
+    let lowerBand = 0;
+    let dir: 1 | -1 = 1;
+    let started = false;
+    for (let i = 0; i < n; i++) {
+      const a = atr10S[i];
+      if (a === null) continue;
+      const hl2 = (bars[i].high + bars[i].low) / 2;
+      const basicUpper = hl2 + 3 * a;
+      const basicLower = hl2 - 3 * a;
+      if (!started) {
+        upperBand = basicUpper;
+        lowerBand = basicLower;
+        dir = bars[i].close >= hl2 ? 1 : -1;
+        started = true;
+      } else {
+        const prevClose = bars[i - 1].close;
+        upperBand =
+          basicUpper < upperBand || prevClose > upperBand
+            ? basicUpper
+            : upperBand;
+        lowerBand =
+          basicLower > lowerBand || prevClose < lowerBand
+            ? basicLower
+            : lowerBand;
+        if (dir === -1 && bars[i].close > upperBand) dir = 1;
+        else if (dir === 1 && bars[i].close < lowerBand) dir = -1;
+      }
+    }
+    if (started) {
+      supertrendValue = round(dir === 1 ? lowerBand : upperBand);
+      supertrendDir = dir === 1 ? "bullish" : "bearish";
+    }
+  }
+
+  // 3. Parabolic SAR (step 0.02, max 0.20)
+  let sarValue: number | null = null;
+  let sarDir: "bullish" | "bearish" | "neutral" = "neutral";
+  if (n >= 5) {
+    let isUp = bars[1].close >= bars[0].close;
+    let sar = isUp ? bars[0].low : bars[0].high;
+    let ep = isUp ? bars[1].high : bars[1].low;
+    let af = 0.02;
+    for (let i = 2; i < n; i++) {
+      sar = sar + af * (ep - sar);
+      if (isUp) {
+        sar = Math.min(sar, bars[i - 1].low, bars[i - 2].low);
+        if (bars[i].low < sar) {
+          isUp = false;
+          sar = ep;
+          ep = bars[i].low;
+          af = 0.02;
+        } else if (bars[i].high > ep) {
+          ep = bars[i].high;
+          af = Math.min(0.2, af + 0.02);
+        }
+      } else {
+        sar = Math.max(sar, bars[i - 1].high, bars[i - 2].high);
+        if (bars[i].high > sar) {
+          isUp = true;
+          sar = ep;
+          ep = bars[i].high;
+          af = 0.02;
+        } else if (bars[i].low < ep) {
+          ep = bars[i].low;
+          af = Math.min(0.2, af + 0.02);
+        }
+      }
+    }
+    sarValue = round(sar);
+    sarDir = isUp ? "bullish" : "bearish";
+  }
+
+  // 4. Donchian Channels (20)
+  let donchianUpper: number | null = null;
+  let donchianLower: number | null = null;
+  let donchianBreakout: "upper" | "lower" | "none" = "none";
+  if (n >= 21) {
+    const prev20 = bars.slice(n - 21, n - 1);
+    donchianUpper = round(Math.max(...prev20.map((b) => b.high)));
+    donchianLower = round(Math.min(...prev20.map((b) => b.low)));
+    if (last.close >= donchianUpper) donchianBreakout = "upper";
+    else if (last.close <= donchianLower) donchianBreakout = "lower";
+  }
+
+  // 5. Stochastic RSI %K(14, 14)
+  let stochRsiK: number | null = null;
+  const validRsiWindow = rsiS.slice(-14).filter((v): v is number => v !== null);
+  if (validRsiWindow.length >= 14) {
+    const loR = Math.min(...validRsiWindow);
+    const hiR = Math.max(...validRsiWindow);
+    const curR = validRsiWindow[validRsiWindow.length - 1];
+    stochRsiK = hiR === loR ? 50 : round(((curR - loR) / (hiR - loR)) * 100, 2);
+  }
+
+  // 6. ROC(12) & 7. Momentum(10)
+  const roc12 =
+    n >= 13 && closes[n - 13] > 0
+      ? round(((last.close - closes[n - 13]) / closes[n - 13]) * 100, 2)
+      : null;
+  const momentum10 =
+    n >= 11 ? round(last.close - closes[n - 11]) : null;
+
+  // 8. TSI (25, 13)
+  let tsi: number | null = null;
+  if (n >= 40) {
+    const diffs: number[] = [];
+    const absDiffs: number[] = [];
+    for (let i = 1; i < n; i++) {
+      const d = closes[i] - closes[i - 1];
+      diffs.push(d);
+      absDiffs.push(Math.abs(d));
+    }
+    const ema1 = calcEmaSeries(diffs, 25).filter((v): v is number => v !== null);
+    const emaAbs1 = calcEmaSeries(absDiffs, 25).filter((v): v is number => v !== null);
+    const ema2 = calcEmaSeries(ema1, 13);
+    const emaAbs2 = calcEmaSeries(emaAbs1, 13);
+    const num = ema2[ema2.length - 1];
+    const den = emaAbs2[emaAbs2.length - 1];
+    if (num !== null && den !== null && den > 0) {
+      tsi = round((num / den) * 100, 2);
+    }
+  }
+
+  // 9. MFI(14)
+  let mfi14: number | null = null;
+  if (n >= 15) {
+    let posFlow = 0;
+    let negFlow = 0;
+    for (let i = n - 14; i < n; i++) {
+      const tpCur = (bars[i].high + bars[i].low + bars[i].close) / 3;
+      const tpPrev = (bars[i - 1].high + bars[i - 1].low + bars[i - 1].close) / 3;
+      const mf = tpCur * (bars[i].volume || 0);
+      if (tpCur > tpPrev) posFlow += mf;
+      else if (tpCur < tpPrev) negFlow += mf;
+    }
+    mfi14 =
+      negFlow === 0
+        ? posFlow > 0
+          ? 100
+          : 50
+        : round(100 - 100 / (1 + posFlow / negFlow), 2);
+  }
+
+  // 10. CMF(20)
+  let cmf20: number | null = null;
+  if (n >= 20) {
+    let mfvSum = 0;
+    let volSum = 0;
+    for (let i = n - 20; i < n; i++) {
+      const b = bars[i];
+      const rng = b.high - b.low;
+      const mfm = rng > 0 ? (b.close - b.low - (b.high - b.close)) / rng : 0;
+      mfvSum += mfm * b.volume;
+      volSum += b.volume;
+    }
+    cmf20 = volSum > 0 ? round(mfvSum / volSum, 4) : 0;
+  }
+
+  // 11. A/D Line Trend (last 10 bars)
+  let ad = 0;
+  const adList: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const b = bars[i];
+    const rng = b.high - b.low;
+    const mfm = rng > 0 ? (b.close - b.low - (b.high - b.close)) / rng : 0;
+    ad += mfm * b.volume;
+    adList.push(ad);
+  }
+  const adLineTrend: "rising" | "falling" | "flat" =
+    n >= 10
+      ? adList[n - 1] > adList[n - 10]
+        ? "rising"
+        : adList[n - 1] < adList[n - 10]
+          ? "falling"
+          : "flat"
+      : "flat";
+
+  // 12. StdDev(20)
+  let stdDev20: number | null = null;
+  if (n >= 20) {
+    const s20 = closes.slice(-20);
+    const mean20 = s20.reduce((a, b) => a + b, 0) / 20;
+    const var20 = s20.reduce((a, b) => a + (b - mean20) ** 2, 0) / 20;
+    stdDev20 = round(Math.sqrt(var20));
+  }
+
+  const extended: NonNullable<IndicatorSummaryReport["extended"]> = {
+    wma20,
+    supertrend: { value: supertrendValue, direction: supertrendDir },
+    parabolicSar: { value: sarValue, direction: sarDir },
+    donchian: {
+      upper: donchianUpper,
+      lower: donchianLower,
+      breakout: donchianBreakout,
+    },
+    stochRsiK,
+    roc12,
+    momentum10,
+    tsi,
+    mfi14,
+    cmf20,
+    adLineTrend,
+    stdDev20,
+  };
+
   // Divergences (RSI & MACD)
   const divergences: DivergenceSignal[] = [
     ...detectDivergences(bars, rsiS, "rsi"),
@@ -610,7 +859,7 @@ export function computeIndicatorSummary(bars: OhlcvBar[]): IndicatorSummaryRepor
   // Phase B: De-duplicated orthogonal scoring & regime-aware voting
   // Trend bucket: EMAs + SMAs + Ichimoku + MACD (avoids double-counting across separate pillars)
   const maVotes: SignalVote[] = [];
-  for (const ma of [ema9, ema20, ema50, ema200, sma20, sma50, sma200, vwap]) {
+  for (const ma of [ema9, ema20, ema50, ema200, sma20, sma50, sma200, wma20, vwap]) {
     if (ma === null) continue;
     if (last.close > ma * 1.001) maVotes.push("buy");
     else if (last.close < ma * 0.999) maVotes.push("sell");
@@ -623,6 +872,14 @@ export function computeIndicatorSummary(bars: OhlcvBar[]): IndicatorSummaryRepor
   if (ichiBias !== "neutral") {
     trendRawVotes.push(ichiBias === "bullish" ? "buy" : "sell");
   }
+  if (supertrendDir !== "neutral") {
+    trendRawVotes.push(supertrendDir === "bullish" ? "buy" : "sell");
+  }
+  if (sarDir !== "neutral") {
+    trendRawVotes.push(sarDir === "bullish" ? "buy" : "sell");
+  }
+  if (donchianBreakout === "upper") trendRawVotes.push("buy");
+  else if (donchianBreakout === "lower") trendRawVotes.push("sell");
   const trendScore =
     trendRawVotes.length > 0
       ? Math.round(
@@ -655,6 +912,16 @@ export function computeIndicatorSummary(bars: OhlcvBar[]): IndicatorSummaryRepor
     else if (williamsR > -20) revVotes.push("sell");
     else revVotes.push("neutral");
   }
+  if (stochRsiK !== null) {
+    if (stochRsiK < 20) revVotes.push("buy");
+    else if (stochRsiK > 80) revVotes.push("sell");
+    else revVotes.push("neutral");
+  }
+  if (mfi14 !== null) {
+    if (mfi14 < 20) revVotes.push("buy");
+    else if (mfi14 > 80) revVotes.push("sell");
+    else revVotes.push("neutral");
+  }
   const revScore =
     revVotes.length > 0
       ? Math.round(
@@ -679,6 +946,22 @@ export function computeIndicatorSummary(bars: OhlcvBar[]): IndicatorSummaryRepor
   }
   if (obvTrend !== "flat") {
     momentumScore += obvTrend === "rising" ? 50 : -50;
+    momParts += 1;
+  }
+  if (roc12 !== null) {
+    momentumScore += Math.max(-100, Math.min(100, roc12 * 10));
+    momParts += 1;
+  }
+  if (tsi !== null) {
+    momentumScore += Math.max(-100, Math.min(100, tsi * 2.5));
+    momParts += 1;
+  }
+  if (cmf20 !== null && Math.abs(cmf20) >= 0.05) {
+    momentumScore += cmf20 > 0 ? 45 : -45;
+    momParts += 1;
+  }
+  if (adLineTrend !== "flat") {
+    momentumScore += adLineTrend === "rising" ? 35 : -35;
     momParts += 1;
   }
   momentumScore = momParts > 0 ? Math.round(momentumScore / momParts) : 0;
@@ -726,6 +1009,11 @@ export function computeIndicatorSummary(bars: OhlcvBar[]): IndicatorSummaryRepor
     ...(ichiBias !== "neutral"
       ? [ichiBias === "bullish" ? "buy" : "sell"]
       : []),
+    ...(roc12 !== null ? [roc12 > 0 ? "buy" : roc12 < 0 ? "sell" : "neutral"] : []),
+    ...(momentum10 !== null ? [momentum10 > 0 ? "buy" : momentum10 < 0 ? "sell" : "neutral"] : []),
+    ...(tsi !== null ? [tsi > 0 ? "buy" : tsi < 0 ? "sell" : "neutral"] : []),
+    ...(cmf20 !== null ? [cmf20 > 0.05 ? "buy" : cmf20 < -0.05 ? "sell" : "neutral"] : []),
+    ...(adLineTrend !== "flat" ? [adLineTrend === "rising" ? "buy" : "sell"] : []),
   ] as SignalVote[];
   const allVotes = [...maVotes, ...oscVotes];
   const buyVotes = allVotes.filter((v) => v === "buy").length;
@@ -773,6 +1061,7 @@ export function computeIndicatorSummary(bars: OhlcvBar[]): IndicatorSummaryRepor
     vwap,
     vpvrPoc,
     pivots,
+    extended,
     divergences,
     regime: {
       regime,

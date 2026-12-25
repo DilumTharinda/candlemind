@@ -1,15 +1,15 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { PredictionCardSkeleton } from "../LoadingSkeletons";
-import { fmtPrice } from "../../lib/format";
+import { PredictionCardSkeleton } from "../../../components/LoadingSkeletons";
+import { fmtPrice } from "../../../lib/format";
 import {
   DEFAULT_AI_MODELS,
   type AiModelOption,
   type ChatMessageDto,
   type MarketCategory,
   type PredictionDto,
-} from "../../lib/api";
+} from "../../../lib/api";
 
 interface Props {
   open: boolean;
@@ -43,356 +43,34 @@ interface Props {
   onClose: () => void;
 }
 
-const QUICK_PROMPTS = [
-  "What are the best coins to trade today?",
-  "Analyze market fundamentals, macro & sentiment",
-  "Compare BTC, ETH, and SOL technical setups",
-  "What invalidates the active chart setup?",
-];
 
-function fmtPctDelta(entry: number, target: number | null): string | null {
-  if (!Number.isFinite(entry) || entry <= 0 || target === null || !Number.isFinite(target)) {
-    return null;
-  }
-  const pct = ((target - entry) / entry) * 100;
-  return `${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%`;
-}
+import {
+  AlertTriangleIcon,
+  BellIcon,
+  ChatBubbleIcon,
+  CheckIcon,
+  ChevronIcon,
+  CloseIcon,
+  ConfidenceRing,
+  CpuIcon,
+  DatabaseMetaIcon,
+  DocumentIcon,
+  LinkMetaIcon,
+  SendIcon,
+  ShieldCheckIcon,
+  SparkleIcon,
+} from "./PredictionIcons";
+import {
+  MAX_PANEL_WIDTH,
+  MIN_PANEL_WIDTH,
+  PANEL_WIDTH_STORAGE_KEY,
+  QUICK_PROMPTS,
+  directionBadge,
+  fmtPctDelta,
+  readPanelWidth,
+} from "./panelHelpers";
 
-function directionBadge(dir: PredictionDto["direction"]): {
-  label: string;
-  cls: string;
-  accentBar: string;
-} {
-  if (dir === "long") {
-    return {
-      label: "LONG SETUP",
-      cls: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/40",
-      accentBar: "border-l-emerald-500",
-    };
-  }
-  if (dir === "short") {
-    return {
-      label: "SHORT SETUP",
-      cls: "bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/40",
-      accentBar: "border-l-rose-500",
-    };
-  }
-  return {
-    label: "NO TRADE",
-    cls: "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/40",
-    accentBar: "border-l-amber-500",
-  };
-}
-
-/* ───────────────────────── Standard Crisp SVG Icons ───────────────────────── */
-
-function SparkleIcon({ className = "h-3.5 w-3.5" }: { className?: string }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-      <path d="M10 2.5 11.9 8.1 17.5 10 11.9 11.9 10 17.5 8.1 11.9 2.5 10 8.1 8.1 10 2.5Zm8.5 11 1 2.9 2.9 1-2.9 1-1 2.9-1-2.9-2.9-1 2.9-1 1-2.9Z" />
-    </svg>
-  );
-}
-
-function ChatBubbleIcon({ className = "h-3.5 w-3.5" }: { className?: string }) {
-  return (
-    <svg
-      className={className}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
-    </svg>
-  );
-}
-
-function BellIcon({ className = "h-3.5 w-3.5" }: { className?: string }) {
-  return (
-    <svg
-      className={className}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
-      <path d="M13.73 21a2 2 0 0 1-3.46 0" />
-    </svg>
-  );
-}
-
-function CheckIcon({ className = "h-3.5 w-3.5" }: { className?: string }) {
-  return (
-    <svg
-      className={className}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2.4"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <polyline points="20 6 9 17 4 12" />
-    </svg>
-  );
-}
-
-function CpuIcon({ className = "h-3.5 w-3.5" }: { className?: string }) {
-  return (
-    <svg
-      className={className}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.9"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <rect x="4" y="4" width="16" height="16" rx="2" />
-      <rect x="9" y="9" width="6" height="6" />
-      <path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3" />
-    </svg>
-  );
-}
-
-function DocumentIcon({ className = "h-3.5 w-3.5" }: { className?: string }) {
-  return (
-    <svg
-      className={className}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.9"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-      <polyline points="14 2 14 8 20 8" />
-      <line x1="16" y1="13" x2="8" y2="13" />
-      <line x1="16" y1="17" x2="8" y2="17" />
-    </svg>
-  );
-}
-
-function AlertTriangleIcon({ className = "h-3.5 w-3.5" }: { className?: string }) {
-  return (
-    <svg
-      className={className}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-      <line x1="12" y1="9" x2="12" y2="13" />
-      <line x1="12" y1="17" x2="12.01" y2="17" />
-    </svg>
-  );
-}
-
-function CloseIcon({ className = "h-3.5 w-3.5" }: { className?: string }) {
-  return (
-    <svg
-      className={className}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <line x1="18" y1="6" x2="6" y2="18" />
-      <line x1="6" y1="6" x2="18" y2="18" />
-    </svg>
-  );
-}
-
-function ChevronIcon({
-  rotated = false,
-  className = "h-3.5 w-3.5",
-}: {
-  rotated?: boolean;
-  className?: string;
-}) {
-  return (
-    <svg
-      className={`${className} transition-transform duration-200 ${rotated ? "rotate-180" : ""}`}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <polyline points="6 9 12 15 18 9" />
-    </svg>
-  );
-}
-
-function LinkMetaIcon({ className = "h-3 w-3" }: { className?: string }) {
-  return (
-    <svg
-      className={className}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
-      <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
-    </svg>
-  );
-}
-
-function DatabaseMetaIcon({ className = "h-3 w-3" }: { className?: string }) {
-  return (
-    <svg
-      className={className}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <ellipse cx="12" cy="5" rx="9" ry="3" />
-      <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3" />
-      <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" />
-    </svg>
-  );
-}
-
-function ShieldCheckIcon({ className = "h-3.5 w-3.5" }: { className?: string }) {
-  return (
-    <svg
-      className={className}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-      <path d="m9 12 2 2 4-4" />
-    </svg>
-  );
-}
-
-function SendIcon({ className = "h-3.5 w-3.5" }: { className?: string }) {
-  return (
-    <svg
-      className={className}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <line x1="22" y1="2" x2="11" y2="13" />
-      <polygon points="22 2 15 22 11 13 2 9 22 2" />
-    </svg>
-  );
-}
-
-function ConfidenceRing({
-  value,
-  direction,
-}: {
-  value: number;
-  direction: PredictionDto["direction"];
-}) {
-  const clamped = Math.max(0, Math.min(100, value));
-  const ringColor =
-    direction === "long"
-      ? "#10b981"
-      : direction === "short"
-        ? "#f59e0b"
-        : "#f59e0b";
-
-  return (
-    <div className="relative flex h-16 w-16 shrink-0 items-center justify-center">
-      <svg
-        width="64"
-        height="64"
-        viewBox="0 0 64 64"
-        className="-rotate-90"
-        aria-hidden="true"
-      >
-        <circle
-          cx="32"
-          cy="32"
-          r="26"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="4.5"
-          className="text-surface-muted"
-        />
-        <circle
-          cx="32"
-          cy="32"
-          r="26"
-          fill="none"
-          stroke={ringColor}
-          strokeWidth="4.5"
-          strokeLinecap="round"
-          pathLength={100}
-          strokeDasharray={`${clamped} 100`}
-          style={{ transition: "stroke-dasharray 700ms ease" }}
-        />
-      </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-        <span className="font-mono text-sm font-extrabold leading-none text-amber-500 dark:text-amber-400">
-          {clamped}%
-        </span>
-        <span className="mt-0.5 text-[8px] font-medium text-ink-muted">
-          Confidence
-        </span>
-      </div>
-    </div>
-  );
-}
-
-const PANEL_WIDTH_STORAGE_KEY = "candlemind_ai_panel_width";
-const MIN_PANEL_WIDTH = 380;
-const MAX_PANEL_WIDTH = 680;
-
-function readPanelWidth(): number {
-  try {
-    const n = Number(localStorage.getItem(PANEL_WIDTH_STORAGE_KEY));
-    if (Number.isFinite(n) && n >= MIN_PANEL_WIDTH && n <= MAX_PANEL_WIDTH) {
-      return n;
-    }
-  } catch {
-    // ignore
-  }
-  return 400;
-}
-
-export function PredictionPanel({
+export const PredictionPanel = memo(function PredictionPanel({
   open,
   initialTab = "prediction",
   symbol,
@@ -576,15 +254,23 @@ export function PredictionPanel({
               ? `${prediction.invalidation_basis}${slPct ? ` (${slPct})` : ""}`
               : slPct ?? "Invalidation Level",
           };
+          const confirmPlan = prediction.execution_plan?.entryConfirmation;
+          const isBreakRetest =
+            confirmPlan?.setupStyle === "trendline_break" ||
+            confirmPlan?.setupStyle === "break_and_retest";
+          const displayEntryPrice =
+            confirmPlan?.postConfirmationEntryPrice ?? prediction.entry_price;
+          const entryCmp = prediction.direction === "long" ? "≥" : "≤";
           const entryRow = {
             key: "entry",
             kind: "entry" as const,
-            label: "ENTRY PRICE",
-            price: prediction.entry_price,
-            rightBadge:
-              prediction.entry_zone?.mode === "wait_for_retest"
-                ? `Retest $${fmtPrice(prediction.entry_zone.low)}–$${fmtPrice(prediction.entry_zone.high)}`
-                : "Execution Level",
+            label: "ENTRY (AFTER CONFIRM)",
+            price: displayEntryPrice,
+            rightBadge: confirmPlan
+              ? isBreakRetest
+                ? `Retest after ${entryCmp} $${fmtPrice(confirmPlan.confirmationPrice)} break`
+                : `Confirm close ${entryCmp} $${fmtPrice(confirmPlan.confirmationPrice)}`
+              : "Execution Level",
           };
           const tpRows = prediction.targets.map((t) => {
             const tpPct = fmtPctDelta(prediction.entry_price, t.price);
@@ -623,7 +309,7 @@ export function PredictionPanel({
           : `relative flex w-full flex-col overflow-hidden rounded-xl border border-subtle bg-surface shadow-[0_1px_2px_rgba(15,23,42,0.04)] lg:sticky lg:w-[var(--ai-panel-w)] lg:max-w-none lg:shrink-0 lg:shadow-none dark:shadow-none ${
               isFullscreen
                 ? "lg:top-0 lg:h-[calc(100vh-88px)]"
-                : "lg:top-[68px] lg:h-[calc(100vh-84px)]"
+                : "lg:top-16 lg:h-[calc(100vh-4.5rem)]"
             } ${
               mobileExpanded ? "max-h-[82vh]" : "max-h-[56vh] lg:max-h-none"
             }`
@@ -646,12 +332,12 @@ export function PredictionPanel({
       <div
         ref={modelMenuRef}
         onMouseDown={startPopupDrag}
-        className={`relative flex items-center justify-between gap-2 border-b border-subtle px-4 py-3 ${
+        className={`relative flex items-start justify-between gap-2 border-b border-subtle px-3 py-2.5 sm:items-center sm:px-4 sm:py-3 ${
           isPopup ? "cursor-move select-none bg-surface-muted/40" : ""
         }`}
       >
         <div className="min-w-0">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 sm:flex-nowrap sm:gap-2">
             <span className="inline-flex h-2.5 w-2.5 shrink-0 rounded-full bg-brand shadow-[0_0_8px_rgba(245,158,11,0.7)]" />
             <h2 className="whitespace-nowrap text-sm font-bold text-ink">
               AI Mode Assistant
@@ -666,7 +352,7 @@ export function PredictionPanel({
                 aria-expanded={modelMenuOpen}
                 className="inline-flex items-center gap-1 rounded-full border border-brand/35 bg-brand/10 px-2 py-0.5 text-[10px] font-semibold text-brand-text transition hover:border-brand/60 hover:bg-brand/20 disabled:opacity-60"
               >
-                <span className="max-w-[125px] truncate">
+                <span className="max-w-[105px] truncate sm:max-w-[125px]">
                   {modelSaving ? "Switching..." : currentModelLabel}
                 </span>
                 <ChevronIcon rotated={modelMenuOpen} className="h-3 w-3 shrink-0" />
@@ -898,7 +584,7 @@ export function PredictionPanel({
             </button>
           </div>
 
-          <div className="flex-1 space-y-3.5 overflow-y-auto p-4">
+          <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto p-3 sm:p-4">
             {loading && !prediction && (
               <PredictionCardSkeleton symbol={symbol} timeframe={timeframe} />
             )}
@@ -1985,4 +1671,4 @@ export function PredictionPanel({
       </div>
     </aside>
   );
-}
+});

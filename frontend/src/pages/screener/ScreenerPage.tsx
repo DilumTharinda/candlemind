@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 
-import { AppShell } from "../components/AppShell";
-import { SymbolSearchModal } from "../components/Chart/SymbolSearchModal";
-import { ModalAnalysisSkeleton } from "../components/LoadingSkeletons";
-import { useAuth } from "../context/AuthContext";
-import { fmtPrice, symbolToRouteParam } from "../lib/format";
+import { AppShell } from "../../components/AppShell";
+import { SymbolSearchModal } from "../../components/Chart/SymbolSearchModal";
+import { ModalAnalysisSkeleton } from "../../components/LoadingSkeletons";
+import { useAuth } from "../../context/AuthContext";
+import { fmtPrice, symbolToRouteParam } from "../../lib/format";
 import {
   ApiError,
   addWatchlistSymbol,
@@ -19,334 +19,25 @@ import {
   type ScreenerCandidateDto,
   type ScreenerResponseDto,
   type WhyNotResponseDto,
-} from "../lib/api";
+} from "../../lib/api";
 
-type ScreenerMarketTab = MarketCategory | "watchlist";
 
-const MARKET_OPTIONS: Array<{ value: ScreenerMarketTab; label: string }> = [
-  { value: "spot", label: "Crypto Spot" },
-  { value: "futures", label: "Crypto Futures" },
-  { value: "watchlist", label: "★ My Watchlist" },
-  { value: "stocks", label: "Stocks" },
-  { value: "etfs", label: "ETFs" },
-  { value: "forex", label: "Forex" },
-  { value: "indices", label: "Indices" },
-  { value: "commodities", label: "Commodities" },
-  { value: "bonds", label: "Bonds" },
-];
-
-const SCREENER_EXCHANGE_OPTIONS: Array<{ value: string; label: string }> = [
-  { value: "auto", label: "Auto" },
-  { value: "binance", label: "Binance" },
-  { value: "kucoin", label: "KuCoin" },
-  { value: "gateio", label: "Gate.io" },
-  { value: "mexc", label: "MEXC" },
-  { value: "kraken", label: "Kraken" },
-];
-
-const TIMEFRAME_OPTIONS = ["15m", "1h", "4h", "1d"] as const;
-const RR_OPTIONS = [1.5, 2.0, 2.5, 3.0] as const;
-
-function extractBaseTicker(symbol: string): string {
-  return symbol.split("/")[0]?.replace(/[^A-Z0-9]/gi, "").toUpperCase() || symbol.slice(0, 3).toUpperCase();
-}
-
-const COIN_AVATAR_COLORS: Record<string, string> = {
-  BTC: "bg-amber-500/20 text-amber-400 border-amber-500/40",
-  ETH: "bg-indigo-500/20 text-indigo-400 border-indigo-500/40",
-  SOL: "bg-teal-500/20 text-teal-400 border-teal-500/40",
-  XRP: "bg-amber-400/20 text-amber-300 border-amber-400/40",
-  BNB: "bg-yellow-500/20 text-yellow-400 border-yellow-500/40",
-  SUI: "bg-sky-500/20 text-sky-400 border-sky-500/40",
-  NEAR: "bg-emerald-500/20 text-emerald-400 border-emerald-500/40",
-  LTC: "bg-blue-500/20 text-blue-400 border-blue-500/40",
-  ADA: "bg-cyan-500/20 text-cyan-400 border-cyan-500/40",
-  DOGE: "bg-amber-500/20 text-amber-300 border-amber-500/40",
-  AVAX: "bg-rose-500/20 text-rose-400 border-rose-500/40",
-  LINK: "bg-blue-600/20 text-blue-400 border-blue-500/40",
-};
-
-function CoinAvatar({
-  symbol,
-  size = "md",
-}: {
-  symbol: string;
-  size?: "sm" | "md" | "lg";
-}) {
-  const base = extractBaseTicker(symbol);
-  const colorCls =
-    COIN_AVATAR_COLORS[base] ??
-    "bg-brand/15 text-brand-text border-brand/35";
-  const dim =
-    size === "lg"
-      ? "h-10 w-10 text-xs"
-      : size === "sm"
-        ? "h-6 w-6 text-[9px]"
-        : "h-8 w-8 text-[10px]";
-  return (
-    <span
-      aria-hidden="true"
-      className={`inline-flex shrink-0 items-center justify-center rounded-full border font-mono font-extrabold tracking-tight ${dim} ${colorCls}`}
-    >
-      {base.slice(0, 3)}
-    </span>
-  );
-}
-
-function MacroGaugeSvg({ score }: { score: number }) {
-  const clamped = Math.max(-100, Math.min(100, score));
-  const pct = ((clamped + 100) / 200) * 100;
-  const angleDeg = -90 + (pct / 100) * 180;
-  const activeColor =
-    clamped > 15 ? "#10b981" : clamped < -15 ? "#f43f5e" : "#f59e0b";
-  const regimeLabel =
-    clamped > 15 ? "Risk-On" : clamped < -15 ? "Risk-Off" : "Neutral";
-
-  return (
-    <svg
-      width="52"
-      height="30"
-      viewBox="0 0 52 30"
-      className="shrink-0"
-      role="img"
-      aria-label={`Macro score ${clamped} out of 100 (${regimeLabel})`}
-    >
-      <title>
-        Macro Regime: {regimeLabel} ({clamped > 0 ? "+" : ""}
-        {clamped}/100)
-      </title>
-      {/* Background neutral semi-circle track */}
-      <path
-        d="M 6 26 A 20 20 0 0 1 46 26"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="3.5"
-        strokeLinecap="round"
-        className="text-surface-muted"
-      />
-      {/* Dynamic filled arc scaled to real score (-100..+100) */}
-      <path
-        d="M 6 26 A 20 20 0 0 1 46 26"
-        fill="none"
-        stroke={activeColor}
-        strokeWidth="3.5"
-        strokeLinecap="round"
-        pathLength={100}
-        strokeDasharray={`${Math.max(4, pct)} 100`}
-        style={{ transition: "stroke-dasharray 500ms ease, stroke 300ms ease" }}
-      />
-      {/* Smoothly rotating needle */}
-      <g
-        style={{
-          transform: `rotate(${angleDeg}deg)`,
-          transformOrigin: "26px 26px",
-          transition: "transform 500ms cubic-bezier(0.22, 1, 0.36, 1)",
-        }}
-      >
-        <line
-          x1="26"
-          y1="26"
-          x2="26"
-          y2="10"
-          stroke={activeColor}
-          strokeWidth="2"
-          strokeLinecap="round"
-        />
-        <circle cx="26" cy="10" r="1.8" fill={activeColor} />
-      </g>
-      <circle cx="26" cy="26" r="2.5" className="fill-ink" />
-    </svg>
-  );
-}
-
-function TrendSparkSvg({ bias }: { bias: string }) {
-  const b = bias.toLowerCase();
-  if (b.includes("bull")) {
-    return (
-      <svg width="34" height="20" viewBox="0 0 34 20" className="shrink-0 text-emerald-500">
-        <polyline
-          points="2,16 11,11 18,13 30,4"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        <polyline
-          points="24,4 30,4 30,10"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
-    );
-  }
-  if (b.includes("bear")) {
-    return (
-      <svg width="34" height="20" viewBox="0 0 34 20" className="shrink-0 text-rose-500">
-        <polyline
-          points="2,4 11,9 18,7 30,16"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        <polyline
-          points="24,16 30,16 30,10"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
-    );
-  }
-  return (
-    <svg width="34" height="20" viewBox="0 0 34 20" className="shrink-0 text-ink-muted">
-      <line
-        x1="4"
-        y1="10"
-        x2="30"
-        y2="10"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeDasharray="3 3"
-      />
-    </svg>
-  );
-}
-
-function MtfSignalStrip({
-  timeframes,
-}: {
-  timeframes: Array<{ timeframe: string; bias: string }>;
-}) {
-  return (
-    <div className="mt-1.5 inline-flex max-w-full flex-wrap items-center divide-x divide-subtle/60 rounded-md bg-surface-muted/55 px-1 py-0.5">
-      {timeframes.map((tf) => {
-        const b = tf.bias.toLowerCase();
-        const isBull = b === "bullish";
-        const isBear = b === "bearish";
-        const arrowColor = isBull
-          ? "text-emerald-500"
-          : isBear
-            ? "text-rose-500"
-            : "text-ink-muted";
-        const symbol = isBull ? "▲" : isBear ? "▼" : "•";
-        return (
-          <span
-            key={tf.timeframe}
-            title={`${tf.timeframe}: ${tf.bias}`}
-            className="inline-flex items-center gap-1 px-1.5 py-0.5 font-mono text-[10px]"
-          >
-            <span className="text-ink-muted">{tf.timeframe}</span>
-            <span className={`text-[8px] font-bold ${arrowColor}`}>{symbol}</span>
-          </span>
-        );
-      })}
-    </div>
-  );
-}
-
-function ScreenerLoadingSkeleton({ market }: { market: string }) {
-  return (
-    <div className="space-y-4">
-      {/* Live Scanning Progress Header */}
-      <div className="rounded-xl border border-subtle bg-surface p-3.5">
-        <div className="mb-2 flex items-center justify-between text-xs">
-          <span className="inline-flex items-center gap-2 font-medium text-ink">
-            <span className="h-2 w-2 animate-pulse rounded-full bg-brand" />
-            Evaluating live {market} market structure, liquidity &amp; macro regime...
-          </span>
-          <span className="font-mono text-[10px] uppercase tracking-wider text-ink-muted">
-            Scanning
-          </span>
-        </div>
-        <div className="screener-scan-bar h-1 w-full rounded-full" />
-      </div>
-
-      {/* 5 Macro Skeleton Cards */}
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
-        {Array.from({ length: 5 }).map((_, i) => (
-          <div
-            key={i}
-            className="flex items-center justify-between rounded-xl border border-subtle bg-surface px-4 py-3"
-          >
-            <div className="space-y-2">
-              <div className="screener-shimmer h-2.5 w-16 rounded" />
-              <div className="screener-shimmer h-4 w-14 rounded" />
-            </div>
-            <div className="screener-shimmer h-6 w-10 rounded-full" />
-          </div>
-        ))}
-      </div>
-
-      {/* #1 Featured Hero Skeleton */}
-      <div className="overflow-hidden rounded-xl border border-amber-500/30 bg-surface">
-        <div className="border-b border-subtle/60 bg-amber-500/5 px-4 py-2">
-          <div className="screener-shimmer h-3 w-56 rounded" />
-        </div>
-        <div className="grid grid-cols-1 gap-4 p-4 lg:grid-cols-[1.2fr_90px_1.1fr_1fr_1.4fr_130px] lg:items-center">
-          <div className="flex items-center gap-3">
-            <div className="screener-shimmer h-10 w-10 rounded-full" />
-            <div className="space-y-1.5">
-              <div className="screener-shimmer h-4 w-24 rounded" />
-              <div className="screener-shimmer h-3 w-32 rounded" />
-            </div>
-          </div>
-          <div className="screener-shimmer h-8 w-16 rounded" />
-          <div className="screener-shimmer h-7 w-36 rounded" />
-          <div className="space-y-1.5">
-            <div className="screener-shimmer h-3 w-24 rounded" />
-            <div className="screener-shimmer h-3 w-28 rounded" />
-          </div>
-          <div className="grid grid-cols-3 gap-2">
-            <div className="screener-shimmer h-8 rounded" />
-            <div className="screener-shimmer h-8 rounded" />
-            <div className="screener-shimmer h-8 rounded" />
-          </div>
-          <div className="screener-shimmer h-9 w-full rounded-lg" />
-        </div>
-      </div>
-
-      {/* Horizontal Candidate Row Skeletons */}
-      <div className="space-y-2.5">
-        {Array.from({ length: 3 }).map((_, i) => (
-          <div
-            key={i}
-            className="grid grid-cols-1 gap-3 rounded-xl border border-subtle bg-surface px-4 py-3.5 lg:grid-cols-[1.2fr_90px_1.1fr_1fr_1.4fr_130px] lg:items-center"
-          >
-            <div className="flex items-center gap-3">
-              <div className="screener-shimmer h-8 w-8 rounded-full" />
-              <div className="space-y-1.5">
-                <div className="screener-shimmer h-3.5 w-20 rounded" />
-                <div className="screener-shimmer h-2.5 w-32 rounded" />
-              </div>
-            </div>
-            <div className="screener-shimmer h-6 w-14 rounded" />
-            <div className="screener-shimmer h-6 w-32 rounded" />
-            <div className="screener-shimmer h-6 w-28 rounded" />
-            <div className="screener-shimmer h-7 w-full rounded" />
-            <div className="screener-shimmer h-8 w-full rounded-lg" />
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function formatScoringModeLabel(mode?: string): string {
-  if (!mode) return "Balanced";
-  if (mode === "trend_following") return "Trend Following";
-  if (mode === "mean_reversion") return "Mean Reversion";
-  if (mode === "volatility_squeeze") return "Volatility Squeeze";
-  return mode.replace(/_/g, " ");
-}
+import {
+  MARKET_OPTIONS,
+  RR_OPTIONS,
+  SCREENER_EXCHANGE_OPTIONS,
+  ScreenerDropdown,
+  TIMEFRAME_OPTIONS,
+  type ScreenerMarketTab,
+} from "./ScreenerDropdown";
+import {
+  CoinAvatar,
+  MacroGaugeSvg,
+  MtfSignalStrip,
+  ScreenerLoadingSkeleton,
+  TrendSparkSvg,
+  formatScoringModeLabel,
+} from "./ScreenerVisuals";
 
 export function ScreenerPage() {
   const { accessToken, user } = useAuth();
@@ -551,12 +242,12 @@ export function ScreenerPage() {
 
             <form
               onSubmit={handleCustomWhyNotSubmit}
-              className="flex w-full flex-wrap gap-2 lg:w-auto"
+              className="flex w-full flex-col gap-2 sm:flex-row sm:flex-wrap lg:w-auto"
             >
               <button
                 type="button"
                 onClick={() => setSearchModalOpen(true)}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-brand/40 bg-brand/10 px-3 py-1.5 text-xs font-semibold text-brand-text transition hover:bg-brand/20"
+                className="inline-flex w-full shrink-0 items-center justify-center gap-1.5 rounded-lg border border-brand/40 bg-brand/10 px-3 py-1.5 text-xs font-semibold text-brand-text transition hover:bg-brand/20 sm:w-auto sm:justify-start"
               >
                 <svg
                   width="13"
@@ -571,114 +262,79 @@ export function ScreenerPage() {
                 </svg>
                 Search All Markets
               </button>
-              <input
-                type="text"
-                value={customSymbol}
-                onChange={(e) => setCustomSymbol(e.target.value)}
-                placeholder="Quick inspect (e.g. ATOM/USDT, AAPL)"
-                className="min-w-0 flex-1 rounded-lg border border-subtle bg-surface-muted/60 px-3 py-1.5 text-xs text-ink placeholder:text-ink-muted focus:border-brand focus:outline-none lg:w-56 lg:flex-none"
-              />
-              <button
-                type="submit"
-                className="shrink-0 rounded-lg border border-subtle bg-surface-muted/80 px-3.5 py-1.5 text-xs font-semibold text-ink transition hover:border-brand/50 hover:text-brand-text"
-              >
-                Inspect
-              </button>
+              <div className="flex w-full min-w-0 gap-2 sm:w-auto sm:flex-1 lg:flex-none">
+                <input
+                  type="text"
+                  value={customSymbol}
+                  onChange={(e) => setCustomSymbol(e.target.value)}
+                  placeholder="Quick inspect (e.g. ATOM/USDT, AAPL)"
+                  className="min-w-0 flex-1 rounded-lg border border-subtle bg-surface-muted/60 px-3 py-1.5 text-xs text-ink placeholder:text-ink-muted focus:border-brand focus:outline-none lg:w-56 lg:flex-none"
+                />
+                <button
+                  type="submit"
+                  className="shrink-0 rounded-lg border border-subtle bg-surface-muted/80 px-3.5 py-1.5 text-xs font-semibold text-ink transition hover:border-brand/50 hover:text-brand-text"
+                >
+                  Inspect
+                </button>
+              </div>
             </form>
           </div>
 
-          <div className="mt-3.5 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-subtle/80 pt-3.5">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] font-medium text-ink-muted">
-                Market:
-              </span>
-              {MARKET_OPTIONS.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => setMarket(opt.value)}
-                  className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
-                    market === opt.value
-                      ? "border-brand/70 bg-surface-muted text-ink shadow-sm ring-1 ring-brand/30"
-                      : "border-subtle/80 bg-surface-muted/30 text-ink-secondary hover:border-subtle hover:text-ink"
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
+          {/* Unified Custom Dropdown Filter Bar (Mobile & Desktop) */}
+          <div className="mt-3.5 border-t border-subtle/80 pt-3.5">
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-end sm:gap-2.5">
+              <ScreenerDropdown
+                label="Market"
+                value={market}
+                options={MARKET_OPTIONS}
+                onChange={setMarket}
+                className={isCryptoTab ? "sm:w-44" : "col-span-2 sm:col-span-1 sm:w-44"}
+              />
+
+              {isCryptoTab && (
+                <ScreenerDropdown
+                  label="Exchange"
+                  value={exchange}
+                  options={SCREENER_EXCHANGE_OPTIONS}
+                  onChange={setExchange}
+                  className="sm:w-36"
+                />
+              )}
+
+              <ScreenerDropdown
+                label="Timeframe"
+                value={timeframe}
+                options={TIMEFRAME_OPTIONS.map((tf) => ({
+                  value: tf,
+                  label: tf,
+                }))}
+                onChange={setTimeframe}
+                mono
+                className="sm:w-28"
+              />
+
+              <ScreenerDropdown
+                label="Min R:R"
+                value={minRiskReward}
+                options={RR_OPTIONS.map((rr) => ({
+                  value: rr,
+                  label: `${rr}:1`,
+                }))}
+                onChange={setMinRiskReward}
+                mono
+                className="sm:w-28"
+              />
+
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => void loadScreener(true)}
+                className="col-span-2 inline-flex h-[34px] w-full items-center justify-center gap-1.5 rounded-lg border border-subtle bg-surface-muted/70 px-3.5 text-xs font-semibold text-ink transition hover:border-brand/50 hover:text-brand-text disabled:opacity-60 sm:ml-auto sm:w-auto"
+              >
+                <span className={loading ? "animate-spin" : ""}>↻</span>
+                {loading ? "Scanning..." : "Refresh Scan"}
+              </button>
             </div>
-
-            {isCryptoTab && (
-              <div className="flex items-center gap-1.5">
-                <span className="text-[11px] font-medium text-ink-muted">
-                  Exchange:
-                </span>
-                {SCREENER_EXCHANGE_OPTIONS.map((ex) => (
-                  <button
-                    key={ex.value}
-                    type="button"
-                    onClick={() => setExchange(ex.value)}
-                    className={`rounded-lg border px-2 py-1 text-xs font-medium transition ${
-                      exchange === ex.value
-                        ? "border-brand/70 bg-brand/15 text-brand-text"
-                        : "border-subtle/80 bg-surface-muted/30 text-ink-secondary hover:text-ink"
-                    }`}
-                  >
-                    {ex.label}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            <div className="flex items-center gap-1.5">
-              <span className="text-[11px] font-medium text-ink-muted">
-                TF:
-              </span>
-              {TIMEFRAME_OPTIONS.map((tf) => (
-                <button
-                  key={tf}
-                  type="button"
-                  onClick={() => setTimeframe(tf)}
-                  className={`rounded-lg border px-2.5 py-1 font-mono text-xs font-medium transition ${
-                    timeframe === tf
-                      ? "border-brand/70 bg-brand/15 text-brand-text"
-                      : "border-subtle/80 bg-surface-muted/30 text-ink-secondary hover:text-ink"
-                  }`}
-                >
-                  {tf}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <span className="text-[11px] font-medium text-ink-muted">
-                Min R:R:
-              </span>
-              {RR_OPTIONS.map((rr) => (
-                <button
-                  key={rr}
-                  type="button"
-                  onClick={() => setMinRiskReward(rr)}
-                  className={`rounded-lg border px-2 py-1 font-mono text-xs font-medium transition ${
-                    minRiskReward === rr
-                      ? "border-brand/70 bg-brand/15 text-brand-text"
-                      : "border-subtle/80 bg-surface-muted/30 text-ink-secondary hover:text-ink"
-                  }`}
-                >
-                  {rr}:1
-                </button>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              disabled={loading}
-              onClick={() => void loadScreener(true)}
-              className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-subtle bg-surface-muted/70 px-3 py-1.5 text-xs font-semibold text-ink transition hover:border-brand/50 hover:text-brand-text disabled:opacity-60"
-            >
-              <span className={loading ? "animate-spin" : ""}>↻</span>
-              {loading ? "Scanning..." : "Refresh Scan"}
-            </button>
           </div>
 
           {/* Slim indeterminate scan indicator when refreshing existing results */}
@@ -690,8 +346,8 @@ export function ScreenerPage() {
         {/* Macro Backdrop Strip (5 Visual KPI Cards) */}
         {data && (
           <section className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-subtle bg-surface px-4 py-3">
-              <div>
+            <div className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-subtle bg-surface px-3 py-2.5 sm:px-4 sm:py-3">
+              <div className="min-w-0">
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
                   Macro Score
                 </p>
@@ -711,8 +367,8 @@ export function ScreenerPage() {
               <MacroGaugeSvg score={data.macro_summary.score} />
             </div>
 
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-subtle bg-surface px-4 py-3">
-              <div>
+            <div className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-subtle bg-surface px-3 py-2.5 sm:px-4 sm:py-3">
+              <div className="min-w-0">
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
                   War / Geopolitics
                 </p>
@@ -765,8 +421,8 @@ export function ScreenerPage() {
               <TrendSparkSvg bias={data.macro_summary.oil_impact} />
             </div>
 
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-subtle bg-surface px-4 py-3">
-              <div>
+            <div className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-subtle bg-surface px-3 py-2.5 sm:px-4 sm:py-3">
+              <div className="min-w-0">
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
                   Fed / Finance
                 </p>

@@ -1,17 +1,13 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { QRCodeSVG } from "qrcode.react";
 
-import { AppShell } from "../components/AppShell";
-import { useAuth } from "../context/AuthContext";
-import { useTheme } from "../context/ThemeContext";
+import { AppShell } from "../../components/AppShell";
+import { useAuth } from "../../context/AuthContext";
+import { useTheme } from "../../context/ThemeContext";
 import {
   ApiError,
   DASHBOARD_SECTION_KEYS,
   DEFAULT_AI_MODELS,
-  confirmTwoFactor,
-  disableTwoFactor,
-  enableTwoFactor,
   fetchUserPreferences,
   normalizeDashboardSectionOrder,
   readLocalDashboardConfig,
@@ -19,238 +15,37 @@ import {
   triggerOldNewsCleanup,
   writeLocalDashboardConfig,
   type DashboardHeroCategory,
-  type DashboardSectionKey,
-  type Enable2FAResponse,
-  type MarketCategory,
-  type NewsRetentionDays,
   type StorageStatsDto,
   type UserPreferencesDto,
-} from "../lib/api";
+} from "../../lib/api";
+import {
+  SEASONAL_EFFECT_CATALOG,
+  isSeasonalEffectInDateWindow,
+  readSeasonalEffectsConfig,
+  triggerSeasonalPreview,
+  writeSeasonalEffectsConfig,
+  type SeasonalEffectId,
+  type SeasonalEffectsConfig,
+} from "../../lib/seasonalEffects";
+import {
+  CANDLE_RETENTION_CHOICES,
+  DASHBOARD_SECTION_LABELS,
+  EXCHANGE_DEFAULTS,
+  MARKET_DEFAULTS,
+  NEWS_RETENTION_CHOICES,
+  PROXIMITY_DEFAULTS,
+  RR_DEFAULTS,
+  SETTINGS_SECTIONS,
+  SectionIcon,
+  TIMEFRAME_DEFAULTS,
+  TIMEZONE_OPTIONS,
+  ToggleRow,
+  type SettingsSectionId,
+} from "./components/SettingsShared";
 
-type SettingsSectionId =
-  | "data"
-  | "dashboard"
-  | "ai"
-  | "risk"
-  | "chart"
-  | "alerts"
-  | "security";
-
-const SETTINGS_SECTIONS: Array<{
-  id: SettingsSectionId;
-  label: string;
-  shortLabel: string;
-  description: string;
-}> = [
-  {
-    id: "data",
-    label: "Storage Management",
-    shortLabel: "Storage",
-    description: "Clean unused old news, cache & expired tokens",
-  },
-  {
-    id: "dashboard",
-    label: "Dashboard Layout",
-    shortLabel: "Dashboard",
-    description: "Choose visible widgets, live chart & news slider",
-  },
-  {
-    id: "ai",
-    label: "AI & Analysis",
-    shortLabel: "AI Engine",
-    description: "Gemini model, R:R, market & exchange defaults",
-  },
-  {
-    id: "risk",
-    label: "Risk Management",
-    shortLabel: "Risk",
-    description: "Account equity, risk % & daily loss guard",
-  },
-  {
-    id: "chart",
-    label: "Chart & Display",
-    shortLabel: "Chart",
-    description: "Theme, timezone & AI overlay defaults",
-  },
-  {
-    id: "alerts",
-    label: "Alerts & Email",
-    shortLabel: "Alerts",
-    description: "Price proximity & outcome notifications",
-  },
-  {
-    id: "security",
-    label: "Account & Security",
-    shortLabel: "Security",
-    description: "Profile & two-factor authentication",
-  },
-];
-
-const NEWS_RETENTION_CHOICES: Array<{
-  days: NewsRetentionDays;
-  label: string;
-  hint: string;
-}> = [
-  { days: 7, label: "7 Days", hint: "Lean DB · Fastest queries" },
-  { days: 14, label: "14 Days", hint: "Balanced · Recommended" },
-  { days: 30, label: "30 Days", hint: "Extended macro history" },
-];
-
-const CANDLE_RETENTION_CHOICES: Array<{ days: number; label: string }> = [
-  { days: 7, label: "7 Days" },
-  { days: 14, label: "14 Days" },
-  { days: 30, label: "30 Days" },
-  { days: 90, label: "90 Days" },
-  { days: 0, label: "Never" },
-];
-
-const MARKET_DEFAULTS: Array<{ value: MarketCategory; label: string }> = [
-  { value: "spot", label: "Crypto Spot" },
-  { value: "futures", label: "Crypto Futures" },
-  { value: "stocks", label: "Stocks" },
-  { value: "etfs", label: "ETFs" },
-  { value: "forex", label: "Forex" },
-  { value: "commodities", label: "Commodities" },
-];
-
-const EXCHANGE_DEFAULTS = [
-  { value: "auto", label: "Auto" },
-  { value: "binance", label: "Binance" },
-  { value: "kucoin", label: "KuCoin" },
-  { value: "gateio", label: "Gate.io" },
-  { value: "mexc", label: "MEXC" },
-  { value: "kraken", label: "Kraken" },
-] as const;
-
-const TIMEFRAME_DEFAULTS = ["15m", "1h", "4h", "1d"] as const;
-const RR_DEFAULTS = [1.5, 2.0, 2.5, 3.0] as const;
-const PROXIMITY_DEFAULTS = [0.5, 1.0, 1.5, 2.0] as const;
-
-const DASHBOARD_SECTION_LABELS: Record<
-  DashboardSectionKey,
-  { title: string; subtitle: string }
-> = {
-  kpi_cards: {
-    title: "Top KPI Summary Cards",
-    subtitle: "AI Predictions, 30D Hit Rate, Security & Linked Exchanges",
-  },
-  predictions_watchlist: {
-    title: "Recent AI Predictions & Watchlist",
-    subtitle: "Latest AI trade setups alongside your starred Watchlist",
-  },
-  top_coins: {
-    title: "Top Coins (Live Chart + List)",
-    subtitle: "Full-width live crypto line chart & top coin selector",
-  },
-  top_shares: {
-    title: "Top Shares (Live Chart + List)",
-    subtitle: "Full-width live equities line chart & top share selector",
-  },
-  news_section: {
-    title: "Latest News Carousel & Recent News",
-    subtitle: "Auto-swapping news image banner + recent headlines below",
-  },
-  oil_commodities: {
-    title: "Oil & Commodities (Live Chart + List)",
-    subtitle: "Full-width WTI/Brent Oil, Natural Gas, Gold & Silver chart",
-  },
-  forex_indices: {
-    title: "Forex & Indices (Live Chart + List)",
-    subtitle: "Full-width S&P 500, NASDAQ, DXY, EUR/USD & GBP/USD chart",
-  },
-};
-
-function SectionIcon({ id }: { id: SettingsSectionId }) {
-  switch (id) {
-    case "data":
-      return (
-        <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-          <ellipse cx="12" cy="5" rx="9" ry="3" />
-          <path d="M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5" />
-          <path d="M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3" />
-        </svg>
-      );
-    case "dashboard":
-      return (
-        <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-          <rect width="7" height="9" x="3" y="3" rx="1" />
-          <rect width="7" height="5" x="14" y="3" rx="1" />
-          <rect width="7" height="9" x="14" y="12" rx="1" />
-          <rect width="7" height="5" x="3" y="16" rx="1" />
-        </svg>
-      );
-    case "ai":
-      return (
-        <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-          <path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z" />
-        </svg>
-      );
-    case "risk":
-      return (
-        <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-          <path d="m9 12 2 2 4-4" />
-        </svg>
-      );
-    case "chart":
-      return (
-        <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-          <path d="M3 3v18h18" />
-          <path d="m19 9-5 5-4-4-3 3" />
-        </svg>
-      );
-    case "alerts":
-      return (
-        <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-          <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
-          <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
-        </svg>
-      );
-    case "security":
-      return (
-        <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-          <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
-          <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-        </svg>
-      );
-  }
-}
-
-function ToggleRow({
-  title,
-  description,
-  checked,
-  onChange,
-}: {
-  title: string;
-  description: string;
-  checked: boolean;
-  onChange: (next: boolean) => void;
-}) {
-  return (
-    <div className="flex items-center justify-between gap-4 rounded-xl border border-subtle bg-surface-muted/25 px-4 py-3.5">
-      <div className="min-w-0">
-        <p className="text-sm font-semibold text-ink">{title}</p>
-        <p className="mt-0.5 text-xs text-ink-secondary">{description}</p>
-      </div>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        onClick={() => onChange(!checked)}
-        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition ${
-          checked ? "bg-brand" : "bg-surface-muted ring-1 ring-subtle"
-        }`}
-      >
-        <span
-          className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-            checked ? "translate-x-6" : "translate-x-1"
-          }`}
-        />
-      </button>
-    </div>
-  );
-}
+const SecurityTab = lazy(() =>
+  import("./tabs/SecurityTab").then((m) => ({ default: m.SecurityTab }))
+);
 
 export function SettingsPage() {
   const { user, accessToken, setUserProfile } = useAuth();
@@ -262,8 +57,47 @@ export function SettingsPage() {
     initialSectionParam &&
       SETTINGS_SECTIONS.some((s) => s.id === initialSectionParam)
       ? initialSectionParam
-      : "data"
+      : "ai"
   );
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [timezoneMenuOpen, setTimezoneMenuOpen] = useState(false);
+  const mobileMenuRef = useRef<HTMLDivElement | null>(null);
+  const timezoneMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    function handleOutsideClick(e: MouseEvent) {
+      const target = e.target as Node;
+      if (
+        mobileMenuOpen &&
+        mobileMenuRef.current &&
+        !mobileMenuRef.current.contains(target)
+      ) {
+        setMobileMenuOpen(false);
+      }
+      if (
+        timezoneMenuOpen &&
+        timezoneMenuRef.current &&
+        !timezoneMenuRef.current.contains(target)
+      ) {
+        setTimezoneMenuOpen(false);
+      }
+    }
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setMobileMenuOpen(false);
+        setTimezoneMenuOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handleOutsideClick);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideClick);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [mobileMenuOpen, timezoneMenuOpen]);
+
+  const activeSectionMeta =
+    SETTINGS_SECTIONS.find((s) => s.id === activeSection) ?? SETTINGS_SECTIONS[0];
   const [prefsLoading, setPrefsLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [cleaningNews, setCleaningNews] = useState(false);
@@ -292,13 +126,30 @@ export function SettingsPage() {
     updated_at: new Date().toISOString(),
   });
   const [storage, setStorage] = useState<StorageStatsDto | null>(null);
+  const [seasonalConfig, setSeasonalConfig] = useState<SeasonalEffectsConfig>(
+    () => readSeasonalEffectsConfig()
+  );
+  const [previewingEffect, setPreviewingEffect] =
+    useState<SeasonalEffectId | null>(null);
 
-  // 2FA state
-  const [setupState, setSetupState] = useState<Enable2FAResponse | null>(null);
-  const [confirmCode, setConfirmCode] = useState("");
-  const [disableCode, setDisableCode] = useState("");
-  const [disableEmailSent, setDisableEmailSent] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const updateSeasonal = useCallback(
+    (updater: (prev: SeasonalEffectsConfig) => SeasonalEffectsConfig) => {
+      setSeasonalConfig((prev) => {
+        const next = updater(prev);
+        writeSeasonalEffectsConfig(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const handlePreviewSeasonal = useCallback((effectId: SeasonalEffectId) => {
+    setPreviewingEffect(effectId);
+    triggerSeasonalPreview(effectId, 8000);
+    window.setTimeout(() => {
+      setPreviewingEffect((curr) => (curr === effectId ? null : curr));
+    }, 8000);
+  }, []);
 
   // Feedback banners
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -437,88 +288,6 @@ export function SettingsPage() {
     }
   }
 
-  async function handleStartSetup(method: "totp" | "email_otp") {
-    if (!accessToken) return;
-    setError(null);
-    setStatusMessage(null);
-    setConfirmCode("");
-    setBusy(true);
-    try {
-      const result = await enableTwoFactor(accessToken, method);
-      setSetupState(result);
-      setStatusMessage(result.message);
-    } catch (err) {
-      setError(
-        err instanceof ApiError
-          ? err.message
-          : "Could not start 2FA setup. Please try again."
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleConfirmSetup(e: FormEvent) {
-    e.preventDefault();
-    if (!accessToken || !setupState) return;
-    setError(null);
-    setBusy(true);
-    try {
-      const result = await confirmTwoFactor(
-        accessToken,
-        setupState.method,
-        confirmCode
-      );
-      setUserProfile(result.user);
-      setSetupState(null);
-      setConfirmCode("");
-      setStatusMessage(result.message);
-    } catch (err) {
-      setError(
-        err instanceof ApiError
-          ? err.message
-          : "Verification failed. Please check the 6-digit code."
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleDisable2FA(e: FormEvent) {
-    e.preventDefault();
-    if (!accessToken) return;
-    setError(null);
-    setStatusMessage(null);
-    setBusy(true);
-    try {
-      const sendEmailFirst =
-        user?.two_factor_method === "email_otp" && !disableEmailSent;
-      const result = await disableTwoFactor(
-        accessToken,
-        sendEmailFirst
-          ? { send_email_code: true }
-          : { code: disableCode.trim() }
-      );
-      if (result.code_sent) {
-        setDisableEmailSent(true);
-        setStatusMessage(result.message);
-      } else if (result.user) {
-        setUserProfile(result.user);
-        setDisableCode("");
-        setDisableEmailSent(false);
-        setStatusMessage(result.message);
-      }
-    } catch (err) {
-      setError(
-        err instanceof ApiError
-          ? err.message
-          : "Could not disable 2FA. Please verify your code."
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
-
   const riskPerTradeUsd =
     (prefs.risk_account_balance * prefs.risk_per_trade_percent) / 100;
   const dailyLossCapUsd =
@@ -528,9 +297,9 @@ export function SettingsPage() {
     <AppShell title="Settings" fullWidth>
       <div className="w-full space-y-4 sm:space-y-5">
         {/* Top Hero Header */}
-        <section className="rounded-2xl border border-subtle bg-surface p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-6 dark:shadow-none">
+        <section className="rounded-2xl border border-subtle bg-surface p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-6 dark:shadow-none">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div>
+            <div className="min-w-0">
               <h1 className="text-lg font-bold tracking-tight text-ink sm:text-xl">
                 Workspace &amp; Account Settings
               </h1>
@@ -540,12 +309,16 @@ export function SettingsPage() {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 text-[11px]">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-subtle bg-surface-muted/60 px-3 py-1 font-mono text-ink-secondary">
-                <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                News Retention: {prefs.news_retention_days}d
+              <span className="inline-flex max-w-full items-center gap-1.5 truncate rounded-full border border-subtle bg-surface-muted/60 px-3 py-1 font-mono text-ink-secondary">
+                <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
+                <span className="truncate">
+                  News Retention: {prefs.news_retention_days}d
+                </span>
               </span>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-subtle bg-surface-muted/60 px-3 py-1 font-mono text-ink-secondary">
-                Model: {prefs.preferred_ai_model}
+              <span className="inline-flex max-w-full items-center gap-1.5 truncate rounded-full border border-subtle bg-surface-muted/60 px-3 py-1 font-mono text-ink-secondary">
+                <span className="truncate">
+                  Model: {prefs.preferred_ai_model}
+                </span>
               </span>
             </div>
           </div>
@@ -553,24 +326,24 @@ export function SettingsPage() {
 
         {/* Global Feedback Banners */}
         {statusMessage && (
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-xs font-medium text-emerald-700 dark:text-emerald-300">
-            <span>{statusMessage}</span>
+          <div className="flex items-start justify-between gap-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-xs font-medium text-emerald-700 sm:items-center dark:text-emerald-300">
+            <span className="min-w-0 break-words">{statusMessage}</span>
             <button
               type="button"
               onClick={() => setStatusMessage(null)}
-              className="text-emerald-600 hover:underline dark:text-emerald-300"
+              className="shrink-0 text-emerald-600 hover:underline dark:text-emerald-300"
             >
               Dismiss
             </button>
           </div>
         )}
         {error && (
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-xs font-medium text-rose-600 dark:text-rose-300">
-            <span>{error}</span>
+          <div className="flex items-start justify-between gap-3 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-xs font-medium text-rose-600 sm:items-center dark:text-rose-300">
+            <span className="min-w-0 break-words">{error}</span>
             <button
               type="button"
               onClick={() => setError(null)}
-              className="text-rose-600 hover:underline dark:text-rose-300"
+              className="shrink-0 text-rose-600 hover:underline dark:text-rose-300"
             >
               Dismiss
             </button>
@@ -588,26 +361,90 @@ export function SettingsPage() {
           </div>
         )}
 
-        {/* Mobile Horizontal Section Pills */}
-        <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1 lg:hidden">
-          {SETTINGS_SECTIONS.map((sec) => {
-            const active = activeSection === sec.id;
-            return (
-              <button
-                key={sec.id}
-                type="button"
-                onClick={() => setActiveSection(sec.id)}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
-                  active
-                    ? "border-brand bg-brand text-brand-fg shadow-sm"
-                    : "border-subtle bg-surface text-ink-secondary hover:text-ink"
-                }`}
-              >
-                <SectionIcon id={sec.id} />
-                {sec.shortLabel}
-              </button>
-            );
-          })}
+        {/* Mobile Custom Section Dropdown Selector */}
+        <div ref={mobileMenuRef} className="relative lg:hidden">
+          <button
+            type="button"
+            aria-expanded={mobileMenuOpen}
+            aria-haspopup="listbox"
+            onClick={() => setMobileMenuOpen((prev) => !prev)}
+            className={`flex w-full items-center justify-between gap-3 rounded-2xl border bg-surface px-3.5 py-3 text-left shadow-sm transition ${
+              mobileMenuOpen
+                ? "border-brand ring-1 ring-brand/40"
+                : "border-subtle hover:border-brand/40"
+            }`}
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand/15 text-brand-text">
+                <SectionIcon id={activeSectionMeta.id} />
+              </span>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-bold text-ink">
+                  {activeSectionMeta.label}
+                </p>
+                <p className="truncate text-[11px] text-ink-secondary">
+                  {activeSectionMeta.description}
+                </p>
+              </div>
+            </div>
+            <svg
+              className={`h-4 w-4 shrink-0 text-ink-muted transition-transform ${
+                mobileMenuOpen ? "rotate-180 text-brand-text" : ""
+              }`}
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </button>
+
+          {mobileMenuOpen && (
+            <div
+              role="listbox"
+              aria-label="Settings sections"
+              className="absolute inset-x-0 top-full z-40 mt-2 overflow-hidden rounded-2xl border border-subtle bg-surface p-1.5 shadow-xl"
+            >
+              {SETTINGS_SECTIONS.map((sec) => {
+                const active = activeSection === sec.id;
+                return (
+                  <button
+                    key={sec.id}
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    onClick={() => {
+                      setActiveSection(sec.id);
+                      setMobileMenuOpen(false);
+                    }}
+                    className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition ${
+                      active
+                        ? "bg-brand/15 text-brand-text ring-1 ring-brand/40"
+                        : "text-ink-secondary hover:bg-surface-muted/60 hover:text-ink"
+                    }`}
+                  >
+                    <span className="shrink-0">
+                      <SectionIcon id={sec.id} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-xs font-bold text-ink">
+                        {sec.label}
+                      </span>
+                      <span className="mt-0.5 block truncate text-[11px] text-ink-secondary">
+                        {sec.description}
+                      </span>
+                    </span>
+                    {active && (
+                      <span className="h-2 w-2 shrink-0 rounded-full bg-brand" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Desktop 2-Column Full-Width Layout: Fixed Left Sidebar Nav + Fluid Right Content */}
@@ -671,24 +508,24 @@ export function SettingsPage() {
                     </div>
 
                     {/* Live Storage KPI Strip */}
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                      <div className="rounded-xl border border-subtle bg-surface-muted/30 p-3.5">
+                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3">
+                      <div className="rounded-xl border border-subtle bg-surface-muted/30 p-3 sm:p-3.5">
                         <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
                           Archived News Articles
                         </p>
-                        <p className="mt-1 font-mono text-2xl font-bold text-ink">
+                        <p className="mt-1 font-mono text-xl font-bold text-ink sm:text-2xl">
                           {storage?.stored_news_count ?? 0}
                         </p>
                         <p className="mt-0.5 text-[11px] text-ink-muted">
                           Currently stored
                         </p>
                       </div>
-                      <div className="rounded-xl border border-subtle bg-surface-muted/30 p-3.5">
+                      <div className="rounded-xl border border-subtle bg-surface-muted/30 p-3 sm:p-3.5">
                         <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
                           Older Than {prefs.news_retention_days} Days
                         </p>
                         <p
-                          className={`mt-1 font-mono text-2xl font-bold ${
+                          className={`mt-1 font-mono text-xl font-bold sm:text-2xl ${
                             (storage?.expired_news_count ?? 0) > 0
                               ? "text-amber-500"
                               : "text-emerald-500"
@@ -700,7 +537,7 @@ export function SettingsPage() {
                           Unused · Ready to clean
                         </p>
                       </div>
-                      <div className="rounded-xl border border-subtle bg-surface-muted/30 p-3.5">
+                      <div className="col-span-2 rounded-xl border border-subtle bg-surface-muted/30 p-3 sm:col-span-1 sm:p-3.5">
                         <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
                           Oldest Archived Article
                         </p>
@@ -759,7 +596,7 @@ export function SettingsPage() {
                                   news_retention_days: opt.days,
                                 }))
                               }
-                              className={`rounded-xl border p-3.5 text-left transition ${
+                              className={`rounded-xl border p-3 text-left transition sm:p-3.5 ${
                                 selected
                                   ? "border-brand bg-brand/12 ring-1 ring-brand/40"
                                   : "border-subtle bg-surface-muted/25 hover:border-brand/40"
@@ -789,7 +626,7 @@ export function SettingsPage() {
                       <p className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
                         Keep Stored OHLCV Candles For
                       </p>
-                      <div className="mt-2 flex flex-wrap gap-2">
+                      <div className="mt-2 grid grid-cols-3 gap-1.5 sm:flex sm:flex-wrap sm:gap-2">
                         {CANDLE_RETENTION_CHOICES.map((opt) => (
                           <button
                             key={opt.days}
@@ -800,7 +637,7 @@ export function SettingsPage() {
                                 candles_retention_days: opt.days,
                               }))
                             }
-                            className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                            className={`rounded-lg border px-3 py-1.5 text-center text-xs font-semibold transition ${
                               prefs.candles_retention_days === opt.days
                                 ? "border-brand bg-brand/15 text-brand-text"
                                 : "border-subtle bg-surface-muted/30 text-ink-secondary hover:text-ink"
@@ -814,12 +651,12 @@ export function SettingsPage() {
 
                     {/* Action Row */}
                     <div className="flex flex-col gap-2.5 border-t border-subtle pt-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-                      <div className="flex flex-wrap gap-2">
+                      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
                         <button
                           type="button"
                           disabled={cleaningNews}
                           onClick={() => void handlePurgeOldNews()}
-                          className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3.5 py-2 text-xs font-semibold text-rose-600 transition hover:bg-rose-500/20 disabled:opacity-60 dark:text-rose-400"
+                          className="w-full rounded-lg border border-rose-500/40 bg-rose-500/10 px-3.5 py-2 text-xs font-semibold text-rose-600 transition hover:bg-rose-500/20 disabled:opacity-60 sm:w-auto dark:text-rose-400"
                         >
                           {cleaningNews
                             ? "Cleaning Unused Data..."
@@ -829,7 +666,7 @@ export function SettingsPage() {
                           type="button"
                           disabled={clearingCache}
                           onClick={() => void handleClearBrowserChartCache()}
-                          className="rounded-lg border border-subtle bg-surface-muted/60 px-3.5 py-2 text-xs font-semibold text-ink-secondary transition hover:border-brand/40 hover:text-ink disabled:opacity-60"
+                          className="w-full rounded-lg border border-subtle bg-surface-muted/60 px-3.5 py-2 text-xs font-semibold text-ink-secondary transition hover:border-brand/40 hover:text-ink disabled:opacity-60 sm:w-auto"
                         >
                           {clearingCache
                             ? "Clearing..."
@@ -849,7 +686,7 @@ export function SettingsPage() {
                             `Retention saved (News: ${prefs.news_retention_days} days · Candles: ${prefs.candles_retention_days === 0 ? "Never" : `${prefs.candles_retention_days} days`}).`
                           )
                         }
-                        className="rounded-lg bg-brand px-4 py-2 text-xs font-bold text-brand-fg shadow-sm transition hover:bg-brand-hover disabled:opacity-60"
+                        className="w-full rounded-lg bg-brand px-4 py-2 text-xs font-bold text-brand-fg shadow-sm transition hover:bg-brand-hover disabled:opacity-60 sm:w-auto"
                       >
                         {saving ? "Saving..." : "Save Storage Settings"}
                       </button>
@@ -875,7 +712,7 @@ export function SettingsPage() {
                       <p className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
                         Default Live Hero Chart Category
                       </p>
-                      <div className="mt-2 flex flex-wrap gap-2">
+                      <div className="mt-2 grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap sm:gap-2">
                         {(
                           [
                             { id: "crypto", label: "Top Coins" },
@@ -899,7 +736,7 @@ export function SettingsPage() {
                                 },
                               }))
                             }
-                            className={`rounded-lg border px-3.5 py-1.5 text-xs font-semibold transition ${
+                            className={`rounded-lg border px-3.5 py-1.5 text-center text-xs font-semibold transition ${
                               prefs.dashboard_config.default_hero_category ===
                               cat.id
                                 ? "border-brand bg-brand/15 text-brand-text"
@@ -917,7 +754,7 @@ export function SettingsPage() {
                       <p className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
                         News Slider Auto-Swap Speed
                       </p>
-                      <div className="mt-2 flex flex-wrap gap-2">
+                      <div className="mt-2 grid grid-cols-4 gap-1.5 sm:flex sm:flex-wrap sm:gap-2">
                         {[5, 6, 8, 12].map((sec) => (
                           <button
                             key={sec}
@@ -931,7 +768,7 @@ export function SettingsPage() {
                                 },
                               }))
                             }
-                            className={`rounded-lg border px-3 py-1.5 font-mono text-xs font-semibold transition ${
+                            className={`rounded-lg border px-3 py-1.5 text-center font-mono text-xs font-semibold transition ${
                               prefs.dashboard_config.news_rotate_seconds === sec
                                 ? "border-brand bg-brand/15 text-brand-text"
                                 : "border-subtle bg-surface-muted/30 text-ink-secondary hover:text-ink"
@@ -988,9 +825,9 @@ export function SettingsPage() {
                           return (
                             <div
                               key={secKey}
-                              className="flex items-center justify-between gap-3 rounded-xl border border-subtle bg-surface-muted/25 px-3.5 py-2.5"
+                              className="flex items-center justify-between gap-2.5 rounded-xl border border-subtle bg-surface-muted/25 px-2.5 py-2 sm:gap-3 sm:px-3.5 sm:py-2.5"
                             >
-                              <div className="flex min-w-0 items-center gap-3">
+                              <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
                                 <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-surface-muted font-mono text-[11px] font-bold text-ink-secondary">
                                   {idx + 1}
                                 </span>
@@ -1009,7 +846,7 @@ export function SettingsPage() {
                                   disabled={idx === 0}
                                   onClick={() => move(-1)}
                                   aria-label={`Move ${meta.title} up`}
-                                  className="rounded-md border border-subtle bg-surface px-2 py-1 text-xs font-bold text-ink-secondary transition hover:border-brand/50 hover:text-ink disabled:opacity-35"
+                                  className="inline-flex min-h-[30px] min-w-[30px] items-center justify-center rounded-md border border-subtle bg-surface px-2 py-1 text-xs font-bold text-ink-secondary transition hover:border-brand/50 hover:text-ink disabled:opacity-35"
                                 >
                                   ↑
                                 </button>
@@ -1018,7 +855,7 @@ export function SettingsPage() {
                                   disabled={idx === arr.length - 1}
                                   onClick={() => move(1)}
                                   aria-label={`Move ${meta.title} down`}
-                                  className="rounded-md border border-subtle bg-surface px-2 py-1 text-xs font-bold text-ink-secondary transition hover:border-brand/50 hover:text-ink disabled:opacity-35"
+                                  className="inline-flex min-h-[30px] min-w-[30px] items-center justify-center rounded-md border border-subtle bg-surface px-2 py-1 text-xs font-bold text-ink-secondary transition hover:border-brand/50 hover:text-ink disabled:opacity-35"
                                 >
                                   ↓
                                 </button>
@@ -1183,7 +1020,7 @@ export function SettingsPage() {
                             "Dashboard layout preferences saved."
                           )
                         }
-                        className="rounded-lg bg-brand px-4 py-2 text-xs font-bold text-brand-fg shadow-sm transition hover:bg-brand-hover disabled:opacity-60"
+                        className="w-full rounded-lg bg-brand px-4 py-2 text-xs font-bold text-brand-fg shadow-sm transition hover:bg-brand-hover disabled:opacity-60 sm:w-auto"
                       >
                         {saving ? "Saving..." : "Save Dashboard Layout"}
                       </button>
@@ -1223,7 +1060,7 @@ export function SettingsPage() {
                                   preferred_ai_model: model.id,
                                 }))
                               }
-                              className={`rounded-xl border p-3.5 text-left transition ${
+                              className={`rounded-xl border p-3 text-left transition sm:p-3.5 ${
                                 isSelected
                                   ? "border-brand bg-brand/10 ring-1 ring-brand/40"
                                   : "border-subtle bg-surface-muted/25 hover:border-brand/40"
@@ -1252,7 +1089,7 @@ export function SettingsPage() {
                         <p className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
                           Minimum Risk / Reward
                         </p>
-                        <div className="mt-2 flex flex-wrap gap-2">
+                        <div className="mt-2 grid grid-cols-4 gap-1.5 sm:flex sm:flex-wrap sm:gap-2">
                           {RR_DEFAULTS.map((rr) => (
                             <button
                               key={rr}
@@ -1260,7 +1097,7 @@ export function SettingsPage() {
                               onClick={() =>
                                 setPrefs((p) => ({ ...p, default_min_rr: rr }))
                               }
-                              className={`rounded-lg border px-3 py-1.5 font-mono text-xs font-semibold transition ${
+                              className={`rounded-lg border px-2 py-1.5 text-center font-mono text-xs font-semibold transition sm:px-3 ${
                                 prefs.default_min_rr === rr
                                   ? "border-brand bg-brand/15 text-brand-text"
                                   : "border-subtle bg-surface-muted/30 text-ink-secondary hover:text-ink"
@@ -1276,7 +1113,7 @@ export function SettingsPage() {
                         <p className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
                           Default Timeframe
                         </p>
-                        <div className="mt-2 flex flex-wrap gap-2">
+                        <div className="mt-2 grid grid-cols-4 gap-1.5 sm:flex sm:flex-wrap sm:gap-2">
                           {TIMEFRAME_DEFAULTS.map((tf) => (
                             <button
                               key={tf}
@@ -1287,7 +1124,7 @@ export function SettingsPage() {
                                   default_timeframe: tf,
                                 }))
                               }
-                              className={`rounded-lg border px-3 py-1.5 font-mono text-xs font-semibold transition ${
+                              className={`rounded-lg border px-2 py-1.5 text-center font-mono text-xs font-semibold transition sm:px-3 ${
                                 prefs.default_timeframe === tf
                                   ? "border-brand bg-brand/15 text-brand-text"
                                   : "border-subtle bg-surface-muted/30 text-ink-secondary hover:text-ink"
@@ -1306,7 +1143,7 @@ export function SettingsPage() {
                         <p className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
                           Default Market
                         </p>
-                        <div className="mt-2 flex flex-wrap gap-1.5">
+                        <div className="mt-2 grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap sm:gap-1.5">
                           {MARKET_DEFAULTS.map((m) => (
                             <button
                               key={m.value}
@@ -1317,7 +1154,7 @@ export function SettingsPage() {
                                   default_market: m.value,
                                 }))
                               }
-                              className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                              className={`rounded-lg border px-2.5 py-1.5 text-center text-xs font-medium transition ${
                                 prefs.default_market === m.value
                                   ? "border-brand bg-brand/15 text-brand-text"
                                   : "border-subtle bg-surface-muted/30 text-ink-secondary hover:text-ink"
@@ -1333,7 +1170,7 @@ export function SettingsPage() {
                         <p className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
                           Default Crypto Exchange
                         </p>
-                        <div className="mt-2 flex flex-wrap gap-1.5">
+                        <div className="mt-2 grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap sm:gap-1.5">
                           {EXCHANGE_DEFAULTS.map((ex) => (
                             <button
                               key={ex.value}
@@ -1344,7 +1181,7 @@ export function SettingsPage() {
                                   default_exchange: ex.value,
                                 }))
                               }
-                              className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                              className={`rounded-lg border px-2.5 py-1.5 text-center text-xs font-medium transition ${
                                 prefs.default_exchange === ex.value
                                   ? "border-brand bg-brand/15 text-brand-text"
                                   : "border-subtle bg-surface-muted/30 text-ink-secondary hover:text-ink"
@@ -1373,7 +1210,7 @@ export function SettingsPage() {
                             `AI & analysis defaults saved (${prefs.preferred_ai_model} · ${prefs.default_min_rr}:1 · ${prefs.default_timeframe}).`
                           )
                         }
-                        className="rounded-lg bg-brand px-4 py-2 text-xs font-bold text-brand-fg shadow-sm transition hover:bg-brand-hover disabled:opacity-60"
+                        className="w-full rounded-lg bg-brand px-4 py-2 text-xs font-bold text-brand-fg shadow-sm transition hover:bg-brand-hover disabled:opacity-60 sm:w-auto"
                       >
                         {saving ? "Saving..." : "Save AI & Analysis Settings"}
                       </button>
@@ -1394,8 +1231,8 @@ export function SettingsPage() {
                       </p>
                     </div>
 
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                      <label className="block">
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">
+                      <label className="col-span-2 block sm:col-span-1">
                         <span className="text-xs font-semibold text-ink-secondary">
                           Account Equity (USD)
                         </span>
@@ -1465,23 +1302,23 @@ export function SettingsPage() {
                     </div>
 
                     {/* Live Risk Preview */}
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <div className="rounded-xl border border-subtle bg-surface-muted/30 p-3.5">
+                    <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
+                      <div className="rounded-xl border border-subtle bg-surface-muted/30 p-3 sm:p-3.5">
                         <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
                           Max Risk Per Trade
                         </p>
-                        <p className="mt-1 font-mono text-xl font-bold text-amber-500">
+                        <p className="mt-1 font-mono text-lg font-bold text-amber-500 sm:text-xl">
                           $
                           {riskPerTradeUsd.toLocaleString(undefined, {
                             maximumFractionDigits: 2,
                           })}
                         </p>
                       </div>
-                      <div className="rounded-xl border border-subtle bg-surface-muted/30 p-3.5">
+                      <div className="rounded-xl border border-subtle bg-surface-muted/30 p-3 sm:p-3.5">
                         <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
                           Daily Stop-Trading Limit
                         </p>
-                        <p className="mt-1 font-mono text-xl font-bold text-rose-500">
+                        <p className="mt-1 font-mono text-lg font-bold text-rose-500 sm:text-xl">
                           $
                           {dailyLossCapUsd.toLocaleString(undefined, {
                             maximumFractionDigits: 2,
@@ -1506,7 +1343,7 @@ export function SettingsPage() {
                             "Risk management defaults saved."
                           )
                         }
-                        className="rounded-lg bg-brand px-4 py-2 text-xs font-bold text-brand-fg shadow-sm transition hover:bg-brand-hover disabled:opacity-60"
+                        className="w-full rounded-lg bg-brand px-4 py-2 text-xs font-bold text-brand-fg shadow-sm transition hover:bg-brand-hover disabled:opacity-60 sm:w-auto"
                       >
                         {saving ? "Saving..." : "Save Risk Defaults"}
                       </button>
@@ -1532,7 +1369,7 @@ export function SettingsPage() {
                       <p className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
                         Color Theme
                       </p>
-                      <div className="mt-2 flex flex-wrap gap-2">
+                      <div className="mt-2 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
                         {(["dark", "light"] as const).map((t) => (
                           <button
                             key={t}
@@ -1541,7 +1378,7 @@ export function SettingsPage() {
                               setTheme(t);
                               setPrefs((p) => ({ ...p, theme: t }));
                             }}
-                            className={`rounded-xl border px-4 py-2 text-xs font-semibold capitalize transition ${
+                            className={`rounded-xl border px-4 py-2 text-center text-xs font-semibold capitalize transition ${
                               theme === t
                                 ? "border-brand bg-brand/15 text-brand-text"
                                 : "border-subtle bg-surface-muted/30 text-ink-secondary hover:text-ink"
@@ -1553,43 +1390,77 @@ export function SettingsPage() {
                       </div>
                     </div>
 
-                    {/* Timezone */}
-                    <div>
-                      <label className="block">
-                        <span className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
-                          Chart Timezone
+                    {/* Timezone Custom Dropdown */}
+                    <div ref={timezoneMenuRef} className="relative sm:max-w-xs">
+                      <p className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                        Chart Timezone
+                      </p>
+                      <button
+                        type="button"
+                        aria-expanded={timezoneMenuOpen}
+                        aria-haspopup="listbox"
+                        onClick={() => setTimezoneMenuOpen((prev) => !prev)}
+                        className={`mt-2 flex w-full items-center justify-between gap-2 rounded-xl border bg-surface-muted/40 px-3 py-2 text-left text-xs font-medium text-ink transition ${
+                          timezoneMenuOpen
+                            ? "border-brand ring-1 ring-brand/40"
+                            : "border-subtle hover:border-brand/40"
+                        }`}
+                      >
+                        <span className="truncate">
+                          {TIMEZONE_OPTIONS.find((o) => o.value === prefs.timezone)
+                            ?.label ?? prefs.timezone}
                         </span>
-                        <select
-                          value={prefs.timezone}
-                          onChange={(e) =>
-                            setPrefs((p) => ({
-                              ...p,
-                              timezone: e.target.value,
-                            }))
-                          }
-                          className="mt-2 w-full rounded-xl border border-subtle bg-surface-muted/40 px-3 py-2 text-xs font-medium text-ink focus:border-brand focus:outline-none sm:max-w-xs"
+                        <svg
+                          className={`h-3.5 w-3.5 shrink-0 text-ink-muted transition-transform ${
+                            timezoneMenuOpen ? "rotate-180 text-brand-text" : ""
+                          }`}
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
                         >
-                          <option value="auto">
-                            Auto-detect (Browser Local Time)
-                          </option>
-                          <option value="UTC">UTC (Coordinated Universal)</option>
-                          <option value="America/New_York">
-                            America/New_York (EST/EDT)
-                          </option>
-                          <option value="Europe/London">
-                            Europe/London (GMT/BST)
-                          </option>
-                          <option value="Asia/Colombo">
-                            Asia/Colombo (IST / UTC+5:30)
-                          </option>
-                          <option value="Asia/Singapore">
-                            Asia/Singapore (SGT / UTC+8)
-                          </option>
-                          <option value="Asia/Tokyo">
-                            Asia/Tokyo (JST / UTC+9)
-                          </option>
-                        </select>
-                      </label>
+                          <path d="m6 9 6 6 6-6" />
+                        </svg>
+                      </button>
+
+                      {timezoneMenuOpen && (
+                        <div
+                          role="listbox"
+                          aria-label="Chart timezone"
+                          className="absolute inset-x-0 top-full z-40 mt-1.5 max-h-60 overflow-y-auto rounded-xl border border-subtle bg-surface p-1 shadow-xl"
+                        >
+                          {TIMEZONE_OPTIONS.map((opt) => {
+                            const selected = prefs.timezone === opt.value;
+                            return (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                role="option"
+                                aria-selected={selected}
+                                onClick={() => {
+                                  setPrefs((p) => ({
+                                    ...p,
+                                    timezone: opt.value,
+                                  }));
+                                  setTimezoneMenuOpen(false);
+                                }}
+                                className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition ${
+                                  selected
+                                    ? "bg-brand/15 text-brand-text"
+                                    : "text-ink-secondary hover:bg-surface-muted/60 hover:text-ink"
+                                }`}
+                              >
+                                <span className="truncate">{opt.label}</span>
+                                {selected && (
+                                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-brand" />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
 
                     <div className="space-y-2.5">
@@ -1626,10 +1497,204 @@ export function SettingsPage() {
                             "Chart & display preferences saved."
                           )
                         }
-                        className="rounded-lg bg-brand px-4 py-2 text-xs font-bold text-brand-fg shadow-sm transition hover:bg-brand-hover disabled:opacity-60"
+                        className="w-full rounded-lg bg-brand px-4 py-2 text-xs font-bold text-brand-fg shadow-sm transition hover:bg-brand-hover disabled:opacity-60 sm:w-auto"
                       >
                         {saving ? "Saving..." : "Save Display Preferences"}
                       </button>
+                    </div>
+
+                    {/* Seasonal & Holiday Ambient Animations */}
+                    <div className="space-y-4 border-t border-subtle pt-5">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <h3 className="text-sm font-bold text-ink">
+                            Seasonal &amp; Holiday Animations
+                          </h3>
+                          <p className="mt-0.5 text-xs text-ink-secondary">
+                            Automatically play subtle ambient animations during
+                            special dates (such as Christmas snowfall or New
+                            Year sparkles). Changes apply immediately.
+                          </p>
+                        </div>
+                        <div className="grid w-full grid-cols-2 rounded-lg border border-subtle bg-surface-muted/60 p-0.5 text-[11px] font-semibold sm:inline-flex sm:w-auto">
+                          {(["subtle", "festive"] as const).map((level) => (
+                            <button
+                              key={level}
+                              type="button"
+                              onClick={() =>
+                                updateSeasonal((prev) => ({
+                                  ...prev,
+                                  intensity: level,
+                                }))
+                              }
+                              className={`rounded-md px-2.5 py-1 capitalize transition ${
+                                seasonalConfig.intensity === level
+                                  ? "bg-brand text-brand-fg shadow-sm"
+                                  : "text-ink-secondary hover:text-ink"
+                              }`}
+                            >
+                              {level}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                        <ToggleRow
+                          title="Enable Seasonal Animations"
+                          description="Master switch to turn all scheduled holiday animations on or off."
+                          checked={seasonalConfig.enabled}
+                          onChange={(v) =>
+                            updateSeasonal((prev) => ({ ...prev, enabled: v }))
+                          }
+                        />
+                        <ToggleRow
+                          title="Pause on Live Trading Chart"
+                          description="Keep candlestick charts distraction-free while showing animations on other pages."
+                          checked={seasonalConfig.pauseOnChart}
+                          onChange={(v) =>
+                            updateSeasonal((prev) => ({
+                              ...prev,
+                              pauseOnChart: v,
+                            }))
+                          }
+                        />
+                      </div>
+
+                      <div className="space-y-2">
+                        <p className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                          Individual Holiday Animations
+                        </p>
+                        <div className="divide-y divide-subtle/70 overflow-hidden rounded-xl border border-subtle bg-surface-muted/25">
+                          {SEASONAL_EFFECT_CATALOG.map((item) => {
+                            const isActiveToday = isSeasonalEffectInDateWindow(
+                              item.id
+                            );
+                            const isOn = seasonalConfig.effects[item.id];
+                            const isPreviewing = previewingEffect === item.id;
+
+                            const iconSvg =
+                              item.id === "christmas_snow" ? (
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-sky-400">
+                                  <line x1="2" y1="12" x2="22" y2="12" />
+                                  <line x1="12" y1="2" x2="12" y2="22" />
+                                  <path d="m20 16-4-4 4-4" />
+                                  <path d="m4 8 4 4-4 4" />
+                                  <path d="m16 4-4 4-4-4" />
+                                  <path d="m8 20 4-4 4 4" />
+                                </svg>
+                              ) : item.id === "new_year_fireworks" ? (
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-amber-400">
+                                  <path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z" />
+                                </svg>
+                              ) : item.id === "spring_blossom" ? (
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-rose-400">
+                                  <circle cx="12" cy="12" r="3" />
+                                  <path d="M12 2a4 4 0 0 1 0 8 4 4 0 0 1 0-8Z" />
+                                  <path d="M12 14a4 4 0 0 1 0 8 4 4 0 0 1 0-8Z" />
+                                  <path d="M2 12a4 4 0 0 1 8 0 4 4 0 0 1-8 0Z" />
+                                  <path d="M14 12a4 4 0 0 1 8 0 4 4 0 0 1-8 0Z" />
+                                </svg>
+                              ) : item.id === "vesak_lanterns" ? (
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-yellow-400">
+                                  <circle cx="12" cy="12" r="4" />
+                                  <path d="M12 2v2" />
+                                  <path d="M12 20v2" />
+                                  <path d="m4.93 4.93 1.41 1.41" />
+                                  <path d="m17.66 17.66 1.41 1.41" />
+                                  <path d="M2 12h2" />
+                                  <path d="M20 12h2" />
+                                  <path d="m6.34 17.66-1.41 1.41" />
+                                  <path d="m19.07 4.93-1.41 1.41" />
+                                </svg>
+                              ) : (
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-orange-400">
+                                  <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z" />
+                                  <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12" />
+                                </svg>
+                              );
+
+                            return (
+                              <div
+                                key={item.id}
+                                className="flex flex-col gap-2.5 px-3 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-3.5"
+                              >
+                                <div className="flex min-w-0 items-start gap-3">
+                                  <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-subtle bg-surface">
+                                    {iconSvg}
+                                  </span>
+                                  <div className="min-w-0">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <p className="text-xs font-semibold text-ink">
+                                        {item.name}
+                                      </p>
+                                      <span className="rounded border border-subtle bg-surface px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+                                        {item.dateLabel}
+                                      </span>
+                                      {isActiveToday && (
+                                        <span className="rounded border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-500">
+                                          Active Today
+                                        </span>
+                                      )}
+                                    </div>
+                                    <p className="mt-0.5 text-[11px] text-ink-secondary">
+                                      {item.description}
+                                    </p>
+                                  </div>
+                                </div>
+
+                                <div className="flex shrink-0 items-center justify-between gap-2.5 border-t border-subtle/50 pt-2 sm:justify-end sm:border-t-0 sm:pt-0">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handlePreviewSeasonal(item.id)
+                                    }
+                                    className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                                      isPreviewing
+                                        ? "border-brand/60 bg-brand/15 text-brand-text"
+                                        : "border-subtle bg-surface text-ink-secondary hover:border-brand/50 hover:text-ink"
+                                    }`}
+                                  >
+                                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                      <polygon points="6 3 20 12 6 21 6 3" />
+                                    </svg>
+                                    {isPreviewing ? "Previewing..." : "Preview"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    role="switch"
+                                    aria-checked={isOn}
+                                    aria-label={`Toggle ${item.name}`}
+                                    disabled={!seasonalConfig.enabled}
+                                    onClick={() =>
+                                      updateSeasonal((prev) => ({
+                                        ...prev,
+                                        effects: {
+                                          ...prev.effects,
+                                          [item.id]: !prev.effects[item.id],
+                                        },
+                                      }))
+                                    }
+                                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition disabled:opacity-40 ${
+                                      isOn && seasonalConfig.enabled
+                                        ? "bg-brand"
+                                        : "bg-surface-muted border border-subtle"
+                                    }`}
+                                  >
+                                    <span
+                                      className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition ${
+                                        isOn && seasonalConfig.enabled
+                                          ? "translate-x-4"
+                                          : "translate-x-1"
+                                      }`}
+                                    />
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
                     </div>
                   </section>
                 )}
@@ -1670,7 +1735,7 @@ export function SettingsPage() {
                       <p className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
                         Default Alert Proximity Threshold
                       </p>
-                      <div className="mt-2 flex flex-wrap gap-2">
+                      <div className="mt-2 grid grid-cols-4 gap-1.5 sm:flex sm:flex-wrap sm:gap-2">
                         {PROXIMITY_DEFAULTS.map((pct) => (
                           <button
                             key={pct}
@@ -1681,7 +1746,7 @@ export function SettingsPage() {
                                 alert_default_proximity_pct: pct,
                               }))
                             }
-                            className={`rounded-lg border px-3 py-1.5 font-mono text-xs font-semibold transition ${
+                            className={`rounded-lg border px-2 py-1.5 text-center font-mono text-xs font-semibold transition sm:px-3 ${
                               prefs.alert_default_proximity_pct === pct
                                 ? "border-brand bg-brand/15 text-brand-text"
                                 : "border-subtle bg-surface-muted/30 text-ink-secondary hover:text-ink"
@@ -1708,7 +1773,7 @@ export function SettingsPage() {
                             "Alert & notification settings saved."
                           )
                         }
-                        className="rounded-lg bg-brand px-4 py-2 text-xs font-bold text-brand-fg shadow-sm transition hover:bg-brand-hover disabled:opacity-60"
+                        className="w-full rounded-lg bg-brand px-4 py-2 text-xs font-bold text-brand-fg shadow-sm transition hover:bg-brand-hover disabled:opacity-60 sm:w-auto"
                       >
                         {saving ? "Saving..." : "Save Alert Settings"}
                       </button>
@@ -1717,162 +1782,21 @@ export function SettingsPage() {
                 )}
 
                 {/* 6. ACCOUNT & SECURITY (2FA) */}
+
                 {activeSection === "security" && (
-                  <section className="space-y-5 rounded-2xl border border-subtle bg-surface p-4 sm:p-6">
-                    <div>
-                      <h2 className="text-base font-bold text-ink">
-                        Account &amp; Two-Factor Security
-                      </h2>
-                      <p className="mt-1 text-xs text-ink-secondary">
-                        Manage your CandleMind account credentials and 2FA
-                        protection.
-                      </p>
-                    </div>
-
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <div className="rounded-xl border border-subtle bg-surface-muted/30 p-3.5">
-                        <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
-                          Email Address
-                        </p>
-                        <p className="mt-1 truncate text-sm font-semibold text-ink">
-                          {user?.email ?? "—"}
-                        </p>
+                  <Suspense
+                    fallback={
+                      <div className="space-y-3 rounded-2xl border border-subtle bg-surface p-6">
+                        <div className="screener-shimmer h-5 w-48 rounded" />
+                        <div className="screener-shimmer h-20 w-full rounded-xl" />
                       </div>
-                      <div className="rounded-xl border border-subtle bg-surface-muted/30 p-3.5">
-                        <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
-                          Sign-in Provider &amp; 2FA
-                        </p>
-                        <div className="mt-1 flex items-center gap-2">
-                          <span className="text-sm font-semibold capitalize text-ink">
-                            {user?.auth_provider ?? "email"}
-                          </span>
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
-                              user?.two_factor_enabled
-                                ? "bg-emerald-500/15 text-emerald-500"
-                                : "bg-amber-500/15 text-amber-500"
-                            }`}
-                          >
-                            {user?.two_factor_enabled
-                              ? `2FA Active (${user.two_factor_method === "totp" ? "App" : "Email"})`
-                              : "2FA Off"}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* 2FA Setup / Disable Flow */}
-                    {!user?.two_factor_enabled ? (
-                      <div className="space-y-4 rounded-xl border border-subtle bg-surface-muted/20 p-4">
-                        <p className="text-xs text-ink-secondary">
-                          Protect your account with an Authenticator App (Google
-                          Authenticator / Authy) or Email OTP codes.
-                        </p>
-                        <div className="flex flex-wrap gap-2.5">
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void handleStartSetup("totp")}
-                            className="rounded-lg bg-brand px-3.5 py-2 text-xs font-bold text-brand-fg hover:bg-brand-hover disabled:opacity-60"
-                          >
-                            Setup Authenticator App
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void handleStartSetup("email_otp")}
-                            className="rounded-lg border border-subtle bg-surface px-3.5 py-2 text-xs font-semibold text-ink hover:border-brand/50 disabled:opacity-60"
-                          >
-                            Setup Email OTP
-                          </button>
-                        </div>
-
-                        {setupState && (
-                          <form
-                            onSubmit={handleConfirmSetup}
-                            className="space-y-3 border-t border-subtle pt-4"
-                          >
-                            {setupState.method === "totp" && (
-                              <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center">
-                                <div className="rounded-xl bg-white p-3">
-                                  <QRCodeSVG
-                                    value={setupState.otpauth_uri}
-                                    size={140}
-                                  />
-                                </div>
-                                <div className="space-y-1 text-xs text-ink-secondary">
-                                  <p className="font-semibold text-ink">
-                                    Scan with your authenticator app
-                                  </p>
-                                  {setupState.manual_secret && (
-                                    <p className="font-mono text-[11px] break-all">
-                                      Manual key: {setupState.manual_secret}
-                                    </p>
-                                  )}
-                                </div>
-                              </div>
-                            )}
-                            <div className="flex flex-col gap-2 sm:flex-row">
-                              <input
-                                type="text"
-                                inputMode="numeric"
-                                maxLength={6}
-                                value={confirmCode}
-                                onChange={(e) => setConfirmCode(e.target.value)}
-                                placeholder="Enter 6-digit verification code"
-                                className="w-full rounded-lg border border-subtle bg-surface px-3 py-2 font-mono text-xs text-ink focus:border-brand focus:outline-none sm:w-56"
-                              />
-                              <button
-                                type="submit"
-                                disabled={busy || confirmCode.trim().length < 6}
-                                className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-60"
-                              >
-                                {busy ? "Verifying..." : "Confirm & Enable 2FA"}
-                              </button>
-                            </div>
-                          </form>
-                        )}
-                      </div>
-                    ) : (
-                      <form
-                        onSubmit={handleDisable2FA}
-                        className="space-y-3 rounded-xl border border-rose-500/30 bg-rose-500/5 p-4"
-                      >
-                        <p className="text-xs text-ink-secondary">
-                          {user.two_factor_method === "email_otp" &&
-                          !disableEmailSent
-                            ? "Click below to send a verification code to your email before disabling 2FA."
-                            : "Enter a current 6-digit code to disable two-factor authentication."}
-                        </p>
-                        <div className="flex flex-col gap-2 sm:flex-row">
-                          {(user.two_factor_method === "totp" ||
-                            disableEmailSent) && (
-                            <input
-                              type="text"
-                              inputMode="numeric"
-                              maxLength={6}
-                              value={disableCode}
-                              onChange={(e) => setDisableCode(e.target.value)}
-                              placeholder="6-digit code"
-                              className="w-full rounded-lg border border-subtle bg-surface px-3 py-2 font-mono text-xs text-ink focus:border-brand focus:outline-none sm:w-48"
-                            />
-                          )}
-                          <button
-                            type="submit"
-                            disabled={busy}
-                            className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-4 py-2 text-xs font-bold text-rose-500 hover:bg-rose-500/25 disabled:opacity-60"
-                          >
-                            {busy
-                              ? "Processing..."
-                              : user.two_factor_method === "email_otp" &&
-                                  !disableEmailSent
-                                ? "Send Disable Code"
-                                : "Disable 2FA"}
-                          </button>
-                        </div>
-                      </form>
-                    )}
-                  </section>
+                    }
+                  >
+                    <SecurityTab
+                      onStatus={setStatusMessage}
+                      onError={setError}
+                    />
+                  </Suspense>
                 )}
               </>
             )}

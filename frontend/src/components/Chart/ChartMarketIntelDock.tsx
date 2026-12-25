@@ -1,7 +1,12 @@
-import { memo, useCallback, useEffect, useState } from "react";
+import { Suspense, lazy, memo, useCallback, useEffect, useState } from "react";
 
-import { LiquidationHeatmapCanvas } from "../LiquidationHeatmapCanvas";
 import type { OhlcvCandle } from "./indicators";
+
+const LiquidationHeatmapCanvas = lazy(() =>
+  import("../LiquidationHeatmapCanvas").then((m) => ({
+    default: m.LiquidationHeatmapCanvas,
+  }))
+);
 import {
   type CommunityOpinionDto,
   type LiquidationHeatmapDto,
@@ -163,14 +168,20 @@ export const ChartMarketIntelDock = memo(function ChartMarketIntelDock({
       {expanded && (
         <div className="p-3">
           {activeTab === "heatmap" ? (
-            <LiquidationHeatmapCanvas
-              symbol={symbol}
-              market={market}
-              timeframe={timeframe}
-              candles={candles}
-              subscribeVisibleRange={subscribeVisibleRange}
-              heatmap={heatmap}
-            />
+            <Suspense
+              fallback={
+                <div className="screener-shimmer h-52 w-full rounded-xl" />
+              }
+            >
+              <LiquidationHeatmapCanvas
+                symbol={symbol}
+                market={market}
+                timeframe={timeframe}
+                candles={candles}
+                subscribeVisibleRange={subscribeVisibleRange}
+                heatmap={heatmap}
+              />
+            </Suspense>
           ) : (
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
               {/* 1. Order Book Imbalance */}

@@ -7,12 +7,13 @@ import {
   type ChartLayoutMode,
   type ChartTemplate,
   type ChartType,
+  type ChartTypeGroup,
   type DrawingTool,
   getDrawingToolMeta,
 } from "./chartConstants";
 import {
-  OSCILLATOR_INDICATORS,
-  OVERLAY_INDICATORS,
+  ALL_INDICATORS_CATALOG,
+  INDICATOR_CATEGORIES,
   type OscillatorIndicatorId,
   type OverlayIndicatorId,
 } from "./indicators";
@@ -71,7 +72,7 @@ export function TimeframesDropdown({
       </button>
 
       {open && (
-        <div className="absolute left-0 top-full z-40 mt-1.5 w-48 rounded-xl border border-subtle bg-surface p-1.5 shadow-xl">
+        <div className="fixed inset-x-3 top-[60px] z-[70] max-h-[75vh] overflow-y-auto rounded-xl border border-subtle bg-surface p-1.5 shadow-2xl lg:absolute lg:inset-x-auto lg:left-0 lg:top-full lg:z-40 lg:mt-1.5 lg:w-48 lg:shadow-xl">
           <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
             Timeframes (★ to pin)
           </div>
@@ -125,6 +126,140 @@ interface ChartTypeDropdownProps {
   onSelect: (type: ChartType) => void;
 }
 
+const CHART_TYPE_GROUP_ORDER: ChartTypeGroup[] = [
+  "Traditional Price Charts",
+  "Advanced Candlestick & Price",
+  "Price & Volatility Charts",
+  "Advanced Trading & Order Flow",
+];
+
+function ChartTypeIcon({ type }: { type: ChartType }) {
+  const base = {
+    className: "h-3.5 w-3.5 shrink-0 opacity-85",
+    viewBox: "0 0 18 18",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.5,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+  };
+  switch (type) {
+    case "line":
+      return <svg {...base}><polyline points="2 13 6 8 10 11 16 4" /></svg>;
+    case "area":
+      return (
+        <svg {...base}>
+          <path d="M2 13 6 8 10 11 16 4v11H2z" fill="currentColor" fillOpacity="0.2" stroke="none" />
+          <polyline points="2 13 6 8 10 11 16 4" />
+        </svg>
+      );
+    case "baseline":
+      return (
+        <svg {...base}>
+          <line x1="2" y1="9.5" x2="16" y2="9.5" strokeDasharray="2 2" />
+          <polyline points="2 12 6 5 10 13 16 6" />
+        </svg>
+      );
+    case "bars":
+      return (
+        <svg {...base}>
+          <line x1="5" y1="4" x2="5" y2="14" /><line x1="3" y1="11" x2="5" y2="11" /><line x1="5" y1="7" x2="7" y2="7" />
+          <line x1="12" y1="3" x2="12" y2="15" /><line x1="10" y1="6" x2="12" y2="6" /><line x1="12" y1="12" x2="14" y2="12" />
+        </svg>
+      );
+    case "hollow":
+      return (
+        <svg {...base}>
+          <line x1="5.5" y1="2.5" x2="5.5" y2="15.5" />
+          <rect x="3.5" y="5.5" width="4" height="6.5" fill="var(--color-surface, #0f1623)" />
+          <line x1="12.5" y1="3" x2="12.5" y2="15" />
+          <rect x="10.5" y="6.5" width="4" height="5" fill="currentColor" />
+        </svg>
+      );
+    case "renko":
+      return (
+        <svg {...base}>
+          <rect x="2.5" y="10" width="4" height="4" fill="currentColor" fillOpacity="0.35" />
+          <rect x="6.5" y="6.5" width="4" height="4" fill="currentColor" fillOpacity="0.35" />
+          <rect x="10.5" y="3" width="4" height="4" fill="currentColor" fillOpacity="0.35" />
+        </svg>
+      );
+    case "kagi":
+      return <svg {...base}><polyline points="3 14 3 5 8 5 8 12 13 12 13 4 16 4" /></svg>;
+    case "point_figure":
+      return (
+        <svg {...base}>
+          <path d="M3.5 5l3 3m0-3l-3 3M3.5 10l3 3m0-3l-3 3" />
+          <circle cx="12.5" cy="7.5" r="2" />
+          <circle cx="12.5" cy="12.5" r="2" />
+        </svg>
+      );
+    case "linebreak":
+      return (
+        <svg {...base}>
+          <rect x="2.5" y="8" width="3.5" height="6" />
+          <rect x="7.2" y="5" width="3.5" height="7" fill="currentColor" fillOpacity="0.35" />
+          <rect x="12" y="3" width="3.5" height="8" fill="currentColor" fillOpacity="0.35" />
+        </svg>
+      );
+    case "high_low":
+      return (
+        <svg {...base}>
+          <line x1="4" y1="5" x2="4" y2="14" />
+          <line x1="9" y1="3" x2="9" y2="12" />
+          <line x1="14" y1="6" x2="14" y2="15" />
+        </svg>
+      );
+    case "volume_profile":
+    case "market_profile":
+      return (
+        <svg {...base}>
+          <rect x="10" y="3" width="5" height="2.2" fill="currentColor" fillOpacity="0.5" />
+          <rect x="6" y="6.5" width="9" height="2.2" fill="currentColor" fillOpacity="0.7" />
+          <rect x="3.5" y="10" width="11.5" height="2.2" fill="currentColor" fillOpacity="0.9" />
+          <rect x="8.5" y="13.5" width="6.5" height="2.2" fill="currentColor" fillOpacity="0.5" />
+        </svg>
+      );
+    case "dom":
+      return (
+        <svg {...base}>
+          <rect x="2.5" y="3" width="13" height="3" fill="#f43f5e" fillOpacity="0.45" stroke="none" />
+          <rect x="5" y="6.5" width="10.5" height="2.5" fill="#f43f5e" fillOpacity="0.3" stroke="none" />
+          <rect x="4" y="10" width="11.5" height="2.5" fill="#10b981" fillOpacity="0.35" stroke="none" />
+          <rect x="2.5" y="13" width="13" height="3" fill="#10b981" fillOpacity="0.5" stroke="none" />
+        </svg>
+      );
+    case "liquidity_heatmap":
+      return (
+        <svg {...base}>
+          <rect x="2.5" y="3.5" width="13" height="3" rx="0.8" fill="#f59e0b" fillOpacity="0.65" stroke="none" />
+          <rect x="2.5" y="8" width="13" height="2" rx="0.8" fill="#38bdf8" fillOpacity="0.45" stroke="none" />
+          <rect x="2.5" y="12" width="13" height="3.2" rx="0.8" fill="#06b6d4" fillOpacity="0.7" stroke="none" />
+        </svg>
+      );
+    case "footprint":
+      return (
+        <svg {...base}>
+          <rect x="3" y="4" width="5" height="10" rx="0.8" />
+          <rect x="10" y="3" width="5" height="11" rx="0.8" />
+          <line x1="3" y1="7.5" x2="8" y2="7.5" />
+          <line x1="3" y1="10.8" x2="8" y2="10.8" />
+          <line x1="10" y1="6.8" x2="15" y2="6.8" />
+          <line x1="10" y1="10.5" x2="15" y2="10.5" />
+        </svg>
+      );
+    default:
+      return (
+        <svg {...base}>
+          <line x1="5.5" y1="2.5" x2="5.5" y2="15.5" />
+          <rect x="3.5" y="5.5" width="4" height="6.5" fill="#10b981" stroke="#10b981" />
+          <line x1="12.5" y1="3" x2="12.5" y2="15" />
+          <rect x="10.5" y="6.5" width="4" height="5" fill="#f43f5e" stroke="#f43f5e" />
+        </svg>
+      );
+  }
+}
+
 export function ChartTypeDropdown({ value, onSelect }: ChartTypeDropdownProps) {
   const [open, setOpen] = useState(false);
   const ref = useDropdownClose(() => setOpen(false));
@@ -135,36 +270,50 @@ export function ChartTypeDropdown({ value, onSelect }: ChartTypeDropdownProps) {
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        title="Chart Style"
-        className="inline-flex items-center gap-1.5 rounded-lg border border-subtle bg-surface-muted/70 px-2.5 py-1.5 text-xs font-semibold text-ink-secondary transition hover:border-brand/50 hover:text-ink"
+        title={`Chart Style: ${current.label}`}
+        className="inline-flex max-w-[215px] items-center gap-1.5 rounded-lg border border-subtle bg-surface-muted/70 px-2.5 py-1 text-xs font-semibold text-ink-secondary transition hover:border-brand/50 hover:text-ink"
       >
-        <span>{current.short}</span>
-        <span className="text-[10px]">▾</span>
+        <ChartTypeIcon type={current.id} />
+        <span className="truncate">{current.label}</span>
+        <span className="shrink-0 text-[10px]">▾</span>
       </button>
 
       {open && (
-        <div className="absolute left-0 top-full z-40 mt-1.5 w-44 rounded-xl border border-subtle bg-surface p-1.5 shadow-xl">
-          <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
-            Chart Style
-          </div>
-          {CHART_TYPES.map((ct) => (
-            <button
-              key={ct.id}
-              type="button"
-              onClick={() => {
-                onSelect(ct.id);
-                setOpen(false);
-              }}
-              className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition ${
-                value === ct.id
-                  ? "bg-brand/15 font-semibold text-brand-text"
-                  : "text-ink-secondary hover:bg-surface-muted hover:text-ink"
-              }`}
-            >
-              <span>{ct.label}</span>
-              {value === ct.id && <span className="text-[10px]">✓</span>}
-            </button>
-          ))}
+        <div className="fixed inset-x-3 bottom-4 z-[80] max-h-[70vh] overflow-y-auto rounded-xl border border-subtle bg-surface p-1.5 shadow-2xl lg:absolute lg:inset-x-auto lg:bottom-auto lg:left-0 lg:top-full lg:z-[70] lg:mt-1.5 lg:w-64 lg:max-h-[75vh]">
+          {CHART_TYPE_GROUP_ORDER.map((groupName, gIdx) => {
+            const items = CHART_TYPES.filter((ct) => ct.group === groupName);
+            return (
+              <div
+                key={groupName}
+                className={gIdx > 0 ? "mt-1.5 border-t border-subtle/70 pt-1.5" : ""}
+              >
+                <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                  {groupName}
+                </div>
+                {items.map((ct) => (
+                  <button
+                    key={ct.id}
+                    type="button"
+                    onClick={() => {
+                      onSelect(ct.id);
+                      setOpen(false);
+                    }}
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition ${
+                      value === ct.id
+                        ? "bg-brand/15 font-semibold text-brand-text"
+                        : "text-ink-secondary hover:bg-surface-muted hover:text-ink"
+                    }`}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <ChartTypeIcon type={ct.id} />
+                      <span className="truncate">{ct.label}</span>
+                    </span>
+                    {value === ct.id && <span className="shrink-0 text-[10px]">✓</span>}
+                  </button>
+                ))}
+              </div>
+            );
+          })}
         </div>
       )}
     </div>
@@ -206,7 +355,7 @@ export function DrawingToolsDropdown({
       </button>
 
       {open && (
-        <div className="absolute left-0 top-full z-40 mt-1.5 w-64 max-w-[calc(100vw-24px)] rounded-xl border border-subtle bg-surface p-2 shadow-xl">
+        <div className="fixed inset-x-3 top-[60px] z-[70] max-h-[75vh] overflow-y-auto rounded-xl border border-subtle bg-surface p-2 shadow-2xl lg:absolute lg:inset-x-auto lg:left-0 lg:top-full lg:z-40 lg:mt-1.5 lg:w-64 lg:shadow-xl">
           <div className="max-h-80 space-y-2 overflow-y-auto pr-0.5">
             {DRAWING_TOOL_GROUPS.map((grp) => (
               <div key={grp.group}>
@@ -277,6 +426,7 @@ interface IndicatorsDropdownProps {
   onToggleFavoriteOverlay: (id: OverlayIndicatorId) => void;
   onToggleFavoriteOscillator: (id: OscillatorIndicatorId) => void;
   onOpenSettings: (focusId?: string) => void;
+  compactOnMobile?: boolean;
 }
 
 export function IndicatorsDropdown({
@@ -289,24 +439,24 @@ export function IndicatorsDropdown({
   onToggleFavoriteOverlay,
   onToggleFavoriteOscillator,
   onOpenSettings,
+  compactOnMobile = false,
 }: IndicatorsDropdownProps) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const ref = useDropdownClose(() => setOpen(false));
 
   const q = search.trim().toLowerCase();
-  const filteredOverlays = OVERLAY_INDICATORS.filter(
-    (ind) =>
-      !q ||
-      ind.label.toLowerCase().includes(q) ||
-      ind.short.toLowerCase().includes(q)
-  );
-  const filteredOscillators = OSCILLATOR_INDICATORS.filter(
-    (osc) =>
-      !q ||
-      osc.label.toLowerCase().includes(q) ||
-      osc.short.toLowerCase().includes(q)
-  );
+  const categorizedGroups = INDICATOR_CATEGORIES.map((cat) => ({
+    ...cat,
+    items: ALL_INDICATORS_CATALOG.filter(
+      (item) =>
+        item.category === cat.key &&
+        (!q ||
+          item.label.toLowerCase().includes(q) ||
+          item.short.toLowerCase().includes(q) ||
+          cat.label.toLowerCase().includes(q))
+    ),
+  })).filter((g) => g.items.length > 0);
 
   const activeCount = activeOverlays.length + activeOscillators.length;
 
@@ -315,20 +465,52 @@ export function IndicatorsDropdown({
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-subtle bg-surface-muted/70 px-2.5 py-1.5 text-xs font-semibold text-ink-secondary transition hover:border-brand/50 hover:text-ink"
+        title={`Indicators (${activeCount})`}
+        aria-label={`Indicators (${activeCount})`}
+        className={`inline-flex items-center gap-1 rounded-lg border border-subtle bg-surface-muted/70 text-xs font-semibold text-ink-secondary transition hover:border-brand/50 hover:text-ink ${
+          compactOnMobile ? "px-2 py-1.5 sm:gap-1.5 sm:px-2.5" : "gap-1.5 px-2.5 py-1.5"
+        }`}
       >
-        <span>Indicators ({activeCount})</span>
+        {compactOnMobile ? (
+          <>
+            <span className="inline-flex items-center gap-1 sm:hidden">
+              <svg
+                className="h-3.5 w-3.5"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <line x1="4" y1="21" x2="4" y2="14" />
+                <line x1="4" y1="10" x2="4" y2="3" />
+                <line x1="12" y1="21" x2="12" y2="12" />
+                <line x1="12" y1="8" x2="12" y2="3" />
+                <line x1="20" y1="21" x2="20" y2="16" />
+                <line x1="20" y1="12" x2="20" y2="3" />
+                <line x1="1" y1="14" x2="7" y2="14" />
+                <line x1="9" y1="8" x2="15" y2="8" />
+                <line x1="17" y1="16" x2="23" y2="16" />
+              </svg>
+              <span>{activeCount}</span>
+            </span>
+            <span className="hidden sm:inline">Indicators ({activeCount})</span>
+          </>
+        ) : (
+          <span>Indicators ({activeCount})</span>
+        )}
         <span className="text-[10px]">▾</span>
       </button>
 
       {open && (
-        <div className="absolute right-0 top-full z-40 mt-1.5 w-72 max-w-[calc(100vw-24px)] rounded-xl border border-subtle bg-surface p-2 shadow-xl lg:left-0 lg:right-auto lg:w-80">
+        <div className="fixed inset-x-3 top-[60px] z-[70] max-h-[75vh] overflow-y-auto rounded-xl border border-subtle bg-surface p-2 shadow-2xl lg:absolute lg:inset-x-auto lg:left-0 lg:right-auto lg:top-full lg:z-40 lg:mt-1.5 lg:w-96 lg:shadow-xl">
           <div className="mb-2 flex items-center gap-1.5">
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search indicators..."
+              placeholder="Search 30+ indicators (e.g. Supertrend, MFI, TSI)..."
               className="w-full rounded-lg border border-subtle bg-surface-muted px-2.5 py-1.5 text-xs text-ink placeholder:text-ink-muted focus:border-brand focus:outline-none"
             />
             <button
@@ -337,144 +519,115 @@ export function IndicatorsDropdown({
                 setOpen(false);
                 onOpenSettings();
               }}
-              title="Edit all indicator settings"
+              title="Edit indicator settings"
               className="rounded-lg border border-subtle bg-surface-muted px-2 py-1.5 text-xs text-ink-secondary transition hover:border-brand/50 hover:text-ink"
             >
               ⚙
             </button>
           </div>
 
-          <div className="max-h-80 space-y-2.5 overflow-y-auto pr-0.5">
-            {filteredOverlays.length > 0 && (
-              <div>
-                <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
-                  Overlays (multi-select · ★ pin · ⚙ edit)
-                </div>
-                <div className="space-y-0.5">
-                  {filteredOverlays.map((ind) => {
-                    const isOn = activeOverlays.includes(ind.id);
-                    const starred = favoriteOverlays.includes(ind.id);
-                    return (
-                      <div
-                        key={ind.id}
-                        className={`flex items-center justify-between rounded-lg px-2 py-1.5 text-xs transition ${
-                          isOn
-                            ? "bg-brand/15 font-semibold text-brand-text"
-                            : "text-ink-secondary hover:bg-surface-muted hover:text-ink"
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => onToggleOverlay(ind.id)}
-                          className="flex flex-1 items-center gap-2 text-left"
+          <div className="max-h-96 space-y-2.5 overflow-y-auto pr-0.5">
+            {categorizedGroups.length === 0 ? (
+              <p className="px-2 py-4 text-center text-xs text-ink-muted">
+                No indicators matching &ldquo;{search}&rdquo;
+              </p>
+            ) : (
+              categorizedGroups.map((group) => (
+                <div key={group.key}>
+                  <div className="flex items-center justify-between px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                    <span>{group.label}</span>
+                    <span className="font-mono text-[9px]">
+                      {group.items.length}
+                    </span>
+                  </div>
+                  <div className="space-y-0.5">
+                    {group.items.map((item) => {
+                      const isOverlay = item.kind === "overlay";
+                      const isOn = isOverlay
+                        ? activeOverlays.includes(item.id as OverlayIndicatorId)
+                        : activeOscillators.includes(
+                            item.id as OscillatorIndicatorId
+                          );
+                      const starred = isOverlay
+                        ? favoriteOverlays.includes(
+                            item.id as OverlayIndicatorId
+                          )
+                        : favoriteOscillators.includes(
+                            item.id as OscillatorIndicatorId
+                          );
+                      return (
+                        <div
+                          key={`${item.kind}-${item.id}`}
+                          className={`flex items-center justify-between rounded-lg px-2 py-1.5 text-xs transition ${
+                            isOn
+                              ? "bg-brand/15 font-semibold text-brand-text"
+                              : "text-ink-secondary hover:bg-surface-muted hover:text-ink"
+                          }`}
                         >
-                          <span
-                            className={`inline-block h-2 w-2 rounded-full ${
-                              isOn ? "bg-brand" : "bg-subtle"
-                            }`}
-                          />
-                          <span>{ind.label}</span>
-                        </button>
-                        <div className="flex items-center gap-1">
                           <button
                             type="button"
-                            onClick={() => {
-                              setOpen(false);
-                              onOpenSettings(ind.id);
-                            }}
-                            title={`Edit ${ind.label} settings`}
-                            className="px-1 text-xs text-ink-muted hover:text-ink"
-                          >
-                            ⚙
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onToggleFavoriteOverlay(ind.id)}
-                            title={
-                              starred
-                                ? "Remove from Favorites Bar"
-                                : "Pin to Favorites Bar"
+                            onClick={() =>
+                              isOverlay
+                                ? onToggleOverlay(item.id as OverlayIndicatorId)
+                                : onToggleOscillator(
+                                    item.id as OscillatorIndicatorId
+                                  )
                             }
-                            className={`text-sm leading-none transition ${
-                              starred
-                                ? "text-brand"
-                                : "text-ink-muted hover:text-brand"
-                            }`}
+                            className="flex min-w-0 flex-1 items-center gap-2 text-left"
                           >
-                            {starred ? "★" : "☆"}
+                            <span
+                              className={`inline-block h-2 w-2 shrink-0 rounded-full ${
+                                isOn ? "bg-brand" : "bg-subtle"
+                              }`}
+                            />
+                            <span className="truncate">{item.label}</span>
+                            <span className="shrink-0 rounded border border-subtle/70 bg-surface-muted/70 px-1 py-0.2 font-mono text-[9px] text-ink-muted">
+                              {isOverlay ? "Overlay" : "Pane"}
+                            </span>
                           </button>
+                          <div className="ml-1 flex shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpen(false);
+                                onOpenSettings(item.id);
+                              }}
+                              title={`Edit ${item.label} settings`}
+                              className="px-1 text-xs text-ink-muted hover:text-ink"
+                            >
+                              ⚙
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                isOverlay
+                                  ? onToggleFavoriteOverlay(
+                                      item.id as OverlayIndicatorId
+                                    )
+                                  : onToggleFavoriteOscillator(
+                                      item.id as OscillatorIndicatorId
+                                    )
+                              }
+                              title={
+                                starred
+                                  ? "Remove from Favorites Bar"
+                                  : "Pin to Favorites Bar"
+                              }
+                              className={`text-sm leading-none transition ${
+                                starred
+                                  ? "text-brand"
+                                  : "text-ink-muted hover:text-brand"
+                              }`}
+                            >
+                              {starred ? "★" : "☆"}
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
-            )}
-
-            {filteredOscillators.length > 0 && (
-              <div>
-                <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
-                  Sub-Pane Oscillators (add multiple!)
-                </div>
-                <div className="space-y-0.5">
-                  {filteredOscillators.map((osc) => {
-                    const isOn = activeOscillators.includes(osc.id);
-                    const starred = favoriteOscillators.includes(osc.id);
-                    return (
-                      <div
-                        key={osc.id}
-                        className={`flex items-center justify-between rounded-lg px-2 py-1.5 text-xs transition ${
-                          isOn
-                            ? "bg-brand/15 font-semibold text-brand-text"
-                            : "text-ink-secondary hover:bg-surface-muted hover:text-ink"
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => onToggleOscillator(osc.id)}
-                          className="flex flex-1 items-center gap-2 text-left"
-                        >
-                          <span
-                            className={`inline-block h-2 w-2 rounded-full ${
-                              isOn ? "bg-brand" : "bg-subtle"
-                            }`}
-                          />
-                          <span>{osc.label}</span>
-                        </button>
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOpen(false);
-                              onOpenSettings(osc.id);
-                            }}
-                            title={`Edit ${osc.label} settings`}
-                            className="px-1 text-xs text-ink-muted hover:text-ink"
-                          >
-                            ⚙
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onToggleFavoriteOscillator(osc.id)}
-                            title={
-                              starred
-                                ? "Remove from Favorites Bar"
-                                : "Pin to Favorites Bar"
-                            }
-                            className={`text-sm leading-none transition ${
-                              starred
-                                ? "text-brand"
-                                : "text-ink-muted hover:text-brand"
-                            }`}
-                          >
-                            {starred ? "★" : "☆"}
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
+              ))
             )}
           </div>
         </div>
@@ -532,7 +685,7 @@ export function TemplatesDropdown({
 
       {open && (
         <div
-          className={`absolute ${alignRight ? "right-0" : "left-0"} top-full z-50 mt-1.5 w-64 rounded-xl border border-subtle bg-surface p-2 shadow-xl`}
+          className={`fixed inset-x-3 top-[60px] z-[70] max-h-[75vh] overflow-y-auto rounded-xl border border-subtle bg-surface p-2 shadow-2xl lg:absolute lg:inset-x-auto ${alignRight ? "lg:right-0" : "lg:left-0"} lg:top-full lg:z-50 lg:mt-1.5 lg:w-64 lg:shadow-xl`}
         >
           <div className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
             Save Current Setup
@@ -645,7 +798,7 @@ export function LayoutDropdown({ value, onSelect }: LayoutDropdownProps) {
 
       {open && (
         <div
-          className={`absolute ${alignRight ? "right-0" : "left-0"} top-full z-50 mt-1.5 w-44 rounded-xl border border-subtle bg-surface p-1.5 shadow-xl`}
+          className={`fixed inset-x-3 top-[60px] z-[70] max-h-[75vh] overflow-y-auto rounded-xl border border-subtle bg-surface p-1.5 shadow-2xl lg:absolute lg:inset-x-auto ${alignRight ? "lg:right-0" : "lg:left-0"} lg:top-full lg:z-50 lg:mt-1.5 lg:w-44 lg:shadow-xl`}
         >
           <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
             Chart Layout

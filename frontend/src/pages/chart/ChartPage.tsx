@@ -1,38 +1,66 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 
-import { AppShell } from "../components/AppShell";
-import { ChartCanvasSkeleton } from "../components/LoadingSkeletons";
+import { AppShell } from "../../components/AppShell";
+import { ChartCanvasSkeleton } from "../../components/LoadingSkeletons";
 import {
   ChartTypeDropdown,
-  DrawingToolsDropdown,
   IndicatorsDropdown,
-  LayoutDropdown,
-  TemplatesDropdown,
   TimeframesDropdown,
-} from "../components/Chart/ChartMenus";
-import {
-  ChartSettingsModal,
-  type SettingsSection,
-} from "../components/Chart/ChartSettingsModal";
+} from "../../components/Chart/ChartMenus";
+import type { SettingsSection } from "../../components/Chart/ChartSettingsModal";
 import {
   ChartContextMenu,
   type ChartContextMenuState,
   GoToDateModal,
   ObjectTreeDrawer,
   ShortcutsModal,
-} from "../components/Chart/ChartToolsModals";
-import type { ChartDrawing } from "../components/Chart/DrawingOverlay";
-import { DrawingSettingsModal } from "../components/Chart/DrawingSettingsModal";
-import { DrawingStyleBar } from "../components/Chart/DrawingStyleBar";
-import { ChartMarketIntelDock } from "../components/Chart/ChartMarketIntelDock";
-import { PredictionPanel } from "../components/Chart/PredictionPanel";
-import { SignalsDrawer } from "../components/Chart/SignalsDrawer";
-import { SymbolSearchModal } from "../components/Chart/SymbolSearchModal";
+} from "../../components/Chart/ChartToolsModals";
+import type { ChartDrawing } from "./drawing/DrawingOverlay";
+import {
+  ChartDrawingToolbar,
+  type DrawingToolbarDock,
+} from "../../components/Chart/ChartDrawingToolbar";
+import { DrawingStyleBar } from "../../components/Chart/DrawingStyleBar";
+import { ChartMarketIntelDock } from "../../components/Chart/ChartMarketIntelDock";
+
+const ChartSettingsModal = lazy(() =>
+  import("../../components/Chart/ChartSettingsModal").then((m) => ({
+    default: m.ChartSettingsModal,
+  }))
+);
+const DrawingSettingsModal = lazy(() =>
+  import("../../components/Chart/DrawingSettingsModal").then((m) => ({
+    default: m.DrawingSettingsModal,
+  }))
+);
+const PredictionPanel = lazy(() =>
+  import("../../features/ai-prediction/panel/PredictionPanel").then((m) => ({
+    default: m.PredictionPanel,
+  }))
+);
+const SignalsDrawer = lazy(() =>
+  import("../../components/Chart/SignalsDrawer").then((m) => ({
+    default: m.SignalsDrawer,
+  }))
+);
+const SymbolSearchModal = lazy(() =>
+  import("../../components/Chart/SymbolSearchModal").then((m) => ({
+    default: m.SymbolSearchModal,
+  }))
+);
 import {
   type CompareSeriesData,
   TradingChart,
-} from "../components/Chart/TradingChart";
+} from "./TradingChart/TradingChart";
 import {
   DEFAULT_CHART_APPEARANCE,
   DEFAULT_DRAWING_STYLE,
@@ -44,17 +72,18 @@ import {
   type DrawingStyle,
   type DrawingTool,
   type IndicatorSettings,
+  type PerToolDrawingStyles,
   type PriceScaleModeKey,
   getDrawingToolMeta,
-} from "../components/Chart/chartConstants";
+} from "../../components/Chart/chartConstants";
 import {
   OSCILLATOR_INDICATORS,
   OVERLAY_INDICATORS,
   type OhlcvCandle,
   type OscillatorIndicatorId,
   type OverlayIndicatorId,
-} from "../components/Chart/indicators";
-import { useAuth } from "../context/AuthContext";
+} from "../../components/Chart/indicators";
+import { useAuth } from "../../context/AuthContext";
 import {
   type ChatMessageDto,
   type MarketCategory,
@@ -73,72 +102,37 @@ import {
   fetchMtfAlignment,
   fetchPredictionChatHistory,
   fetchUserPredictions,
+  fetchUserPreferences,
   fetchWatchlist,
   removeWatchlistSymbol,
+  saveUserPreferences,
   sendPredictionChat,
   sendSavedPredictionChat,
   updateUserPreferences,
-} from "../lib/api";
+} from "../../lib/api";
 import {
   buildCandleCacheKey,
   getCachedCandles,
   mergeCandles,
   saveCachedCandles,
-} from "../lib/candleCache";
+} from "../../lib/candleCache";
 import {
   type LiveCandleTick,
   type WsConnectionStatus,
   subscribeToLiveCandles,
-} from "../lib/exchangeWs";
+} from "../../lib/exchangeWs";
 
-const VALID_MARKETS = new Set<MarketCategory>([
-  "spot",
-  "futures",
-  "margin",
-  "stocks",
-  "indices",
-  "forex",
-  "commodities",
-  "etfs",
-  "bonds",
-]);
 
-const DEFAULT_FAV_TIMEFRAMES = ["5m", "15m", "1h", "4h", "1d"];
-const DEFAULT_FAV_TOOLS: DrawingTool[] = [
-  "trendline",
-  "horizontal",
-  "fibonacci",
-  "rectangle",
-  "long_position",
-];
-const DEFAULT_FAV_OVERLAYS: OverlayIndicatorId[] = ["ema", "bb", "vpvr", "volume"];
-const DEFAULT_FAV_OSCILLATORS: OscillatorIndicatorId[] = ["rsi", "macd"];
-
-function readStored<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return fallback;
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
-}
-
-function writeStored(key: string, value: unknown) {
-  try {
-    localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // ignore storage quota errors
-  }
-}
-
-function drawingsStorageKey(symbol: string, market: MarketCategory) {
-  return `candlemind_drawings_${market}_${symbol}`;
-}
-
-function isCryptoMarket(market: MarketCategory): boolean {
-  return market === "spot" || market === "futures" || market === "margin";
-}
+import {
+  DEFAULT_FAV_OSCILLATORS,
+  DEFAULT_FAV_OVERLAYS,
+  DEFAULT_FAV_TIMEFRAMES,
+  VALID_MARKETS,
+  drawingsStorageKey,
+  isCryptoMarket,
+  readStored,
+  writeStored,
+} from "./chartPageHelpers";
 
 export function ChartPage() {
   const { symbol: symbolParam } = useParams();
@@ -213,15 +207,15 @@ export function ChartPage() {
   const [resetSignal, setResetSignal] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
-  // Resizable frame heights (compact default on mobile, generous on desktop)
+  // Resizable frame heights (compact default on mobile, generous chart focus on desktop)
   const [mainHeight, setMainHeight] = useState<number>(() =>
     readStored(
       "candlemind_main_height",
-      typeof window !== "undefined" && window.innerWidth < 640 ? 360 : 500
+      typeof window !== "undefined" && window.innerWidth < 640 ? 380 : 560
     )
   );
   const [subHeights, setSubHeights] = useState<Record<string, number>>(() =>
-    readStored("candlemind_sub_heights", { rsi: 150, macd: 150 })
+    readStored("candlemind_sub_heights", { rsi: 115, macd: 115 })
   );
 
   // Indicators (multi-overlay AND multi-oscillator)
@@ -249,6 +243,12 @@ export function ChartPage() {
       ...readStored<Partial<DrawingStyle>>("candlemind_drawing_style", {}),
     })
   );
+  const [perToolDrawingStyles, setPerToolDrawingStyles] =
+    useState<PerToolDrawingStyles>(() =>
+      readStored<PerToolDrawingStyles>("candlemind_per_tool_drawing_styles", {})
+    );
+  const cloudSyncTimerRef = useRef<number | null>(null);
+  const cloudHydratedRef = useRef(false);
   const [appearance, setAppearance] = useState<ChartAppearance>(() => ({
     ...DEFAULT_CHART_APPEARANCE,
     ...readStored<Partial<ChartAppearance>>("candlemind_chart_appearance", {}),
@@ -375,14 +375,80 @@ export function ChartPage() {
   );
   const [hideDrawings, setHideDrawings] = useState(false);
   const [lockDrawings, setLockDrawings] = useState(false);
+  const [showDrawingToolbar, setShowDrawingToolbar] = useState<boolean>(() => {
+    try {
+      const stored = window.localStorage.getItem(
+        "candlemind_show_drawing_toolbar_v1"
+      );
+      if (stored !== null) return stored === "1";
+      return window.innerWidth >= 768;
+    } catch {
+      return true;
+    }
+  });
+  const toggleDrawingToolbar = useCallback((next?: boolean) => {
+    setShowDrawingToolbar((prev) => {
+      const value = typeof next === "boolean" ? next : !prev;
+      try {
+        window.localStorage.setItem(
+          "candlemind_show_drawing_toolbar_v1",
+          value ? "1" : "0"
+        );
+      } catch {
+        // ignore storage errors
+      }
+      return value;
+    });
+  }, []);
+  const [drawingToolbarDock, setDrawingToolbarDock] =
+    useState<DrawingToolbarDock>(() => {
+      try {
+        const stored = window.localStorage.getItem(
+          "candlemind_drawing_toolbar_dock_v1"
+        );
+        if (
+          stored === "left" ||
+          stored === "top" ||
+          stored === "right" ||
+          stored === "bottom"
+        ) {
+          return stored;
+        }
+        return "left";
+      } catch {
+        return "left";
+      }
+    });
+  const [sidebarMode, setSidebarMode] = useState<"tools" | "nav">("tools");
+  const handleChangeToolbarDock = useCallback((nextDock: DrawingToolbarDock) => {
+    setDrawingToolbarDock(nextDock);
+    setShowDrawingToolbar(true);
+    try {
+      window.localStorage.setItem(
+        "candlemind_drawing_toolbar_dock_v1",
+        nextDock
+      );
+      window.localStorage.setItem("candlemind_show_drawing_toolbar_v1", "1");
+    } catch {
+      // ignore storage errors
+    }
+    if (nextDock === "left") {
+      setSidebarMode("tools");
+    }
+  }, []);
+  const handleToggleToolPanelButton = useCallback(() => {
+    if (drawingToolbarDock === "left" && sidebarMode === "nav") {
+      setSidebarMode("tools");
+      toggleDrawingToolbar(true);
+      return;
+    }
+    toggleDrawingToolbar();
+  }, [drawingToolbarDock, sidebarMode, toggleDrawingToolbar]);
   const [pinnedSymbols, setPinnedSymbols] = useState<string[]>([]);
 
   // Starred Favorites
   const [favTimeframes, setFavTimeframes] = useState<string[]>(() =>
     readStored("candlemind_fav_timeframes", DEFAULT_FAV_TIMEFRAMES)
-  );
-  const [favTools, setFavTools] = useState<DrawingTool[]>(() =>
-    readStored("candlemind_fav_tools", DEFAULT_FAV_TOOLS)
   );
   const [favOverlays, setFavOverlays] = useState<OverlayIndicatorId[]>(() =>
     readStored("candlemind_fav_indicators", DEFAULT_FAV_OVERLAYS)
@@ -426,19 +492,19 @@ export function ChartPage() {
       const avail = Math.max(360, vh - topOffset - bottomReserve);
       const oscCount = activeOscillators.length;
       const mainChrome = 18;
-      const subChrome = 50;
+      const subChrome = 42;
 
       if (oscCount === 0) {
         const nextMain = Math.max(320, Math.round(avail - mainChrome));
         setMainHeight(nextMain);
         if (persist) writeStored("candlemind_main_height", nextMain);
       } else {
-        const usable = Math.max(300, avail - mainChrome - oscCount * subChrome);
+        const usable = Math.max(320, avail - mainChrome - oscCount * subChrome);
         const subH = Math.max(
-          110,
-          Math.min(220, Math.floor((usable * 0.28) / oscCount))
+          92,
+          Math.min(135, Math.floor((usable * 0.18) / oscCount))
         );
-        const mainH = Math.max(260, Math.round(usable - subH * oscCount));
+        const mainH = Math.max(320, Math.round(usable - subH * oscCount));
         setMainHeight(mainH);
         if (persist) writeStored("candlemind_main_height", mainH);
         setSubHeights((prev) => {
@@ -457,26 +523,136 @@ export function ChartPage() {
   }, [computeAutoFitHeights]);
 
   const handleResetHeights = useCallback(() => {
-    handleMainHeightChange(500);
+    handleMainHeightChange(560);
     const resetSubs: Record<string, number> = {};
-    for (const osc of OSCILLATOR_INDICATORS) resetSubs[osc.id] = 150;
+    for (const osc of OSCILLATOR_INDICATORS) resetSubs[osc.id] = 115;
     setSubHeights(resetSubs);
     writeStored("candlemind_sub_heights", resetSubs);
   }, [handleMainHeightChange]);
 
+  const scheduleCloudSettingsSync = useCallback(
+    (payload: {
+      indicatorSettings: IndicatorSettings;
+      defaultDrawingStyle: DrawingStyle;
+      perToolDrawingStyles: PerToolDrawingStyles;
+      appearance: ChartAppearance;
+    }) => {
+      if (!accessToken) return;
+      if (cloudSyncTimerRef.current !== null) {
+        window.clearTimeout(cloudSyncTimerRef.current);
+      }
+      cloudSyncTimerRef.current = window.setTimeout(() => {
+        cloudSyncTimerRef.current = null;
+        void saveUserPreferences(accessToken, {
+          dashboard_config: {
+            chart_settings: payload,
+          },
+        }).catch(() => {});
+      }, 600);
+    },
+    [accessToken]
+  );
+
+  // Hydrate saved chart_settings from existing user_preferences table on sign-in
+  useEffect(() => {
+    if (!accessToken) {
+      cloudHydratedRef.current = false;
+      return;
+    }
+    if (cloudHydratedRef.current) return;
+    cloudHydratedRef.current = true;
+    let cancelled = false;
+    fetchUserPreferences(accessToken)
+      .then((res) => {
+        if (cancelled) return;
+        const saved = res.preferences.dashboard_config?.chart_settings as
+          | {
+              indicatorSettings?: Partial<IndicatorSettings>;
+              defaultDrawingStyle?: Partial<DrawingStyle>;
+              perToolDrawingStyles?: PerToolDrawingStyles;
+              appearance?: Partial<ChartAppearance>;
+            }
+          | undefined;
+        if (saved?.indicatorSettings) {
+          const merged = {
+            ...DEFAULT_INDICATOR_SETTINGS,
+            ...saved.indicatorSettings,
+          };
+          setIndicatorSettings(merged);
+          writeStored("candlemind_indicator_settings", merged);
+        }
+        if (saved?.defaultDrawingStyle) {
+          const merged = {
+            ...DEFAULT_DRAWING_STYLE,
+            ...saved.defaultDrawingStyle,
+          };
+          setDefaultDrawingStyle(merged);
+          writeStored("candlemind_drawing_style", merged);
+        }
+        if (saved?.perToolDrawingStyles) {
+          setPerToolDrawingStyles(saved.perToolDrawingStyles);
+          writeStored(
+            "candlemind_per_tool_drawing_styles",
+            saved.perToolDrawingStyles
+          );
+        }
+        if (saved?.appearance) {
+          const merged = {
+            ...DEFAULT_CHART_APPEARANCE,
+            ...saved.appearance,
+          };
+          setAppearance(merged);
+          writeStored("candlemind_chart_appearance", merged);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [accessToken]);
+
   const handleUpdateIndicatorSettings = (next: IndicatorSettings) => {
     setIndicatorSettings(next);
     writeStored("candlemind_indicator_settings", next);
+    scheduleCloudSettingsSync({
+      indicatorSettings: next,
+      defaultDrawingStyle,
+      perToolDrawingStyles,
+      appearance,
+    });
   };
 
   const handleUpdateDefaultDrawingStyle = (next: DrawingStyle) => {
     setDefaultDrawingStyle(next);
     writeStored("candlemind_drawing_style", next);
+    scheduleCloudSettingsSync({
+      indicatorSettings,
+      defaultDrawingStyle: next,
+      perToolDrawingStyles,
+      appearance,
+    });
+  };
+
+  const handleUpdatePerToolStyles = (next: PerToolDrawingStyles) => {
+    setPerToolDrawingStyles(next);
+    writeStored("candlemind_per_tool_drawing_styles", next);
+    scheduleCloudSettingsSync({
+      indicatorSettings,
+      defaultDrawingStyle,
+      perToolDrawingStyles: next,
+      appearance,
+    });
   };
 
   const handleUpdateAppearance = (next: ChartAppearance) => {
     setAppearance(next);
     writeStored("candlemind_chart_appearance", next);
+    scheduleCloudSettingsSync({
+      indicatorSettings,
+      defaultDrawingStyle,
+      perToolDrawingStyles,
+      appearance: next,
+    });
   };
 
   // Load backend Technical Signals & MTF Alignment when Signals Drawer is open
@@ -1020,16 +1196,6 @@ export function ChartPage() {
     });
   }
 
-  function toggleFavoriteTool(tool: DrawingTool) {
-    setFavTools((prev) => {
-      const next = prev.includes(tool)
-        ? prev.filter((t) => t !== tool)
-        : [...prev, tool];
-      writeStored("candlemind_fav_tools", next);
-      return next;
-    });
-  }
-
   function toggleFavoriteOverlay(id: OverlayIndicatorId) {
     setFavOverlays((prev) => {
       const next = prev.includes(id)
@@ -1211,393 +1377,677 @@ export function ChartPage() {
     [drawings, editingDrawingId]
   );
 
+  const [chartMoreOpen, setChartMoreOpen] = useState(false);
+  const [newTemplateName, setNewTemplateName] = useState("");
+  const chartMoreRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!chartMoreOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (
+        chartMoreRef.current &&
+        !chartMoreRef.current.contains(e.target as Node)
+      ) {
+        setChartMoreOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setChartMoreOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [chartMoreOpen]);
+
   const activeToolMeta = getDrawingToolMeta(activeTool);
 
+  const toolbarVisible =
+    showDrawingToolbar &&
+    (drawingToolbarDock !== "left" || sidebarMode === "tools");
+
+  const renderDrawingToolbar = (
+    dockOverride: DrawingToolbarDock,
+    inMainSidebar: boolean
+  ) => (
+    <ChartDrawingToolbar
+      activeTool={activeTool}
+      onSelectTool={(tool) => {
+        setActiveTool(tool);
+        if (tool !== "cursor") setChartMode("manual");
+      }}
+      magnetMode={magnetMode}
+      onToggleMagnet={() => setMagnetMode((v) => !v)}
+      drawingsLocked={lockDrawings}
+      onToggleLock={() => setLockDrawings((v) => !v)}
+      drawingsHidden={hideDrawings}
+      onToggleHidden={() => setHideDrawings((v) => !v)}
+      onClearAll={() => {
+        if (drawings.length > 0) saveDrawings([]);
+      }}
+      onHidePanel={() => {
+        if (inMainSidebar) {
+          setSidebarMode("nav");
+        } else {
+          toggleDrawingToolbar(false);
+        }
+      }}
+      autoFibActive={activeOverlays.includes("fibonacci")}
+      onToggleAutoFib={() => toggleOverlay("fibonacci")}
+      drawingCount={drawings.length}
+      dock={dockOverride}
+      onChangeDock={handleChangeToolbarDock}
+      inMainSidebar={inMainSidebar}
+      onBackToSidebar={
+        inMainSidebar ? () => setSidebarMode("nav") : undefined
+      }
+      canUndo={undoStack.length > 0 && !lockDrawings}
+      canRedo={redoStack.length > 0 && !lockDrawings}
+      onUndo={handleUndo}
+      onRedo={handleRedo}
+    />
+  );
+
+  const leftSidebarOverride =
+    toolbarVisible && drawingToolbarDock === "left"
+      ? renderDrawingToolbar("left", true)
+      : undefined;
+
+  const chartHeaderContent = (
+    <>
+      {/* ─── Mobile Unified Single Top Bar (< lg) ─── */}
+      <div className="flex w-full items-center justify-between gap-1.5 lg:hidden">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setSearchModalMode("primary")}
+            className="inline-flex min-w-0 items-center gap-1 rounded-lg border border-subtle bg-surface-muted px-2 py-1 text-xs font-bold text-ink"
+          >
+            <span className="truncate max-w-[130px] sm:max-w-[180px]">
+              {activeSymbol}
+            </span>
+            <span className="hidden rounded bg-brand/15 px-1 py-0.5 text-[9px] font-bold uppercase text-brand-text sm:inline">
+              {activeMarket}
+            </span>
+          </button>
+
+          {livePrice !== null && (
+            <span className="hidden items-center gap-1 rounded-lg border border-subtle bg-surface-muted/70 px-1.5 py-1 font-mono text-[11px] font-bold text-ink sm:inline-flex">
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  replayActive
+                    ? "bg-purple-400"
+                    : !isCryptoMarket(activeMarket)
+                      ? "bg-sky-400"
+                      : wsStatus === "connected"
+                        ? "bg-emerald-500"
+                        : "bg-amber-400"
+                }`}
+              />
+              {livePrice.toLocaleString(undefined, {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: livePrice < 1 ? 4 : 2,
+              })}
+            </span>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1">
+          <TimeframesDropdown
+            value={timeframe}
+            favorites={favTimeframes}
+            onSelect={setTimeframe}
+            onToggleFavorite={toggleFavoriteTimeframe}
+          />
+          <IndicatorsDropdown
+            compactOnMobile
+            activeOverlays={activeOverlays}
+            activeOscillators={activeOscillators}
+            favoriteOverlays={favOverlays}
+            favoriteOscillators={favOscillators}
+            onToggleOverlay={toggleOverlay}
+            onToggleOscillator={toggleOscillator}
+            onToggleFavoriteOverlay={toggleFavoriteOverlay}
+            onToggleFavoriteOscillator={toggleFavoriteOscillator}
+            onOpenSettings={(focusId) => {
+              setFocusIndicator(focusId ?? null);
+              setSettingsInitialTab("indicators");
+              setSettingsModalOpen(true);
+            }}
+          />
+          <button
+            type="button"
+            onClick={() => setMobileMoreOpen(true)}
+            aria-label="More chart tools"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-subtle bg-surface-muted/80 text-sm font-bold text-ink"
+          >
+            ⋯
+          </button>
+        </div>
+      </div>
+
+      {/* ─── Desktop Unified Single Top Bar (lg+) ─── */}
+      <div className="hidden w-full items-center justify-between gap-2 lg:flex">
+        {/* Left/Center Primary Controls + Starred Tabs */}
+        <div className="flex min-w-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setSearchModalMode("primary")}
+            title="Search all 9 market categories (shortcut: /)"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-subtle bg-surface-muted px-2.5 py-1 text-xs font-bold text-ink transition hover:border-brand/60"
+          >
+            <svg
+              className="h-3.5 w-3.5 text-ink-muted"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+            >
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-3.5-3.5" />
+            </svg>
+            <span>{activeSymbol}</span>
+            <span className="rounded bg-brand/15 px-1 py-0.5 text-[9px] font-bold uppercase text-brand-text">
+              {activeMarket}
+            </span>
+            <span className="text-[10px] text-ink-muted">▾</span>
+          </button>
+
+          {livePrice !== null && (
+            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-subtle bg-surface-muted/70 px-2 py-1 font-mono text-xs font-bold text-ink">
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  replayActive
+                    ? "bg-purple-400"
+                    : !isCryptoMarket(activeMarket)
+                      ? "bg-sky-400"
+                      : wsStatus === "connected"
+                        ? "bg-emerald-500"
+                        : wsStatus === "connecting"
+                          ? "bg-amber-400"
+                          : "bg-rose-500"
+                }`}
+              />
+              {livePrice.toLocaleString(undefined, {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: livePrice < 1 ? 5 : 2,
+              })}
+            </span>
+          )}
+
+          <div className="mx-0.5 h-5 w-px shrink-0 bg-subtle" />
+
+          {/* Starred Timeframe Tabs + Timeframe Dropdown */}
+          <div className="flex shrink-0 items-center gap-0.5">
+            {favTimeframes.map((tf) => (
+              <button
+                key={tf}
+                type="button"
+                onClick={() => setTimeframe(tf)}
+                className={`rounded-md px-1.5 py-1 text-xs font-semibold transition ${
+                  timeframe === tf
+                    ? "border border-brand/50 bg-brand/15 text-brand-text"
+                    : "text-ink-secondary hover:bg-surface-muted hover:text-ink"
+                }`}
+              >
+                {tf}
+              </button>
+            ))}
+            <TimeframesDropdown
+              value={timeframe}
+              favorites={favTimeframes}
+              onSelect={setTimeframe}
+              onToggleFavorite={toggleFavoriteTimeframe}
+            />
+          </div>
+
+          <ChartTypeDropdown value={chartType} onSelect={setChartType} />
+
+          {/* Starred Indicator Tabs (xl+) + Indicators Dropdown */}
+          <div className="hidden items-center gap-1 xl:flex">
+            {favOverlays.map((indId) => {
+              const meta = OVERLAY_INDICATORS.find((o) => o.id === indId);
+              if (!meta) return null;
+              const isOn = activeOverlays.includes(indId);
+              return (
+                <button
+                  key={indId}
+                  type="button"
+                  title={`Toggle ${meta.label}`}
+                  onClick={() => toggleOverlay(indId)}
+                  className={`shrink-0 rounded-lg border px-2 py-1 text-xs font-semibold transition ${
+                    isOn
+                      ? "border-brand bg-brand/15 text-brand-text"
+                      : "border-subtle bg-surface-muted/40 text-ink-secondary hover:border-brand/40 hover:text-ink"
+                  }`}
+                >
+                  {meta.short}
+                </button>
+              );
+            })}
+            {favOscillators.map((oscId) => {
+              const meta = OSCILLATOR_INDICATORS.find((o) => o.id === oscId);
+              if (!meta) return null;
+              const isOn = activeOscillators.includes(oscId);
+              return (
+                <button
+                  key={oscId}
+                  type="button"
+                  title={`Toggle ${meta.label} pane`}
+                  onClick={() => toggleOscillator(oscId)}
+                  className={`shrink-0 rounded-lg border px-2 py-1 text-xs font-semibold transition ${
+                    isOn
+                      ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-500"
+                      : "border-subtle bg-surface-muted/40 text-ink-secondary hover:border-brand/40 hover:text-ink"
+                  }`}
+                >
+                  {meta.short}
+                </button>
+              );
+            })}
+          </div>
+
+          <IndicatorsDropdown
+            compactOnMobile
+            activeOverlays={activeOverlays}
+            activeOscillators={activeOscillators}
+            favoriteOverlays={favOverlays}
+            favoriteOscillators={favOscillators}
+            onToggleOverlay={toggleOverlay}
+            onToggleOscillator={toggleOscillator}
+            onToggleFavoriteOverlay={toggleFavoriteOverlay}
+            onToggleFavoriteOscillator={toggleFavoriteOscillator}
+            onOpenSettings={(focusId) => {
+              setFocusIndicator(focusId ?? null);
+              setSettingsInitialTab("indicators");
+              setSettingsModalOpen(true);
+            }}
+          />
+
+          <button
+            type="button"
+            onClick={() => {
+              setChartMode("manual");
+              setSignalsOpen((o) => !o);
+            }}
+            title="Open Technical Signals, Patterns, MTF & SMC Engine"
+            className={`shrink-0 rounded-lg border px-2 py-1 text-xs font-semibold transition ${
+              signalsOpen
+                ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-500"
+                : "border-subtle bg-surface-muted/70 text-ink-secondary hover:border-brand/50 hover:text-ink"
+            }`}
+          >
+            Signals
+          </button>
+        </div>
+
+        {/* Right Compact Controls: More Dropdown + Icon Actions */}
+        <div className="flex shrink-0 items-center gap-1">
+          <div ref={chartMoreRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setChartMoreOpen((o) => !o)}
+              aria-expanded={chartMoreOpen}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                chartMoreOpen || replayActive || compareData || objectTreeOpen
+                  ? "border-brand/60 bg-brand/15 text-brand-text"
+                  : "border-subtle bg-surface-muted/70 text-ink-secondary hover:border-brand/50 hover:text-ink"
+              }`}
+            >
+              <span>More</span>
+              <span className="text-[10px]">▾</span>
+            </button>
+
+            {chartMoreOpen && (
+              <div className="absolute right-0 top-full z-[70] mt-1.5 w-72 max-h-[80vh] overflow-y-auto rounded-xl border border-subtle bg-surface p-2.5 text-xs shadow-2xl">
+                <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                  Tools &amp; Views
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setChartMoreOpen(false);
+                      setSearchModalMode("compare");
+                    }}
+                    className={`rounded-lg border px-2 py-1.5 text-left font-semibold transition ${
+                      compareData
+                        ? "border-sky-500/60 bg-sky-500/15 text-sky-400"
+                        : "border-subtle bg-surface-muted/60 text-ink-secondary hover:text-ink"
+                    }`}
+                  >
+                    + Compare
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setChartMoreOpen(false);
+                      if (!replayActive) {
+                        setReplayIndex(
+                          Math.max(20, Math.floor(candles.length * 0.5))
+                        );
+                        setReplayPlaying(false);
+                        setReplayActive(true);
+                      } else {
+                        setReplayPlaying(false);
+                        setReplayActive(false);
+                      }
+                    }}
+                    className={`rounded-lg border px-2 py-1.5 text-left font-semibold transition ${
+                      replayActive
+                        ? "border-purple-500/60 bg-purple-500/15 text-purple-400"
+                        : "border-subtle bg-surface-muted/60 text-ink-secondary hover:text-ink"
+                    }`}
+                  >
+                    Bar Replay
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setChartMoreOpen(false);
+                      setObjectTreeOpen((o) => !o);
+                    }}
+                    className={`rounded-lg border px-2 py-1.5 text-left font-semibold transition ${
+                      objectTreeOpen
+                        ? "border-brand/60 bg-brand/15 text-brand-text"
+                        : "border-subtle bg-surface-muted/60 text-ink-secondary hover:text-ink"
+                    }`}
+                  >
+                    Layers
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setChartMoreOpen(false);
+                      setGoToDateOpen(true);
+                    }}
+                    className="rounded-lg border border-subtle bg-surface-muted/60 px-2 py-1.5 text-left font-semibold text-ink-secondary hover:text-ink"
+                  >
+                    Go to Date
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setChartMoreOpen(false);
+                      handleFitHeightsToScreen();
+                    }}
+                    className="rounded-lg border border-subtle bg-surface-muted/60 px-2 py-1.5 text-left font-semibold text-ink-secondary hover:text-ink"
+                  >
+                    Fit Heights
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setChartMoreOpen(false);
+                      handleToggleToolPanelButton();
+                    }}
+                    className={`rounded-lg border px-2 py-1.5 text-left font-semibold transition ${
+                      toolbarVisible
+                        ? "border-brand/50 bg-brand/15 text-brand-text"
+                        : "border-subtle bg-surface-muted/60 text-ink-secondary hover:text-ink"
+                    }`}
+                  >
+                    {toolbarVisible ? "Hide Tools" : "Show Tools"}
+                  </button>
+                </div>
+
+                {/* Layout Selector */}
+                <div className="mt-3 border-t border-subtle pt-2.5">
+                  <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                    Layout
+                  </div>
+                  <div className="grid grid-cols-4 gap-1">
+                    {(
+                      [
+                        { id: "single", label: "1" },
+                        { id: "split_h", label: "Split H" },
+                        { id: "split_v", label: "Split V" },
+                        { id: "grid_4", label: "4 Grid" },
+                      ] as { id: ChartLayoutMode; label: string }[]
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setLayoutMode(opt.id);
+                          setChartMoreOpen(false);
+                        }}
+                        className={`rounded-md border py-1 text-[11px] font-semibold transition ${
+                          layoutMode === opt.id
+                            ? "border-brand bg-brand/15 text-brand-text"
+                            : "border-subtle bg-surface-muted/50 text-ink-secondary hover:text-ink"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Scale Controls */}
+                <div className="mt-3 border-t border-subtle pt-2.5">
+                  <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                    Scale
+                  </div>
+                  <div className="grid grid-cols-4 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setAutoScale((a) => !a)}
+                      className={`rounded-md border py-1 text-[11px] font-semibold transition ${
+                        autoScale
+                          ? "border-brand bg-brand/15 text-brand-text"
+                          : "border-subtle bg-surface-muted/50 text-ink-secondary hover:text-ink"
+                      }`}
+                    >
+                      Auto
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setScaleMode((m) => (m === "log" ? "normal" : "log"))
+                      }
+                      className={`rounded-md border py-1 text-[11px] font-semibold transition ${
+                        scaleMode === "log"
+                          ? "border-brand bg-brand/15 text-brand-text"
+                          : "border-subtle bg-surface-muted/50 text-ink-secondary hover:text-ink"
+                      }`}
+                    >
+                      Log
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setScaleMode((m) =>
+                          m === "percent" ? "normal" : "percent"
+                        )
+                      }
+                      className={`rounded-md border py-1 text-[11px] font-semibold transition ${
+                        scaleMode === "percent"
+                          ? "border-brand bg-brand/15 text-brand-text"
+                          : "border-subtle bg-surface-muted/50 text-ink-secondary hover:text-ink"
+                      }`}
+                    >
+                      %
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAutoScale(true);
+                        setResetSignal((n) => n + 1);
+                      }}
+                      className="rounded-md border border-subtle bg-surface-muted/50 py-1 text-[11px] font-semibold text-ink-secondary hover:text-ink"
+                    >
+                      Reset
+                    </button>
+                  </div>
+                </div>
+
+                {/* Templates */}
+                <div className="mt-3 border-t border-subtle pt-2.5">
+                  <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                    Templates
+                  </div>
+                  <div className="flex gap-1">
+                    <input
+                      type="text"
+                      value={newTemplateName}
+                      onChange={(e) => setNewTemplateName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && newTemplateName.trim()) {
+                          handleSaveTemplate(newTemplateName.trim());
+                          setNewTemplateName("");
+                        }
+                      }}
+                      placeholder="Template name..."
+                      className="min-w-0 flex-1 rounded-md border border-subtle bg-surface-muted/60 px-2 py-1 text-[11px] text-ink focus:border-brand focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      disabled={!newTemplateName.trim()}
+                      onClick={() => {
+                        if (newTemplateName.trim()) {
+                          handleSaveTemplate(newTemplateName.trim());
+                          setNewTemplateName("");
+                        }
+                      }}
+                      className="rounded-md bg-brand px-2.5 py-1 text-[11px] font-semibold text-canvas disabled:opacity-40"
+                    >
+                      Save
+                    </button>
+                  </div>
+                  {templates.length > 0 && (
+                    <div className="mt-1.5 max-h-32 space-y-1 overflow-y-auto">
+                      {templates.map((tpl) => (
+                        <div
+                          key={tpl.id}
+                          className="flex items-center justify-between gap-1 rounded-md border border-subtle/70 bg-surface-muted/40 px-2 py-1"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleApplyTemplate(tpl);
+                              setChartMoreOpen(false);
+                            }}
+                            className="min-w-0 flex-1 truncate text-left text-[11px] font-medium text-ink hover:text-brand-text"
+                          >
+                            {tpl.name}
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Delete ${tpl.name}`}
+                            onClick={() => handleDeleteTemplate(tpl.id)}
+                            className="text-[11px] text-ink-muted hover:text-rose-400"
+                          >
+                            ×
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setFocusIndicator(null);
+              setSettingsInitialTab("symbol");
+              setSettingsModalOpen(true);
+            }}
+            title="Chart, Indicator & Drawing Settings"
+            aria-label="Chart settings"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-subtle bg-surface-muted/70 text-ink-secondary transition hover:border-brand/50 hover:text-ink"
+          >
+            <svg
+              className="h-4 w-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleSnapshot}
+            title="Download PNG Snapshot"
+            aria-label="Download PNG Snapshot"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-subtle bg-surface-muted/70 text-ink-secondary transition hover:border-brand/50 hover:text-ink"
+          >
+            <svg
+              className="h-4 w-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+              <circle cx="12" cy="13" r="4" />
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleToggleFullscreen}
+            title={isFullscreen ? "Exit Fullscreen" : "Fullscreen Chart"}
+            aria-label={isFullscreen ? "Exit Fullscreen" : "Fullscreen Chart"}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-subtle bg-surface-muted/70 text-ink-secondary transition hover:border-brand/50 hover:text-ink"
+          >
+            <svg
+              className="h-4 w-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              {isFullscreen ? (
+                <>
+                  <path d="M8 3v3a2 2 0 0 1-2 2H3" />
+                  <path d="M21 8h-3a2 2 0 0 1-2-2V3" />
+                  <path d="M3 16h3a2 2 0 0 1 2 2v3" />
+                  <path d="M16 21v-3a2 2 0 0 1 2-2h3" />
+                </>
+              ) : (
+                <>
+                  <path d="M15 3h6v6" />
+                  <path d="M9 21H3v-6" />
+                  <path d="M21 3l-7 7" />
+                  <path d="M3 21l7-7" />
+                </>
+              )}
+            </svg>
+          </button>
+        </div>
+      </div>
+    </>
+  );
+
   return (
-    <AppShell title={`Chart · ${activeSymbol}`} fullWidth>
+    <AppShell
+      title={`Chart · ${activeSymbol}`}
+      fullWidth
+      compactLogo
+      headerContent={chartHeaderContent}
+      leftSidebarOverride={leftSidebarOverride}
+    >
       <div
         ref={chartWorkspaceRef}
         className={`flex flex-col gap-2 ${
           isFullscreen ? "h-screen overflow-y-auto bg-canvas p-3" : ""
         }`}
       >
-        {/* ─── Modern Compact Mobile Toolbar (< lg: 2 clean rows + More Bottom Sheet) ─── */}
-        <div className="flex flex-col gap-2 rounded-xl border border-subtle bg-surface p-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] lg:hidden dark:shadow-none">
-          {/* Mobile Row 1: Symbol + Live Price + Watchlist + More */}
-          <div className="flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => setSearchModalMode("primary")}
-              className="inline-flex min-w-0 items-center gap-1.5 rounded-lg border border-subtle bg-surface-muted px-2.5 py-1.5 text-xs font-bold text-ink"
-            >
-              <svg
-                className="h-3.5 w-3.5 shrink-0 text-ink-muted"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-              >
-                <circle cx="11" cy="11" r="7" />
-                <path d="m20 20-3.5-3.5" />
-              </svg>
-              <span className="truncate">{activeSymbol}</span>
-              <span className="rounded bg-brand/15 px-1 py-0.5 text-[9px] font-bold uppercase text-brand-text">
-                {activeMarket}
-              </span>
-            </button>
-
-            <div className="flex shrink-0 items-center gap-1.5">
-              {livePrice !== null && (
-                <span className="inline-flex items-center gap-1 rounded-lg border border-subtle bg-surface-muted/70 px-2 py-1.5 font-mono text-xs font-bold text-ink">
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      replayActive
-                        ? "bg-purple-400"
-                        : !isCryptoMarket(activeMarket)
-                          ? "bg-sky-400"
-                          : wsStatus === "connected"
-                            ? "bg-emerald-500"
-                            : "bg-amber-400"
-                    }`}
-                  />
-                  {livePrice.toLocaleString(undefined, {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: livePrice < 1 ? 4 : 2,
-                  })}
-                </span>
-              )}
-              <button
-                type="button"
-                onClick={() => setMobileMoreOpen(true)}
-                aria-label="More chart tools"
-                className="rounded-lg border border-subtle bg-surface-muted/80 px-2.5 py-1.5 text-xs font-bold text-ink"
-              >
-                ⋯
-              </button>
-            </div>
-          </div>
-
-          {/* Mobile Row 2: Essential Dropdowns (Timeframe, Style, Tools, Indicators, Settings) */}
-          <div className="flex items-center justify-between gap-1.5">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <TimeframesDropdown
-                value={timeframe}
-                favorites={favTimeframes}
-                onSelect={setTimeframe}
-                onToggleFavorite={toggleFavoriteTimeframe}
-              />
-              <ChartTypeDropdown value={chartType} onSelect={setChartType} />
-              <DrawingToolsDropdown
-                activeTool={activeTool}
-                favorites={favTools}
-                onSelect={setActiveTool}
-                onToggleFavorite={toggleFavoriteTool}
-              />
-              <IndicatorsDropdown
-                activeOverlays={activeOverlays}
-                activeOscillators={activeOscillators}
-                favoriteOverlays={favOverlays}
-                favoriteOscillators={favOscillators}
-                onToggleOverlay={toggleOverlay}
-                onToggleOscillator={toggleOscillator}
-                onToggleFavoriteOverlay={toggleFavoriteOverlay}
-                onToggleFavoriteOscillator={toggleFavoriteOscillator}
-                onOpenSettings={(focusId) => {
-                  setFocusIndicator(focusId ?? null);
-                  setSettingsInitialTab("indicators");
-                  setSettingsModalOpen(true);
-                }}
-              />
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                setFocusIndicator(null);
-                setSettingsInitialTab("symbol");
-                setSettingsModalOpen(true);
-              }}
-              aria-label="Chart settings"
-              className="shrink-0 rounded-lg border border-subtle bg-surface-muted/70 px-2 py-1.5 text-xs text-ink-secondary"
-            >
-              ⚙
-            </button>
-          </div>
-        </div>
-
-        {/* ─── Top TradingView Free + Pro Desktop Toolbar (lg+) ─── */}
-        <div className="hidden flex-wrap items-center justify-between gap-2 rounded-xl border border-subtle bg-surface px-3 py-2 shadow-[0_1px_2px_rgba(15,23,42,0.04)] lg:flex dark:shadow-none">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setSearchModalMode("primary")}
-              title="Search all 9 market categories (shortcut: /)"
-              className="inline-flex items-center gap-2 rounded-lg border border-subtle bg-surface-muted px-2.5 py-1.5 text-sm font-bold text-ink transition hover:border-brand/60"
-            >
-              <svg
-                className="h-3.5 w-3.5 text-ink-muted"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-              >
-                <circle cx="11" cy="11" r="7" />
-                <path d="m20 20-3.5-3.5" />
-              </svg>
-              <span>{activeSymbol}</span>
-              <span className="rounded bg-brand/15 px-1.5 py-0.5 text-[10px] font-bold uppercase text-brand-text">
-                {activeMarket}
-              </span>
-              <span className="text-[10px] text-ink-muted">▾</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSearchModalMode("compare")}
-              title="Compare with another symbol (% overlay)"
-              className={`rounded-lg border px-2 py-1.5 text-xs font-semibold transition ${
-                compareData
-                  ? "border-sky-500/60 bg-sky-500/15 text-sky-400"
-                  : "border-subtle bg-surface-muted/70 text-ink-secondary hover:border-brand/50 hover:text-ink"
-              }`}
-            >
-              + Compare
-            </button>
-
-            {livePrice !== null && (
-              <span className="inline-flex items-center gap-1.5 rounded-lg border border-subtle bg-surface-muted/70 px-2.5 py-1.5 font-mono text-xs font-bold text-ink">
-                <span
-                  className={`h-2 w-2 rounded-full ${
-                    replayActive
-                      ? "bg-purple-400"
-                      : !isCryptoMarket(activeMarket)
-                        ? "bg-sky-400"
-                        : wsStatus === "connected"
-                          ? "bg-emerald-500"
-                          : wsStatus === "connecting"
-                            ? "bg-amber-400"
-                            : "bg-rose-500"
-                  }`}
-                />
-                {livePrice.toLocaleString(undefined, {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: livePrice < 1 ? 5 : 2,
-                })}
-              </span>
-            )}
-
-            <div className="hidden h-5 w-px bg-subtle sm:block" />
-
-            <div className="flex flex-wrap items-center gap-0.5">
-              {favTimeframes.map((tf) => (
-                <button
-                  key={tf}
-                  type="button"
-                  onClick={() => setTimeframe(tf)}
-                  className={`rounded-md px-2 py-1 text-xs font-semibold transition ${
-                    timeframe === tf
-                      ? "border border-brand/50 bg-brand/15 text-brand-text"
-                      : "text-ink-secondary hover:bg-surface-muted hover:text-ink"
-                  }`}
-                >
-                  {tf}
-                </button>
-              ))}
-              <TimeframesDropdown
-                value={timeframe}
-                favorites={favTimeframes}
-                onSelect={setTimeframe}
-                onToggleFavorite={toggleFavoriteTimeframe}
-              />
-            </div>
-
-            <div className="hidden h-5 w-px bg-subtle md:block" />
-
-            <ChartTypeDropdown value={chartType} onSelect={setChartType} />
-            <DrawingToolsDropdown
-              activeTool={activeTool}
-              favorites={favTools}
-              onSelect={setActiveTool}
-              onToggleFavorite={toggleFavoriteTool}
-            />
-            <IndicatorsDropdown
-              activeOverlays={activeOverlays}
-              activeOscillators={activeOscillators}
-              favoriteOverlays={favOverlays}
-              favoriteOscillators={favOscillators}
-              onToggleOverlay={toggleOverlay}
-              onToggleOscillator={toggleOscillator}
-              onToggleFavoriteOverlay={toggleFavoriteOverlay}
-              onToggleFavoriteOscillator={toggleFavoriteOscillator}
-              onOpenSettings={(focusId) => {
-                setFocusIndicator(focusId ?? null);
-                setSettingsInitialTab("indicators");
-                setSettingsModalOpen(true);
-              }}
-            />
-
-            <button
-              type="button"
-              onClick={() => {
-                if (!replayActive) {
-                  setReplayIndex(Math.max(20, Math.floor(candles.length * 0.5)));
-                  setReplayPlaying(false);
-                  setReplayActive(true);
-                } else {
-                  setReplayPlaying(false);
-                  setReplayActive(false);
-                }
-              }}
-              className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
-                replayActive
-                  ? "border-purple-500/60 bg-purple-500/15 text-purple-400"
-                  : "border-subtle bg-surface-muted/70 text-ink-secondary hover:border-brand/50 hover:text-ink"
-              }`}
-            >
-              Replay
-            </button>
-          </div>
-
-          {/* Right Toolbar */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <TemplatesDropdown
-              templates={templates}
-              onSaveTemplate={handleSaveTemplate}
-              onApplyTemplate={handleApplyTemplate}
-              onDeleteTemplate={handleDeleteTemplate}
-            />
-            <LayoutDropdown value={layoutMode} onSelect={setLayoutMode} />
-
-            <button
-              type="button"
-              onClick={() => {
-                setChartMode("manual");
-                setSignalsOpen((o) => !o);
-              }}
-              title="Open Technical Signals, Patterns, MTF & SMC Engine"
-              className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
-                signalsOpen
-                  ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-500"
-                  : "border-subtle bg-surface-muted/70 text-ink-secondary hover:border-brand/50 hover:text-ink"
-              }`}
-            >
-              Signals
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setObjectTreeOpen((o) => !o)}
-              title="Object Tree (Layers & Drawings)"
-              className={`rounded-lg border px-2 py-1.5 text-xs font-semibold transition ${
-                objectTreeOpen
-                  ? "border-brand/60 bg-brand/15 text-brand-text"
-                  : "border-subtle bg-surface-muted/70 text-ink-secondary hover:border-brand/50 hover:text-ink"
-              }`}
-            >
-              Layers
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setGoToDateOpen(true)}
-              title="Go to Date"
-              className="rounded-lg border border-subtle bg-surface-muted/70 px-2 py-1.5 text-xs font-semibold text-ink-secondary transition hover:border-brand/50 hover:text-ink"
-            >
-              Date
-            </button>
-
-            <div className="inline-flex items-center rounded-lg border border-subtle bg-surface-muted/60 p-0.5 text-[11px] font-semibold">
-              <button
-                type="button"
-                onClick={() => setAutoScale((a) => !a)}
-                className={`rounded-md px-1.5 py-1 transition ${
-                  autoScale
-                    ? "bg-brand/15 text-brand-text"
-                    : "text-ink-secondary hover:text-ink"
-                }`}
-              >
-                Auto
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  setScaleMode((m) => (m === "log" ? "normal" : "log"))
-                }
-                className={`rounded-md px-1.5 py-1 transition ${
-                  scaleMode === "log"
-                    ? "bg-brand/15 text-brand-text"
-                    : "text-ink-secondary hover:text-ink"
-                }`}
-              >
-                Log
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  setScaleMode((m) => (m === "percent" ? "normal" : "percent"))
-                }
-                className={`rounded-md px-1.5 py-1 transition ${
-                  scaleMode === "percent"
-                    ? "bg-brand/15 text-brand-text"
-                    : "text-ink-secondary hover:text-ink"
-                }`}
-              >
-                %
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setAutoScale(true);
-                  setResetSignal((n) => n + 1);
-                }}
-                className="rounded-md px-1.5 py-1 text-ink-secondary transition hover:text-ink"
-              >
-                Reset
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleFitHeightsToScreen}
-              title="Fit all chart & indicator frame heights to screen"
-              className="rounded-lg border border-subtle bg-surface-muted/70 px-2 py-1.5 text-xs font-semibold text-ink-secondary transition hover:border-brand/50 hover:text-ink"
-            >
-              Fit
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setFocusIndicator(null);
-                setSettingsInitialTab("symbol");
-                setSettingsModalOpen(true);
-              }}
-              title="Chart, Indicator & Drawing Settings"
-              className="rounded-lg border border-subtle bg-surface-muted/70 px-2 py-1.5 text-xs font-semibold text-ink-secondary transition hover:border-brand/50 hover:text-ink"
-            >
-              ⚙
-            </button>
-
-            <button
-              type="button"
-              onClick={handleSnapshot}
-              title="Download PNG Snapshot"
-              className="rounded-lg border border-subtle bg-surface-muted/70 px-2 py-1.5 text-xs font-medium text-ink-secondary transition hover:border-brand/50 hover:text-ink"
-            >
-              PNG
-            </button>
-
-            <button
-              type="button"
-              onClick={handleToggleFullscreen}
-              title={isFullscreen ? "Exit Fullscreen" : "Fullscreen Chart"}
-              className="rounded-lg border border-subtle bg-surface-muted/70 px-2 py-1.5 text-xs font-medium text-ink-secondary transition hover:border-brand/50 hover:text-ink"
-            >
-              {isFullscreen ? "Exit" : "⛶"}
-            </button>
-          </div>
-        </div>
-
         {/* ─── Bar Replay Bar ─── */}
         {replayActive && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-purple-500/40 bg-purple-500/10 px-3 py-2 text-xs">
@@ -1672,180 +2122,6 @@ export function ChartPage() {
           </div>
         )}
 
-        {/* ─── Favorites Bar (Manual Mode only — hidden in AI Mode to remove clutter) ─── */}
-        {chartMode === "manual" && (
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-subtle bg-surface px-2.5 py-1.5 text-xs lg:flex-wrap lg:px-3">
-          <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto lg:flex-wrap lg:overflow-visible">
-            <span className="shrink-0 text-[10px] font-bold uppercase tracking-wider text-brand">
-              ★
-              <span className="hidden sm:inline"> Favorites:</span>
-            </span>
-
-            {favTools.map((toolId) => {
-              const meta = getDrawingToolMeta(toolId);
-              const isActive = activeTool === toolId;
-              return (
-                <button
-                  key={toolId}
-                  type="button"
-                  title={meta.label}
-                  onClick={() => setActiveTool(isActive ? "cursor" : toolId)}
-                  className={`shrink-0 rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${
-                    isActive
-                      ? "border-brand bg-brand/15 text-brand-text"
-                      : "border-subtle bg-surface-muted/60 text-ink-secondary hover:border-brand/40 hover:text-ink"
-                  }`}
-                >
-                  {meta.short}
-                </button>
-              );
-            })}
-
-            {favTools.length > 0 &&
-              (favOverlays.length > 0 || favOscillators.length > 0) && (
-                <span className="mx-0.5 h-4 w-px shrink-0 bg-subtle" />
-              )}
-
-            {favOverlays.map((indId) => {
-              const meta = OVERLAY_INDICATORS.find((o) => o.id === indId);
-              if (!meta) return null;
-              const isOn = activeOverlays.includes(indId);
-              return (
-                <button
-                  key={indId}
-                  type="button"
-                  title={`Toggle ${meta.label}`}
-                  onClick={() => toggleOverlay(indId)}
-                  className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition ${
-                    isOn
-                      ? "border-brand bg-brand/15 text-brand-text"
-                      : "border-subtle bg-surface-muted/40 text-ink-secondary hover:border-brand/40 hover:text-ink"
-                  }`}
-                >
-                  {meta.short}
-                </button>
-              );
-            })}
-
-            {favOscillators.map((oscId) => {
-              const meta = OSCILLATOR_INDICATORS.find((o) => o.id === oscId);
-              if (!meta) return null;
-              const isOn = activeOscillators.includes(oscId);
-              return (
-                <button
-                  key={oscId}
-                  type="button"
-                  title={`Toggle ${meta.label} pane`}
-                  onClick={() => toggleOscillator(oscId)}
-                  className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition ${
-                    isOn
-                      ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-500"
-                      : "border-subtle bg-surface-muted/40 text-ink-secondary hover:border-brand/40 hover:text-ink"
-                  }`}
-                >
-                  {meta.short}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="hidden flex-wrap items-center gap-1.5 lg:flex">
-            {loadingOlder && (
-              <span className="text-[11px] text-brand-text">
-                Loading older history...
-              </span>
-            )}
-            {activeTool !== "cursor" && !loadingOlder && (
-              <span className="hidden text-[11px] text-brand-text md:inline">
-                {activeToolMeta.hint}
-              </span>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setMagnetMode((m) => !m)}
-              className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold transition ${
-                magnetMode
-                  ? "border-brand bg-brand/15 text-brand-text"
-                  : "border-subtle bg-surface-muted/60 text-ink-secondary hover:text-ink"
-              }`}
-            >
-              🧲 Magnet
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
-                setActiveTool((t) => (t === "eraser" ? "cursor" : "eraser"))
-              }
-              className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold transition ${
-                activeTool === "eraser"
-                  ? "border-rose-500 bg-rose-500/15 text-rose-500"
-                  : "border-subtle bg-surface-muted/60 text-ink-secondary hover:border-rose-500/50 hover:text-rose-500"
-              }`}
-            >
-              Eraser
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setHideDrawings((h) => !h)}
-              className={`rounded-md border px-2 py-0.5 text-[11px] transition ${
-                hideDrawings
-                  ? "border-brand/60 bg-brand/15 text-brand-text"
-                  : "border-subtle text-ink-secondary hover:text-ink"
-              }`}
-            >
-              {hideDrawings ? "Hidden" : "Hide"}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setLockDrawings((l) => !l)}
-              className={`rounded-md border px-2 py-0.5 text-[11px] transition ${
-                lockDrawings
-                  ? "border-brand/60 bg-brand/15 text-brand-text"
-                  : "border-subtle text-ink-secondary hover:text-ink"
-              }`}
-            >
-              {lockDrawings ? "Locked" : "Lock"}
-            </button>
-
-            <button
-              type="button"
-              disabled={undoStack.length === 0 || lockDrawings}
-              onClick={handleUndo}
-              title="Undo (Ctrl+Z)"
-              className="rounded-md border border-subtle px-2 py-0.5 text-[11px] text-ink-secondary transition hover:text-ink disabled:opacity-40"
-            >
-              Undo
-            </button>
-
-            <button
-              type="button"
-              disabled={redoStack.length === 0 || lockDrawings}
-              onClick={handleRedo}
-              title="Redo (Ctrl+Y)"
-              className="rounded-md border border-subtle px-2 py-0.5 text-[11px] text-ink-secondary transition hover:text-ink disabled:opacity-40"
-            >
-              Redo
-            </button>
-
-            <button
-              type="button"
-              disabled={drawings.length === 0 || lockDrawings}
-              onClick={() => {
-                saveDrawings([]);
-                setSelectedDrawingId(null);
-              }}
-              className="rounded-md border border-rose-500/30 px-2 py-0.5 text-[11px] text-rose-500 transition hover:bg-rose-500/10 disabled:opacity-40"
-            >
-              Clear ({drawings.length})
-            </button>
-          </div>
-        </div>
-        )}
-
         {/* ─── Contextual Drawing Style Bar (Manual Mode only) ─── */}
         {chartMode === "manual" && selectedDrawing && !lockDrawings ? (
           <DrawingStyleBar
@@ -1865,20 +2141,42 @@ export function ChartPage() {
           />
         ) : null}
 
-        {/* ─── Main Workspace (Chart Grid + Optional Object Tree Drawer) ─── */}
+        {/* ─── Main Workspace (Chart Grid + Optional Docked Toolbar + Optional Object Tree Drawer) ─── */}
         <div
           ref={workspaceRowRef}
           className="flex flex-1 flex-col gap-2 lg:flex-row lg:items-start"
         >
-          <div
-            className={`min-w-0 flex-1 ${
-              layoutMode === "split_h" || layoutMode === "grid_4"
-                ? "grid grid-cols-1 gap-2 lg:grid-cols-2"
-                : "flex flex-col gap-2"
-            }`}
-          >
+          <div className="flex min-w-0 flex-1 flex-col gap-2">
+            {/* Mobile fallback when docked to desktop left sidebar */}
+            {toolbarVisible && drawingToolbarDock === "left" && (
+              <div className="md:hidden">
+                {renderDrawingToolbar("top", false)}
+              </div>
+            )}
+
+            {/* Top docked toolbar */}
+            {toolbarVisible && drawingToolbarDock === "top" && (
+              <div>{renderDrawingToolbar("top", false)}</div>
+            )}
+
+            <div className="flex min-w-0 flex-1 items-start gap-2">
+              <div
+                className={`min-w-0 flex-1 ${
+                  layoutMode === "split_h" || layoutMode === "grid_4"
+                    ? "grid grid-cols-1 gap-2 lg:grid-cols-2"
+                    : "flex flex-col gap-2"
+                }`}
+              >
             {/* Primary Chart */}
-            <div className="relative">
+            <div
+              className="relative"
+              onMouseDownCapture={() => {
+                if (drawingToolbarDock === "left" && sidebarMode === "nav") {
+                  setSidebarMode("tools");
+                  toggleDrawingToolbar(true);
+                }
+              }}
+            >
               {/* Top-Right Corner Chart Screen Mode Switcher (Manual | AI Mode + AI Chat) */}
               {!error && !(loading && candles.length === 0) && (
                 <div className="absolute right-2 top-2 z-30 flex items-center gap-1.5 sm:right-16">
@@ -1896,7 +2194,7 @@ export function ChartPage() {
                           : "text-ink-muted hover:text-ink"
                       }`}
                     >
-                      Manual
+                      Drawing Mode
                     </button>
                     <button
                       type="button"
@@ -1962,6 +2260,7 @@ export function ChartPage() {
                   appearance={appearance}
                   activeTool={activeTool}
                   defaultDrawingStyle={defaultDrawingStyle}
+                  perToolStyles={perToolDrawingStyles}
                   magnetMode={magnetMode}
                   drawings={drawings}
                   hideDrawings={hideDrawings}
@@ -2180,9 +2479,32 @@ export function ChartPage() {
                 />
               </>
             )}
+              </div>
+
+              {/* Right docked toolbar */}
+              {toolbarVisible && drawingToolbarDock === "right" && (
+                <div className="hidden md:block">
+                  {renderDrawingToolbar("right", false)}
+                </div>
+              )}
+            </div>
+
+            {/* Right docked mobile fallback */}
+            {toolbarVisible && drawingToolbarDock === "right" && (
+              <div className="md:hidden">
+                {renderDrawingToolbar("bottom", false)}
+              </div>
+            )}
+
+            {/* Bottom docked toolbar (renders as fixed floating viewport dock via portal) */}
+            {toolbarVisible &&
+              drawingToolbarDock === "bottom" &&
+              renderDrawingToolbar("bottom", false)}
           </div>
 
           {/* AI Mode Assistant Drawer (Prediction + AI Chat Panel) */}
+          {predictionOpen && (
+          <Suspense fallback={null}>
           <PredictionPanel
             open={predictionOpen}
             initialTab={aiPanelTab}
@@ -2389,10 +2711,16 @@ export function ChartPage() {
             onToggleOverlay={() => setShowPredictionOverlay((v) => !v)}
             onClose={() => setChartMode("manual")}
           />
+          </Suspense>
+          )}
 
           {/* Technical Signals Drawer (Phase 5 Deterministic Engine) */}
+          {signalsOpen && (
+          <Suspense fallback={null}>
           <SignalsDrawer
             open={signalsOpen}
+            symbol={activeSymbol}
+            timeframe={timeframe}
             loading={signalsLoading}
             error={signalsError}
             signals={signalsData}
@@ -2402,6 +2730,8 @@ export function ChartPage() {
             onRefresh={loadSignals}
             onClose={() => setSignalsOpen(false)}
           />
+          </Suspense>
+          )}
 
           {/* TradingView Object Tree Drawer */}
           <ObjectTreeDrawer
@@ -2449,6 +2779,8 @@ export function ChartPage() {
 
       {/* Modals & overlays kept inside chartWorkspaceRef so they stay visible in Fullscreen Top Layer */}
       {/* Multi-Market Symbol Search Modal */}
+      {searchModalMode !== null && (
+      <Suspense fallback={null}>
       <SymbolSearchModal
         open={searchModalMode !== null}
         symbols={symbols}
@@ -2468,32 +2800,44 @@ export function ChartPage() {
           void handleModalSelect(sym, mkt, exch);
         }}
       />
+      </Suspense>
+      )}
 
       {/* TradingView Left-Sidebar Chart & Indicator Settings Modal */}
+      {settingsModalOpen && (
+      <Suspense fallback={null}>
       <ChartSettingsModal
         open={settingsModalOpen}
         initialTab={settingsInitialTab}
         focusIndicator={focusIndicator}
         indicatorSettings={indicatorSettings}
         drawingStyle={defaultDrawingStyle}
+        perToolStyles={perToolDrawingStyles}
         appearance={appearance}
         mainHeight={mainHeight}
         onChangeIndicatorSettings={handleUpdateIndicatorSettings}
         onChangeDrawingStyle={handleUpdateDefaultDrawingStyle}
+        onChangePerToolStyles={handleUpdatePerToolStyles}
         onChangeAppearance={handleUpdateAppearance}
         onChangeMainHeight={handleMainHeightChange}
         onFitHeights={handleFitHeightsToScreen}
         onResetHeights={handleResetHeights}
         onClose={() => setSettingsModalOpen(false)}
       />
+      </Suspense>
+      )}
 
       {/* TradingView 4-Tab Per-Drawing Object Settings Modal (Style / Text / Coordinates / Visibility) */}
+      {editingDrawing && (
+      <Suspense fallback={null}>
       <DrawingSettingsModal
         drawing={editingDrawing}
         onUpdate={handleUpdateDrawing}
         onDelete={handleDeleteDrawing}
         onClose={() => setEditingDrawingId(null)}
       />
+      </Suspense>
+      )}
 
       {/* Right-Click Context Menu */}
       <ChartContextMenu
@@ -2563,6 +2907,41 @@ export function ChartPage() {
             </div>
 
             <div className="space-y-3 text-xs">
+              <div>
+                <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                  Chart Style &amp; Toolbar
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <ChartTypeDropdown value={chartType} onSelect={setChartType} />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleToggleToolPanelButton();
+                      setMobileMoreOpen(false);
+                    }}
+                    className={`rounded-lg border px-2.5 py-1.5 font-semibold ${
+                      toolbarVisible
+                        ? "border-brand bg-brand/15 text-brand-text"
+                        : "border-subtle bg-surface-muted/60 text-ink"
+                    }`}
+                  >
+                    {toolbarVisible ? "Hide Tools" : "Show Tools"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      setFocusIndicator(null);
+                      setSettingsInitialTab("symbol");
+                      setSettingsModalOpen(true);
+                    }}
+                    className="rounded-lg border border-subtle bg-surface-muted/60 px-2.5 py-1.5 font-semibold text-ink"
+                  >
+                    Settings
+                  </button>
+                </div>
+              </div>
+
               <div>
                 <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
                   Pro Tools

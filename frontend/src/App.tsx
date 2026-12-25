@@ -3,34 +3,46 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ProtectedRoute } from "./components/ProtectedRoute";
+import { SeasonalEffectsLayer } from "./components/SeasonalEffectsLayer";
 import { AuthProvider } from "./context/AuthContext";
 import { ThemeProvider } from "./context/ThemeContext";
-import { HomePage } from "./pages/HomePage";
-import { LoginPage } from "./pages/LoginPage";
-import { SignupPage } from "./pages/SignupPage";
-
+const HomePage = lazy(() =>
+  import("./pages/HomePage").then((m) => ({ default: m.HomePage }))
+);
+const LoginPage = lazy(() =>
+  import("./pages/LoginPage").then((m) => ({ default: m.LoginPage }))
+);
+const SignupPage = lazy(() =>
+  import("./pages/SignupPage").then((m) => ({ default: m.SignupPage }))
+);
 const AuthCallbackPage = lazy(() =>
   import("./pages/AuthCallbackPage").then((m) => ({
     default: m.AuthCallbackPage,
   }))
 );
 const ChartPage = lazy(() =>
-  import("./pages/ChartPage").then((m) => ({ default: m.ChartPage }))
+  import("./pages/chart/ChartPage").then((m) => ({ default: m.ChartPage }))
 );
 const DashboardPage = lazy(() =>
-  import("./pages/DashboardPage").then((m) => ({ default: m.DashboardPage }))
+  import("./pages/dashboard/DashboardPage").then((m) => ({
+    default: m.DashboardPage,
+  }))
 );
 const NewsPage = lazy(() =>
-  import("./pages/NewsPage").then((m) => ({ default: m.NewsPage }))
+  import("./pages/news/NewsPage").then((m) => ({ default: m.NewsPage }))
 );
 const ScreenerPage = lazy(() =>
-  import("./pages/ScreenerPage").then((m) => ({ default: m.ScreenerPage }))
+  import("./pages/screener/ScreenerPage").then((m) => ({
+    default: m.ScreenerPage,
+  }))
 );
 const SettingsPage = lazy(() =>
-  import("./pages/SettingsPage").then((m) => ({ default: m.SettingsPage }))
+  import("./pages/settings/SettingsPage").then((m) => ({
+    default: m.SettingsPage,
+  }))
 );
 const TrackRecordPage = lazy(() =>
-  import("./pages/TrackRecordPage").then((m) => ({
+  import("./pages/track-record/TrackRecordPage").then((m) => ({
     default: m.TrackRecordPage,
   }))
 );
@@ -51,6 +63,7 @@ export default function App() {
     <ErrorBoundary>
       <ThemeProvider>
         <BrowserRouter>
+          <SeasonalEffectsLayer />
           <AuthProvider>
             <Suspense fallback={<RouteLoadingFallback />}>
               <Routes>

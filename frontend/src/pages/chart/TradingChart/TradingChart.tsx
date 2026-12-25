@@ -9,13 +9,11 @@ import {
   LineSeries,
   LineStyle,
   PriceScaleMode,
-  TickMarkType,
   type IChartApi,
   type IPriceLine,
   type ISeriesApi,
   type LogicalRange,
   type SeriesType,
-  type Time,
   type UTCTimestamp,
   createChart,
 } from "lightweight-charts";
@@ -25,150 +23,85 @@ import {
   useMemo,
   useRef,
   useState,
-  type MouseEvent as ReactMouseEvent,
 } from "react";
 
-import { useTheme } from "../../context/ThemeContext";
+import { useTheme } from "../../../context/ThemeContext";
 
-const LOCAL_TIMEZONE: string = (() => {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-  } catch {
-    return "UTC";
-  }
-})();
-
-const LOCAL_UTC_OFFSET_LABEL: string = (() => {
-  const offsetMin = -new Date().getTimezoneOffset();
-  if (offsetMin === 0) return "UTC";
-  const sign = offsetMin > 0 ? "+" : "-";
-  const abs = Math.abs(offsetMin);
-  const h = Math.floor(abs / 60);
-  const m = abs % 60;
-  return m === 0 ? `UTC${sign}${h}` : `UTC${sign}${h}:${String(m).padStart(2, "0")}`;
-})();
-
-function timeToDate(time: Time): Date | null {
-  if (typeof time === "number") return new Date(time * 1000);
-  if (typeof time === "string") {
-    const parsed = new Date(time);
-    return Number.isNaN(parsed.getTime()) ? null : parsed;
-  }
-  if (time && typeof time === "object" && "year" in time) {
-    return new Date(Date.UTC(time.year, time.month - 1, time.day));
-  }
-  return null;
-}
-
-function formatLocalCrosshairTime(time: Time): string {
-  const date = timeToDate(time);
-  if (!date) return "";
-  return new Intl.DateTimeFormat(undefined, {
-    timeZone: LOCAL_TIMEZONE,
-    day: "2-digit",
-    month: "short",
-    year: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(date);
-}
-
-function formatLocalTickMark(
-  time: Time,
-  tickMarkType: TickMarkType,
-  locale: string
-): string {
-  const date = timeToDate(time);
-  if (!date) return "";
-  const loc = locale || undefined;
-  switch (tickMarkType) {
-    case TickMarkType.Year:
-      return new Intl.DateTimeFormat(loc, {
-        timeZone: LOCAL_TIMEZONE,
-        year: "numeric",
-      }).format(date);
-    case TickMarkType.Month:
-      return new Intl.DateTimeFormat(loc, {
-        timeZone: LOCAL_TIMEZONE,
-        month: "short",
-      }).format(date);
-    case TickMarkType.DayOfMonth:
-      return new Intl.DateTimeFormat(loc, {
-        timeZone: LOCAL_TIMEZONE,
-        day: "numeric",
-      }).format(date);
-    case TickMarkType.TimeWithSeconds:
-      return new Intl.DateTimeFormat(loc, {
-        timeZone: LOCAL_TIMEZONE,
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-        hour12: false,
-      }).format(date);
-    case TickMarkType.Time:
-    default:
-      return new Intl.DateTimeFormat(loc, {
-        timeZone: LOCAL_TIMEZONE,
-        hour: "2-digit",
-        minute: "2-digit",
-        hour12: false,
-      }).format(date);
-  }
-}
 import type {
   MarketCategory,
   SmcFvgDto,
   SmcOrderBlockDto,
-} from "../../lib/api";
-import type { LiveCandleTick } from "../../lib/exchangeWs";
-import { AiPredictionOverlay } from "./AiPredictionOverlay";
+} from "../../../lib/api";
+import type { LiveCandleTick } from "../../../lib/exchangeWs";
+import { AiPredictionOverlay } from "../../../features/ai-prediction/overlay/AiPredictionOverlay";
 import {
   findPredictionAnchorIndex,
   resolveEffectiveTargets,
   type PredictionOverlayData,
-} from "./predictionOverlayUtils";
+} from "../../../components/Chart/predictionOverlayUtils";
 import {
   type ChartDrawing,
   type CoordinateConverter,
   DrawingOverlay,
-} from "./DrawingOverlay";
-import type {
-  ChartAppearance,
-  ChartType,
-  DrawingStyle,
-  DrawingTool,
-  IndicatorSettings,
-  PriceScaleModeKey,
-} from "./chartConstants";
+} from "../drawing/DrawingOverlay";
+import {
+  DEFAULT_INDICATOR_SETTINGS,
+  resolveDrawingStyle,
+  type ChartAppearance,
+  type ChartType,
+  type DrawingStyle,
+  type DrawingTool,
+  type IndicatorSettings,
+  type PerToolDrawingStyles,
+  type PriceScaleModeKey,
+} from "../../../components/Chart/chartConstants";
 import {
   OVERLAY_INDICATORS,
   type OhlcvCandle,
   type OscillatorIndicatorId,
   type OverlayIndicatorId,
-  calcADX,
-  calcATR,
   calcAutoLevels,
   calcBollingerBands,
-  calcCCI,
+  calcDonchianChannels,
   calcEMA,
   calcElliottSwings,
   calcIchimoku,
   calcKeltnerChannels,
-  calcMACD,
-  calcOBV,
-  calcRSI,
+  calcParabolicSAR,
   calcSMA,
-  calcStochastic,
+  calcSupertrend,
   calcVWAP,
   calcVolumeProfile,
-  calcWilliamsR,
-} from "./indicators";
+  calcWMA,
+  computeDerivedDom,
+  computeInChartLiquidityZones,
+  computeKagi,
+  computePointAndFigure,
+  computeRangeBars,
+  computeTickBars,
+  computeTpoProfile,
+} from "../../../components/Chart/indicators";
 
-export interface CompareSeriesData {
-  symbol: string;
-  candles: OhlcvCandle[];
-}
+
+import {
+  LOCAL_TIMEZONE,
+  LOCAL_UTC_OFFSET_LABEL,
+  computePriceFormat,
+  formatCountdown,
+  formatLocalCrosshairTime,
+  formatLocalTickMark,
+  formatNum,
+  formatVol,
+  timeframeToSeconds,
+  toHeikinAshi,
+  toLineBreak,
+  toLwPriceScaleMode,
+  toRenko,
+  type CompareSeriesData,
+} from "./chartTransforms";
+import { OscillatorSubPane, ResizeHandle } from "./OscillatorSubPane";
+
+export type { CompareSeriesData };
 
 interface TradingChartProps {
   symbol: string;
@@ -186,6 +119,7 @@ interface TradingChartProps {
   appearance: ChartAppearance;
   activeTool: DrawingTool;
   defaultDrawingStyle: DrawingStyle;
+  perToolStyles?: PerToolDrawingStyles;
   magnetMode: boolean;
   drawings: ChartDrawing[];
   hideDrawings: boolean;
@@ -218,497 +152,8 @@ interface TradingChartProps {
   onVisibleRangeChange?: (range: { from: number; to: number } | null) => void;
 }
 
-function toHeikinAshi(candles: OhlcvCandle[]): OhlcvCandle[] {
-  const result: OhlcvCandle[] = [];
-  for (let i = 0; i < candles.length; i++) {
-    const c = candles[i];
-    const haClose = (c.open + c.high + c.low + c.close) / 4;
-    const haOpen =
-      i === 0
-        ? (c.open + c.close) / 2
-        : (result[i - 1].open + result[i - 1].close) / 2;
-    const haHigh = Math.max(c.high, haOpen, haClose);
-    const haLow = Math.min(c.low, haOpen, haClose);
-    result.push({
-      time: c.time,
-      open: haOpen,
-      high: haHigh,
-      low: haLow,
-      close: haClose,
-      volume: c.volume,
-    });
-  }
-  return result;
-}
 
-function toRenko(candles: OhlcvCandle[]): OhlcvCandle[] {
-  if (candles.length < 5) return candles;
-  const avgRange =
-    candles.slice(-30).reduce((s, c) => s + (c.high - c.low), 0) /
-    Math.min(30, candles.length);
-  const brick = Math.max(avgRange * 0.75, 0.0001);
-  const out: OhlcvCandle[] = [];
-  let refPrice = candles[0].close;
-  for (const c of candles) {
-    const diff = c.close - refPrice;
-    if (Math.abs(diff) >= brick) {
-      const dir = diff > 0 ? 1 : -1;
-      const nextClose = refPrice + dir * brick * Math.floor(Math.abs(diff) / brick);
-      out.push({
-        time: c.time,
-        open: refPrice,
-        high: Math.max(refPrice, nextClose),
-        low: Math.min(refPrice, nextClose),
-        close: nextClose,
-        volume: c.volume,
-      });
-      refPrice = nextClose;
-    }
-  }
-  return out.length >= 2 ? out : candles;
-}
-
-function toLineBreak(candles: OhlcvCandle[]): OhlcvCandle[] {
-  if (candles.length < 5) return candles;
-  const out: OhlcvCandle[] = [candles[0]];
-  for (let i = 1; i < candles.length; i++) {
-    const recent = out.slice(-3);
-    const maxC = Math.max(...recent.map((b) => Math.max(b.open, b.close)));
-    const minC = Math.min(...recent.map((b) => Math.min(b.open, b.close)));
-    const prev = out[out.length - 1];
-    const close = candles[i].close;
-    if (close > maxC) {
-      out.push({
-        time: candles[i].time,
-        open: Math.max(prev.open, prev.close),
-        high: close,
-        low: Math.max(prev.open, prev.close),
-        close,
-        volume: candles[i].volume,
-      });
-    } else if (close < minC) {
-      out.push({
-        time: candles[i].time,
-        open: Math.min(prev.open, prev.close),
-        high: Math.min(prev.open, prev.close),
-        low: close,
-        close,
-        volume: candles[i].volume,
-      });
-    }
-  }
-  return out.length >= 2 ? out : candles;
-}
-
-function timeframeToSeconds(tf: string): number {
-  const n = parseInt(tf, 10) || 1;
-  if (tf.endsWith("m")) return n * 60;
-  if (tf.endsWith("h")) return n * 3600;
-  if (tf.endsWith("d")) return n * 86400;
-  if (tf.endsWith("w")) return n * 7 * 86400;
-  if (tf.endsWith("M")) return n * 30 * 86400;
-  return 3600;
-}
-
-function formatCountdown(secondsLeft: number): string {
-  const s = Math.max(0, Math.floor(secondsLeft));
-  const hrs = Math.floor(s / 3600);
-  const mins = Math.floor((s % 3600) / 60);
-  const secs = s % 60;
-  const pad = (v: number) => String(v).padStart(2, "0");
-  return hrs > 0 ? `${pad(hrs)}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
-}
-
-function formatNum(value: number): string {
-  const abs = Math.abs(value);
-  if (abs >= 1000) {
-    return value.toLocaleString(undefined, {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    });
-  }
-  if (abs >= 1) return value.toFixed(2);
-  if (abs >= 0.01) return value.toFixed(4);
-  return value.toFixed(6);
-}
-
-function computePriceFormat(referencePrice: number): {
-  type: "price";
-  precision: number;
-  minMove: number;
-} {
-  const abs = Math.abs(referencePrice);
-  if (!Number.isFinite(abs) || abs === 0) {
-    return { type: "price", precision: 2, minMove: 0.01 };
-  }
-  if (abs >= 100) return { type: "price", precision: 2, minMove: 0.01 };
-  if (abs >= 1) return { type: "price", precision: 3, minMove: 0.001 };
-  if (abs >= 0.01) return { type: "price", precision: 4, minMove: 0.0001 };
-  if (abs >= 0.0001) return { type: "price", precision: 6, minMove: 0.000001 };
-  return { type: "price", precision: 8, minMove: 0.00000001 };
-}
-
-function padSeriesWithLeadingWhitespace<T extends { time: number }>(
-  candles: OhlcvCandle[],
-  points: T[],
-  mapPoint: (p: T) => { time: UTCTimestamp; value: number; color?: string }
-): Array<{ time: UTCTimestamp; value?: number; color?: string }> {
-  if (points.length === 0) return [];
-  const firstPointTime = points[0].time;
-  const out: Array<{ time: UTCTimestamp; value?: number; color?: string }> = [];
-  for (const c of candles) {
-    if (c.time < firstPointTime) {
-      out.push({ time: c.time as UTCTimestamp });
-    } else {
-      break;
-    }
-  }
-  for (const p of points) {
-    out.push(mapPoint(p));
-  }
-  return out;
-}
-
-function formatVol(value: number): string {
-  if (value >= 1_000_000_000) return `${(value / 1_000_000_000).toFixed(2)}B`;
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(2)}M`;
-  if (value >= 1_000) return `${(value / 1_000).toFixed(2)}K`;
-  return value.toFixed(2);
-}
-
-function toLwPriceScaleMode(mode: PriceScaleModeKey): PriceScaleMode {
-  if (mode === "log") return PriceScaleMode.Logarithmic;
-  if (mode === "percent") return PriceScaleMode.Percentage;
-  return PriceScaleMode.Normal;
-}
-
-function oscTitle(
-  id: OscillatorIndicatorId,
-  s: IndicatorSettings
-): string {
-  switch (id) {
-    case "rsi":
-      return `RSI (${s.rsiPeriod})`;
-    case "macd":
-      return `MACD (${s.macdFast}, ${s.macdSlow}, ${s.macdSignal})`;
-    case "stoch":
-      return `Stochastic (${s.stochPeriod})`;
-    case "cci":
-      return `CCI (${s.cciPeriod})`;
-    case "williams":
-      return `Williams %R (${s.williamsPeriod})`;
-    case "atr":
-      return `ATR (${s.atrPeriod})`;
-    case "adx":
-      return `ADX (${s.adxPeriod})`;
-    case "obv":
-      return "OBV";
-  }
-}
-
-/* ───────────────────────── Draggable Pane Divider ───────────────────────── */
-
-function ResizeHandle({
-  currentHeight,
-  minHeight,
-  maxHeight,
-  onChangeHeight,
-  onReset,
-}: {
-  currentHeight: number;
-  minHeight: number;
-  maxHeight: number;
-  onChangeHeight: (nextHeight: number) => void;
-  onReset: () => void;
-}) {
-  function handlePointerDown(e: ReactMouseEvent<HTMLDivElement>) {
-    e.preventDefault();
-    const startY = e.clientY;
-    const startHeight = currentHeight;
-    const onMove = (ev: MouseEvent) => {
-      const next = Math.min(
-        maxHeight,
-        Math.max(minHeight, Math.round(startHeight + (ev.clientY - startY)))
-      );
-      onChangeHeight(next);
-    };
-    const onUp = () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-      document.body.style.cursor = "";
-      document.body.style.userSelect = "";
-    };
-    document.body.style.cursor = "row-resize";
-    document.body.style.userSelect = "none";
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-  }
-
-  return (
-    <div
-      role="separator"
-      aria-orientation="horizontal"
-      title="Drag up/down to resize height (double-click to reset)"
-      onMouseDown={handlePointerDown}
-      onDoubleClick={onReset}
-      className="group flex h-3.5 cursor-row-resize items-center justify-center border-t border-subtle/60 bg-surface-muted/30 transition hover:bg-brand/20"
-    >
-      <div className="h-1 w-14 rounded-full bg-ink-muted/40 transition group-hover:w-24 group-hover:bg-brand" />
-    </div>
-  );
-}
-
-/* ───────────────────────── Individual Oscillator Sub-Pane ───────────────────────── */
-
-interface OscillatorSubPaneProps {
-  oscId: OscillatorIndicatorId;
-  candles: OhlcvCandle[];
-  settings: IndicatorSettings;
-  height: number;
-  chartColors: { bg: string; text: string; grid: string; border: string };
-  showGrid: boolean;
-  visibleRange: LogicalRange | null;
-  onHeightChange: (nextH: number) => void;
-  onOpenSettings?: (focusId?: string) => void;
-  onRemove?: (id: OscillatorIndicatorId) => void;
-}
-
-const OscillatorSubPane = memo(function OscillatorSubPane({
-  oscId,
-  candles,
-  settings,
-  height,
-  chartColors,
-  showGrid,
-  visibleRange,
-  onHeightChange,
-  onOpenSettings,
-  onRemove,
-}: OscillatorSubPaneProps) {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const chartRef = useRef<IChartApi | null>(null);
-
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container || candles.length === 0) return;
-
-    const subChart = createChart(container, {
-      width: container.clientWidth,
-      height,
-      layout: {
-        background: { type: ColorType.Solid, color: chartColors.bg },
-        textColor: chartColors.text,
-      },
-      grid: {
-        vertLines: { color: showGrid ? chartColors.grid : "transparent" },
-        horzLines: { color: showGrid ? chartColors.grid : "transparent" },
-      },
-      rightPriceScale: { borderColor: chartColors.border },
-      handleScroll: {
-        mouseWheel: false,
-        pressedMouseMove: true,
-        horzTouchDrag: true,
-        vertTouchDrag: false,
-      },
-      handleScale: {
-        axisPressedMouseMove: { time: true, price: true },
-        axisDoubleClickReset: { time: true, price: true },
-        mouseWheel: false,
-        pinch: true,
-      },
-      localization: {
-        timeFormatter: formatLocalCrosshairTime,
-      },
-      timeScale: {
-        borderColor: chartColors.border,
-        timeVisible: true,
-        secondsVisible: false,
-        tickMarkFormatter: formatLocalTickMark,
-      },
-    });
-    chartRef.current = subChart;
-
-    const addSubLine = (
-      points: Array<{ time: number; value: number }>,
-      color: string,
-      priceFormat?: { type: "price"; precision: number; minMove: number }
-    ) => {
-      const s = subChart.addSeries(LineSeries, {
-        color,
-        lineWidth: 2,
-        priceLineVisible: false,
-        ...(priceFormat ? { priceFormat } : {}),
-      });
-      s.setData(
-        padSeriesWithLeadingWhitespace(candles, points, (p) => ({
-          time: p.time as UTCTimestamp,
-          value: p.value,
-        }))
-      );
-      return s;
-    };
-
-    if (oscId === "rsi") {
-      const s = addSubLine(calcRSI(candles, settings.rsiPeriod), settings.rsiColor);
-      s.createPriceLine({
-        price: settings.rsiOverbought,
-        color: "#ef4444",
-        lineWidth: 1,
-        lineStyle: LineStyle.Dashed,
-        title: String(settings.rsiOverbought),
-      });
-      s.createPriceLine({
-        price: settings.rsiOversold,
-        color: "#10b981",
-        lineWidth: 1,
-        lineStyle: LineStyle.Dashed,
-        title: String(settings.rsiOversold),
-      });
-    } else if (oscId === "macd") {
-      const m = calcMACD(
-        candles,
-        settings.macdFast,
-        settings.macdSlow,
-        settings.macdSignal
-      );
-      const maxAbs = Math.max(
-        ...m.macd.map((p) => Math.abs(p.value)),
-        ...m.histogram.map((p) => Math.abs(p.value)),
-        0
-      );
-      const macdFmt = computePriceFormat(maxAbs > 0 ? maxAbs : 0.01);
-      const hist = subChart.addSeries(HistogramSeries, {
-        priceFormat: macdFmt,
-        priceLineVisible: false,
-      });
-      hist.setData(
-        padSeriesWithLeadingWhitespace(candles, m.histogram, (h) => ({
-          time: h.time as UTCTimestamp,
-          value: h.value,
-          color: h.color,
-        }))
-      );
-      addSubLine(m.macd, settings.macdColor, macdFmt);
-      addSubLine(m.signal, settings.macdSignalColor, macdFmt);
-    } else if (oscId === "stoch") {
-      addSubLine(calcStochastic(candles, settings.stochPeriod), settings.stochColor);
-    } else if (oscId === "cci") {
-      addSubLine(calcCCI(candles, settings.cciPeriod), settings.cciColor);
-    } else if (oscId === "williams") {
-      addSubLine(
-        calcWilliamsR(candles, settings.williamsPeriod),
-        settings.williamsColor
-      );
-    } else if (oscId === "atr") {
-      const atrPts = calcATR(candles, settings.atrPeriod);
-      const maxAtr = Math.max(...atrPts.map((p) => Math.abs(p.value)), 0);
-      addSubLine(
-        atrPts,
-        settings.atrColor,
-        computePriceFormat(maxAtr > 0 ? maxAtr : 0.01)
-      );
-    } else if (oscId === "adx") {
-      addSubLine(calcADX(candles, settings.adxPeriod), settings.adxColor);
-    } else if (oscId === "obv") {
-      addSubLine(calcOBV(candles), settings.obvColor);
-    }
-
-    subChart.timeScale().fitContent();
-
-    const observer = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const w = Math.floor(entry.contentRect.width);
-        if (w > 0) subChart.applyOptions({ width: w });
-      }
-    });
-    observer.observe(container);
-
-    return () => {
-      observer.disconnect();
-      subChart.remove();
-      chartRef.current = null;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [oscId, candles, settings, chartColors, showGrid]);
-
-  // Apply height changes smoothly without recreating series
-  useEffect(() => {
-    chartRef.current?.applyOptions({ height });
-  }, [height]);
-
-  // Sync horizontal time scale with main chart
-  useEffect(() => {
-    if (!visibleRange || !chartRef.current) return;
-    try {
-      chartRef.current.timeScale().setVisibleLogicalRange(visibleRange);
-    } catch {
-      // ignore out-of-range during initial mount
-    }
-  }, [visibleRange]);
-
-  return (
-    <div className="overflow-hidden rounded-xl border border-subtle bg-surface">
-      <div className="flex items-center justify-between border-b border-subtle px-3 py-1">
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
-          {oscTitle(oscId, settings)}
-        </span>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => onHeightChange(Math.max(95, height - 30))}
-            title="Decrease pane height"
-            className="rounded px-1.5 py-0.5 text-xs font-bold text-ink-muted transition hover:bg-surface-muted hover:text-ink"
-          >
-            −
-          </button>
-          <span className="font-mono text-[10px] text-ink-muted">
-            {height}px
-          </span>
-          <button
-            type="button"
-            onClick={() => onHeightChange(Math.min(480, height + 30))}
-            title="Increase pane height"
-            className="rounded px-1.5 py-0.5 text-xs font-bold text-ink-muted transition hover:bg-surface-muted hover:text-ink"
-          >
-            +
-          </button>
-          {onOpenSettings && (
-            <button
-              type="button"
-              onClick={() => onOpenSettings(oscId)}
-              title="Edit indicator settings"
-              className="rounded px-1.5 py-0.5 text-xs text-ink-muted transition hover:bg-surface-muted hover:text-ink"
-            >
-              ⚙
-            </button>
-          )}
-          {onRemove && (
-            <button
-              type="button"
-              onClick={() => onRemove(oscId)}
-              title="Remove indicator pane"
-              className="rounded px-1.5 py-0.5 text-xs text-ink-muted transition hover:bg-rose-500/15 hover:text-rose-500"
-            >
-              ✕
-            </button>
-          )}
-        </div>
-      </div>
-      <div ref={containerRef} style={{ height }} className="w-full" />
-      <ResizeHandle
-        currentHeight={height}
-        minHeight={95}
-        maxHeight={480}
-        onChangeHeight={onHeightChange}
-        onReset={() => onHeightChange(150)}
-      />
-    </div>
-  );
-});
-
-/* ───────────────────────── Main TradingChart Component ───────────────────────── */
-
-export function TradingChart({
+export const TradingChart = memo(function TradingChart({
   symbol,
   timeframe,
   market,
@@ -724,6 +169,7 @@ export function TradingChart({
   appearance,
   activeTool,
   defaultDrawingStyle,
+  perToolStyles,
   magnetMode,
   drawings,
   hideDrawings,
@@ -768,6 +214,8 @@ export function TradingChart({
   const [chartWidth, setChartWidth] = useState(800);
   const [renderTick, setRenderTick] = useState(0);
   const lastZoomedPredIdRef = useRef<string | null>(null);
+  const lastScopeKeyRef = useRef<string>("");
+  const lastDisplayCountRef = useRef<number>(0);
   const predictionOverlayRef = useRef(predictionOverlay);
   predictionOverlayRef.current = predictionOverlay;
   const [hoveredCandle, setHoveredCandle] = useState<OhlcvCandle | null>(null);
@@ -879,6 +327,8 @@ export function TradingChart({
 
     const onVisibleChange = (range: LogicalRange | null) => {
       pendingRange = range;
+      // Bump overlay sync immediately so SVG drawings stay locked to candles during pan/zoom
+      setRenderTick((n) => n + 1);
       if (range && range.from < 20) {
         loadMoreRef.current?.();
       }
@@ -886,7 +336,6 @@ export function TradingChart({
       rangeRafId = requestAnimationFrame(() => {
         rangeRafId = 0;
         const r = pendingRange;
-        setRenderTick((n) => n + 1);
         setSyncedRange(r);
         visibleRangeCbRef.current?.(r ? { from: r.from, to: r.to } : null);
       });
@@ -936,6 +385,31 @@ export function TradingChart({
     };
     container.addEventListener("wheel", onCtrlWheelZoom, { passive: false });
 
+    // Passive listeners for Y-axis price-scale drags/wheels so overlays stay locked vertically
+    let isPointerDragging = false;
+    const onPointerDownSync = () => {
+      isPointerDragging = true;
+    };
+    const onPointerUpSync = () => {
+      if (isPointerDragging) {
+        isPointerDragging = false;
+        setRenderTick((n) => n + 1);
+      }
+    };
+    const onPointerMoveSync = () => {
+      if (isPointerDragging) {
+        setRenderTick((n) => n + 1);
+      }
+    };
+    const onWheelSync = () => {
+      setRenderTick((n) => n + 1);
+    };
+    container.addEventListener("pointerdown", onPointerDownSync, { passive: true });
+    window.addEventListener("pointerup", onPointerUpSync, { passive: true });
+    window.addEventListener("pointercancel", onPointerUpSync, { passive: true });
+    container.addEventListener("pointermove", onPointerMoveSync, { passive: true });
+    container.addEventListener("wheel", onWheelSync, { passive: true });
+
     const observer = new ResizeObserver((entries) => {
       for (const entry of entries) {
         const w = Math.floor(entry.contentRect.width);
@@ -952,6 +426,11 @@ export function TradingChart({
       if (overlayRafRef.current) cancelAnimationFrame(overlayRafRef.current);
       onRegisterScreenshot?.(null);
       container.removeEventListener("wheel", onCtrlWheelZoom);
+      container.removeEventListener("pointerdown", onPointerDownSync);
+      window.removeEventListener("pointerup", onPointerUpSync);
+      window.removeEventListener("pointercancel", onPointerUpSync);
+      container.removeEventListener("pointermove", onPointerMoveSync);
+      container.removeEventListener("wheel", onWheelSync);
       observer.disconnect();
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(onVisibleChange);
       chart.unsubscribeCrosshairMove(onCrosshairMove);
@@ -963,6 +442,21 @@ export function TradingChart({
       priceLinesRef.current = [];
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Prevent mobile browser from hijacking 2-finger pinch zoom inside chart canvas
+  useEffect(() => {
+    const el = mainContainerRef.current;
+    if (!el) return;
+    const onPinchMove = (e: TouchEvent) => {
+      if (e.touches.length === 2) {
+        e.preventDefault();
+      }
+    };
+    el.addEventListener("touchmove", onPinchMove, { passive: false });
+    return () => {
+      el.removeEventListener("touchmove", onPinchMove);
+    };
   }, []);
 
   // Toggle native smooth Lightweight Charts mouseWheel zoom when chart is focused/unlocked
@@ -1058,10 +552,43 @@ export function TradingChart({
     }
   }, [jumpToTime, candles]);
 
-  // Populate main series (9 chart types) + active overlays + optional compare symbol
+  // Populate main series (20 chart types) + active overlays + optional compare symbol
   useEffect(() => {
     const chart = mainChartRef.current;
     if (!chart) return;
+
+    const scopeKey = `${symbol}|${market}|${timeframe}`;
+    const prevCount = lastDisplayCountRef.current;
+    const isSameScope =
+      lastScopeKeyRef.current === scopeKey && prevCount > 0;
+
+    // Snapshot user's current zoom & visible time period before rebuilding series
+    let savedLogicalRange: { from: number; to: number } | null = null;
+    let savedTimeRange: { from: number; to: number } | null = null;
+    if (isSameScope) {
+      try {
+        const lr = chart.timeScale().getVisibleLogicalRange();
+        if (lr && Number.isFinite(lr.from) && Number.isFinite(lr.to)) {
+          savedLogicalRange = { from: lr.from, to: lr.to };
+        }
+      } catch {
+        // ignore
+      }
+      try {
+        const tr = chart.timeScale().getVisibleRange();
+        if (
+          tr &&
+          typeof tr.from === "number" &&
+          typeof tr.to === "number" &&
+          Number.isFinite(tr.from) &&
+          Number.isFinite(tr.to)
+        ) {
+          savedTimeRange = { from: tr.from, to: tr.to };
+        }
+      } catch {
+        // ignore
+      }
+    }
 
     if (mainSeriesRef.current) {
       for (const line of priceLinesRef.current) {
@@ -1098,6 +625,9 @@ export function TradingChart({
       volumeSeriesRef.current = null;
     }
 
+    const pnfData =
+      chartType === "point_figure" ? computePointAndFigure(candles, 3) : null;
+
     const displayCandles =
       chartType === "heikin_ashi"
         ? toHeikinAshi(candles)
@@ -1105,7 +635,15 @@ export function TradingChart({
           ? toRenko(candles)
           : chartType === "linebreak"
             ? toLineBreak(candles)
-            : candles;
+            : chartType === "kagi"
+              ? computeKagi(candles)
+              : chartType === "point_figure" && pnfData
+                ? pnfData
+                : chartType === "range_bars"
+                  ? computeRangeBars(candles)
+                  : chartType === "tick"
+                    ? computeTickBars(candles)
+                    : candles;
     const priceScaleId = appearance.priceScalePosition;
     const refPrice =
       displayCandles.length > 0
@@ -1114,12 +652,14 @@ export function TradingChart({
     const dynamicPriceFormat = computePriceFormat(refPrice);
 
     let mainSeries: ISeriesApi<SeriesType>;
-    if (chartType === "bars") {
+    if (chartType === "bars" || chartType === "high_low") {
       mainSeries = chart.addSeries(BarSeries, {
         priceScaleId,
         priceFormat: dynamicPriceFormat,
         upColor: appearance.upColor,
         downColor: appearance.downColor,
+        openVisible: chartType !== "high_low",
+        thinBars: chartType === "high_low",
       });
     } else if (chartType === "line") {
       mainSeries = chart.addSeries(LineSeries, {
@@ -1151,16 +691,33 @@ export function TradingChart({
         bottomFillColor1: "rgba(239, 68, 68, 0.02)",
         bottomFillColor2: "rgba(239, 68, 68, 0.28)",
       });
-    } else if (chartType === "hollow") {
+    } else if (chartType === "hollow" || chartType === "point_figure") {
       mainSeries = chart.addSeries(CandlestickSeries, {
         priceScaleId,
         priceFormat: dynamicPriceFormat,
-        upColor: "transparent",
-        downColor: appearance.downColor,
+        upColor:
+          chartType === "point_figure"
+            ? "rgba(16, 185, 129, 0.14)"
+            : "transparent",
+        downColor:
+          chartType === "point_figure"
+            ? "rgba(239, 68, 68, 0.14)"
+            : appearance.downColor,
         borderUpColor: appearance.upColor,
         borderDownColor: appearance.downColor,
-        wickUpColor: appearance.upColor,
-        wickDownColor: appearance.downColor,
+        wickUpColor: chartType === "point_figure" ? "transparent" : appearance.upColor,
+        wickDownColor: chartType === "point_figure" ? "transparent" : appearance.downColor,
+      });
+    } else if (chartType === "kagi") {
+      mainSeries = chart.addSeries(CandlestickSeries, {
+        priceScaleId,
+        priceFormat: dynamicPriceFormat,
+        upColor: "#10b981",
+        downColor: "rgba(244, 63, 94, 0.55)",
+        borderUpColor: "#34d399",
+        borderDownColor: "#f43f5e",
+        wickUpColor: "#10b981",
+        wickDownColor: "#f43f5e",
       });
     } else {
       mainSeries = chart.addSeries(CandlestickSeries, {
@@ -1192,6 +749,38 @@ export function TradingChart({
           time: c.time as UTCTimestamp,
           value: c.close,
         }))
+      );
+    } else if (chartType === "volume_candles") {
+      const avgVol =
+        displayCandles.reduce((s, c) => s + Math.max(0, c.volume || 0), 0) /
+        Math.max(1, displayCandles.length);
+      mainSeries.setData(
+        displayCandles.map((c) => {
+          const isUp = c.close >= c.open;
+          const ratio = avgVol > 0 ? (c.volume || 0) / avgVol : 1;
+          const highVol = ratio >= 1.5;
+          const alpha = Math.min(1, Math.max(0.28, ratio * 0.6));
+          const col = isUp
+            ? `rgba(16, 185, 129, ${alpha.toFixed(2)})`
+            : `rgba(239, 68, 68, ${alpha.toFixed(2)})`;
+          const bCol = highVol
+            ? isUp
+              ? "#34d399"
+              : "#fb7185"
+            : isUp
+              ? appearance.upColor
+              : appearance.downColor;
+          return {
+            time: c.time as UTCTimestamp,
+            open: c.open,
+            high: c.high,
+            low: c.low,
+            close: c.close,
+            color: col,
+            borderColor: bCol,
+            wickColor: bCol,
+          };
+        })
       );
     } else {
       mainSeries.setData(
@@ -1258,11 +847,19 @@ export function TradingChart({
           value: c.volume,
           color:
             c.close >= c.open
-              ? "rgba(16,185,129,0.28)"
-              : "rgba(239,68,68,0.28)",
+              ? `${indicatorSettings.volumeUpColor ?? DEFAULT_INDICATOR_SETTINGS.volumeUpColor}48`
+              : `${indicatorSettings.volumeDownColor ?? DEFAULT_INDICATOR_SETTINGS.volumeDownColor}48`,
         }))
       );
       volumeSeriesRef.current = volSeries;
+    }
+
+    if (activeOverlays.includes("ma")) {
+      addLineOverlay(
+        calcWMA(candles, indicatorSettings.wmaPeriod ?? DEFAULT_INDICATOR_SETTINGS.wmaPeriod),
+        indicatorSettings.wmaColor ?? DEFAULT_INDICATOR_SETTINGS.wmaColor,
+        2
+      );
     }
 
     if (activeOverlays.includes("ema")) {
@@ -1284,6 +881,48 @@ export function TradingChart({
         indicatorSettings.smaColor,
         2
       );
+    }
+
+    if (activeOverlays.includes("supertrend")) {
+      const st = calcSupertrend(
+        candles,
+        indicatorSettings.supertrendPeriod ?? DEFAULT_INDICATOR_SETTINGS.supertrendPeriod,
+        indicatorSettings.supertrendMult ?? DEFAULT_INDICATOR_SETTINGS.supertrendMult
+      );
+      addLineOverlay(
+        st.up,
+        indicatorSettings.supertrendUpColor ?? DEFAULT_INDICATOR_SETTINGS.supertrendUpColor,
+        2
+      );
+      addLineOverlay(
+        st.down,
+        indicatorSettings.supertrendDownColor ?? DEFAULT_INDICATOR_SETTINGS.supertrendDownColor,
+        2
+      );
+    }
+
+    if (activeOverlays.includes("psar")) {
+      addLineOverlay(
+        calcParabolicSAR(
+          candles,
+          indicatorSettings.sarStep ?? DEFAULT_INDICATOR_SETTINGS.sarStep,
+          indicatorSettings.sarMax ?? DEFAULT_INDICATOR_SETTINGS.sarMax
+        ),
+        indicatorSettings.sarColor ?? DEFAULT_INDICATOR_SETTINGS.sarColor,
+        2,
+        LineStyle.Dotted
+      );
+    }
+
+    if (activeOverlays.includes("donchian")) {
+      const dc = calcDonchianChannels(
+        candles,
+        indicatorSettings.donchianPeriod ?? DEFAULT_INDICATOR_SETTINGS.donchianPeriod
+      );
+      const dcColor = indicatorSettings.donchianColor ?? DEFAULT_INDICATOR_SETTINGS.donchianColor;
+      addLineOverlay(dc.upper, dcColor, 1);
+      addLineOverlay(dc.middle, "#94a3b8", 1, LineStyle.Dashed);
+      addLineOverlay(dc.lower, dcColor, 1);
     }
 
     if (activeOverlays.includes("bb")) {
@@ -1341,7 +980,7 @@ export function TradingChart({
         }),
         mainSeries.createPriceLine({
           price: levels.pivot.p,
-          color: "#f3a938",
+          color: indicatorSettings.pivotColor ?? DEFAULT_INDICATOR_SETTINGS.pivotColor,
           lineWidth: 1,
           lineStyle: LineStyle.Dotted,
           title: "Pivot",
@@ -1357,11 +996,17 @@ export function TradingChart({
     }
 
     if (activeOverlays.includes("fibonacci")) {
-      for (const fib of levels.fibs) {
+      const fibLook = Math.max(
+        20,
+        indicatorSettings.autoFibLookback ?? DEFAULT_INDICATOR_SETTINGS.autoFibLookback
+      );
+      const fibLevels = calcAutoLevels(candles.slice(-fibLook)).fibs;
+      const fibColor = indicatorSettings.autoFibColor ?? DEFAULT_INDICATOR_SETTINGS.autoFibColor;
+      for (const fib of fibLevels) {
         priceLinesRef.current.push(
           mainSeries.createPriceLine({
             price: fib.price,
-            color: fib.label.includes("61.8") ? "#10b981" : "#f3a938",
+            color: fib.label.includes("61.8") ? "#10b981" : fibColor,
             lineWidth: 1,
             lineStyle: LineStyle.Dotted,
             title: fib.label,
@@ -1390,12 +1035,16 @@ export function TradingChart({
     }
 
     if (activeOverlays.includes("vpvr")) {
-      const vp = calcVolumeProfile(candles.slice(-200), 24);
+      const vpRows = Math.max(
+        8,
+        Math.min(60, indicatorSettings.vpvrRows ?? DEFAULT_INDICATOR_SETTINGS.vpvrRows)
+      );
+      const vp = calcVolumeProfile(candles.slice(-200), vpRows);
       if (vp.pocPrice !== null) {
         priceLinesRef.current.push(
           mainSeries.createPriceLine({
             price: vp.pocPrice,
-            color: "#f5a623",
+            color: indicatorSettings.vpvrPocColor ?? DEFAULT_INDICATOR_SETTINGS.vpvrPocColor,
             lineWidth: 2,
             lineStyle: LineStyle.Solid,
             title: "VPVR POC",
@@ -1404,21 +1053,65 @@ export function TradingChart({
       }
     }
 
-    const activePred = predictionOverlayRef.current;
-    if (activePred && activePred.direction !== "no_trade" && candles.length > 0) {
+    lastDisplayCountRef.current = displayCandles.length;
+    if (displayCandles.length > 0) {
+      lastScopeKeyRef.current = scopeKey;
+    }
+
+    if (isSameScope && displayCandles.length > 0) {
+      // Preserve current zoom scale & visible time period when switching chart types/overlays
       try {
-        chart.timeScale().setVisibleLogicalRange({
-          from: Math.max(0, candles.length - 44),
-          to: candles.length + 38,
-        });
+        if (savedLogicalRange && displayCandles.length === prevCount) {
+          chart.timeScale().setVisibleLogicalRange(savedLogicalRange);
+        } else if (savedTimeRange) {
+          let fromIdx = displayCandles.findIndex(
+            (c) => c.time >= savedTimeRange!.from
+          );
+          if (fromIdx < 0) fromIdx = 0;
+          let toIdx = displayCandles.length - 1;
+          for (let i = displayCandles.length - 1; i >= 0; i--) {
+            if (displayCandles[i].time <= savedTimeRange.to) {
+              toIdx = i;
+              break;
+            }
+          }
+          if (toIdx - fromIdx < 8) {
+            fromIdx = Math.max(0, toIdx - 24);
+          }
+          chart.timeScale().setVisibleLogicalRange({
+            from: fromIdx,
+            to: Math.max(fromIdx + 8, toIdx + 2),
+          });
+        } else if (savedLogicalRange) {
+          chart.timeScale().setVisibleLogicalRange(savedLogicalRange);
+        }
       } catch {
-        chart.timeScale().fitContent();
+        // ignore if range cannot be applied
       }
     } else {
-      chart.timeScale().fitContent();
+      const activePred = predictionOverlayRef.current;
+      if (
+        activePred &&
+        activePred.direction !== "no_trade" &&
+        candles.length > 0
+      ) {
+        try {
+          chart.timeScale().setVisibleLogicalRange({
+            from: Math.max(0, candles.length - 44),
+            to: candles.length + 38,
+          });
+        } catch {
+          chart.timeScale().fitContent();
+        }
+      } else {
+        chart.timeScale().fitContent();
+      }
     }
     setRenderTick((n) => n + 1);
   }, [
+    symbol,
+    market,
+    timeframe,
     candles,
     activeOverlays,
     chartType,
@@ -1505,9 +1198,21 @@ export function TradingChart({
       predictionBoundsSeriesRef.current = boundsSeries;
     }
 
+    const ecPlan = predictionOverlay.executionPlan?.entryConfirmation;
+    const isBreakFirstLine =
+      ecPlan?.setupStyle === "trendline_break" ||
+      ecPlan?.setupStyle === "break_and_retest";
+    const canonicalEntryPrice =
+      ecPlan?.postConfirmationEntryPrice ??
+      (ecPlan
+        ? isBreakFirstLine
+          ? ecPlan.retestLevel
+          : ecPlan.confirmationPrice
+        : predictionOverlay.entry);
+
     predictionLinesRef.current.push(
       series.createPriceLine({
-        price: predictionOverlay.entry,
+        price: canonicalEntryPrice,
         color: "#f5a623",
         lineWidth: 1,
         lineStyle: LineStyle.Dashed,
@@ -1553,16 +1258,54 @@ export function TradingChart({
         candles,
         predictionOverlay.createdAt
       );
+      // Include timestamps of all active AI drawing tools so nothing is clipped off-screen
+      const toolTimes: number[] = [];
+      const ct = predictionOverlay.chartTools;
+      if (ct) {
+        for (const ob of ct.orderBlocks ?? []) if (ob.time) toolTimes.push(ob.time);
+        for (const fvg of ct.fairValueGaps ?? []) if (fvg.time) toolTimes.push(fvg.time);
+        for (const sd of ct.supplyDemandZones ?? []) if (sd.time) toolTimes.push(sd.time);
+        if (ct.structureEvent?.time) toolTimes.push(ct.structureEvent.time);
+        if (ct.regressionChannel?.startTime) toolTimes.push(ct.regressionChannel.startTime);
+        for (const sw of ct.swingWave ?? []) if (sw.time) toolTimes.push(sw.time);
+      }
+      const tlStart = predictionOverlay.executionPlan?.entryConfirmation?.trendline?.p1?.time;
+      if (tlStart) toolTimes.push(tlStart);
+
+      let earliestToolIdx = anchorIdx;
+      for (const tt of toolTimes) {
+        const idx = candles.findIndex((c) => c.time >= tt);
+        if (idx >= 0 && idx < earliestToolIdx) {
+          earliestToolIdx = idx;
+        }
+      }
       const zoomToPrediction = () => {
         try {
+          const paneW =
+            typeof chart.timeScale().width === "function"
+              ? chart.timeScale().width()
+              : window.innerWidth;
+          const isMobile = paneW > 0 && paneW < 640;
+          const maxToolLookback = isMobile ? 26 : 42;
+          const clampedToolIdx = Math.max(
+            anchorIdx - maxToolLookback,
+            earliestToolIdx
+          );
+          const defaultLookback = isMobile ? 22 : 34;
+          const from = Math.max(
+            0,
+            Math.min(anchorIdx - defaultLookback, clampedToolIdx - 5)
+          );
+          const predRightEdge = anchorIdx + (isMobile ? 22 : 30);
+          const isRecentPrediction = candles.length - 1 - anchorIdx <= 20;
+          const to = isRecentPrediction
+            ? Math.max(candles.length + 14, predRightEdge)
+            : predRightEdge;
           chart.priceScale(appearance.priceScalePosition).applyOptions({
             autoScale: true,
-            scaleMargins: { top: 0.06, bottom: 0.09 },
+            scaleMargins: { top: 0.1, bottom: 0.14 },
           });
-          chart.timeScale().setVisibleLogicalRange({
-            from: Math.max(0, anchorIdx - 18),
-            to: Math.max(candles.length + 12, anchorIdx + 30),
-          });
+          chart.timeScale().setVisibleLogicalRange({ from, to });
         } catch {
           // ignore if chart unmounting
         }
@@ -1599,7 +1342,11 @@ export function TradingChart({
     } else if (
       chartType !== "heikin_ashi" &&
       chartType !== "renko" &&
-      chartType !== "linebreak"
+      chartType !== "linebreak" &&
+      chartType !== "kagi" &&
+      chartType !== "point_figure" &&
+      chartType !== "range_bars" &&
+      chartType !== "tick"
     ) {
       mainSeriesRef.current.update({
         time: latestTick.time as UTCTimestamp,
@@ -1744,9 +1491,34 @@ export function TradingChart({
       : null;
 
   const vpvrProfile = useMemo(() => {
-    if (!activeOverlays.includes("vpvr") || candles.length === 0) return null;
+    if (
+      (!activeOverlays.includes("vpvr") && chartType !== "volume_profile") ||
+      candles.length === 0
+    ) {
+      return null;
+    }
     return calcVolumeProfile(candles.slice(-200), 24);
-  }, [activeOverlays, candles]);
+  }, [activeOverlays, chartType, candles]);
+
+  const tpoProfile = useMemo(() => {
+    if (chartType !== "market_profile" || candles.length === 0) return null;
+    return computeTpoProfile(candles.slice(-200), 28);
+  }, [chartType, candles]);
+
+  const domLadder = useMemo(() => {
+    if (chartType !== "dom" || candles.length < 5) return null;
+    return computeDerivedDom(candles, 10);
+  }, [chartType, candles]);
+
+  const liquidityZones = useMemo(() => {
+    if (chartType !== "liquidity_heatmap" || candles.length < 5) return [];
+    return computeInChartLiquidityZones(candles, 26);
+  }, [chartType, candles]);
+
+  const pnfOverlayCols = useMemo(() => {
+    if (chartType !== "point_figure" || candles.length < 2) return [];
+    return computePointAndFigure(candles, 3);
+  }, [chartType, candles]);
 
   return (
     <div className="space-y-1.5">
@@ -1807,14 +1579,14 @@ export function TradingChart({
             {countdownText && (
               <span
                 title="Countdown to bar close"
-                className="rounded bg-surface-muted px-1.5 py-0.5 font-mono text-[10px] text-ink-muted"
+                className="hidden rounded bg-surface-muted px-1.5 py-0.5 font-mono text-[10px] text-ink-muted sm:inline-block"
               >
                 ⏱ {countdownText}
               </span>
             )}
             <span
               title={`Chart times automatically matched to your local timezone (${LOCAL_TIMEZONE})`}
-              className="rounded bg-surface-muted px-1.5 py-0.5 font-mono text-[10px] text-ink-muted"
+              className="hidden rounded bg-surface-muted px-1.5 py-0.5 font-mono text-[10px] text-ink-muted sm:inline"
             >
               {LOCAL_UTC_OFFSET_LABEL}
             </span>
@@ -1967,8 +1739,316 @@ export function TradingChart({
           <div
             ref={mainContainerRef}
             style={{ height: mainHeight }}
-            className="w-full"
+            className="w-full touch-pan-y"
           />
+
+          {/* Mobile-only compact 1-thumb zoom controls (hidden on desktop sm+) */}
+          <div className="absolute bottom-8 right-16 z-20 inline-flex items-center gap-0.5 rounded-lg border border-subtle/80 bg-surface/90 p-0.5 text-xs shadow-md backdrop-blur-sm sm:hidden">
+            <button
+              type="button"
+              aria-label="Zoom out chart"
+              onClick={() => {
+                const c = mainChartRef.current;
+                if (!c) return;
+                const lr = c.timeScale().getVisibleLogicalRange();
+                if (!lr) return;
+                const span = lr.to - lr.from;
+                const delta = Math.max(4, span * 0.25);
+                c.timeScale().setVisibleLogicalRange({
+                  from: lr.from - delta,
+                  to: lr.to + delta * 0.3,
+                });
+              }}
+              className="flex h-7 w-7 items-center justify-center rounded-md font-bold text-ink active:bg-surface-muted"
+            >
+              −
+            </button>
+            <button
+              type="button"
+              aria-label="Fit chart"
+              onClick={() => mainChartRef.current?.timeScale().fitContent()}
+              className="flex h-7 items-center justify-center rounded-md px-1.5 text-[10px] font-semibold text-ink-secondary active:bg-surface-muted"
+            >
+              Fit
+            </button>
+            <button
+              type="button"
+              aria-label="Zoom in chart"
+              onClick={() => {
+                const c = mainChartRef.current;
+                if (!c) return;
+                const lr = c.timeScale().getVisibleLogicalRange();
+                if (!lr) return;
+                const span = lr.to - lr.from;
+                if (span <= 10) return;
+                const delta = Math.min((span - 10) * 0.45, span * 0.22);
+                c.timeScale().setVisibleLogicalRange({
+                  from: lr.from + delta,
+                  to: lr.to - delta * 0.3,
+                });
+              }}
+              className="flex h-7 w-7 items-center justify-center rounded-md font-bold text-ink active:bg-surface-muted"
+            >
+              +
+            </button>
+          </div>
+          {/* Liquidity Heatmap In-Chart Bands */}
+          {chartType === "liquidity_heatmap" && liquidityZones.length > 0 && (
+            <svg
+              width={chartWidth}
+              height={mainHeight}
+              className="pointer-events-none absolute left-0 top-0 z-[4] block"
+            >
+              {liquidityZones.map((z, i) => {
+                const pTop = mainSeriesRef.current?.priceToCoordinate(z.priceHigh);
+                const pBot = mainSeriesRef.current?.priceToCoordinate(z.priceLow);
+                if (pTop == null || pBot == null) return null;
+                const y = Math.min(Number(pTop), Number(pBot));
+                const h = Math.max(3, Math.abs(Number(pBot) - Number(pTop)));
+                const alpha = Math.min(0.42, 0.08 + z.intensity * 0.34);
+                const fill =
+                  z.side === "sell"
+                    ? `rgba(245, 158, 11, ${alpha.toFixed(2)})`
+                    : `rgba(6, 182, 212, ${alpha.toFixed(2)})`;
+                return (
+                  <rect
+                    key={i}
+                    x={0}
+                    y={y}
+                    width={Math.max(0, chartWidth - 68)}
+                    height={h}
+                    fill={fill}
+                  />
+                );
+              })}
+              <text
+                x={10}
+                y={mainHeight - 10}
+                fontSize={10}
+                fontWeight={700}
+                fill="#f59e0b"
+              >
+                LIQUIDITY HEATMAP (DERIVED FROM OHLCV VOLUME CLUSTERS)
+              </text>
+            </svg>
+          )}
+
+          {/* Point & Figure X / O Column Overlay */}
+          {chartType === "point_figure" && pnfOverlayCols.length > 0 && (
+            <svg
+              width={chartWidth}
+              height={mainHeight}
+              className="pointer-events-none absolute left-0 top-0 z-[5] block"
+            >
+              {pnfOverlayCols.slice(-45).map((col, idx) => {
+                const pxTop = converter.toPixel({ time: col.time, price: col.high });
+                const pxBot = converter.toPixel({ time: col.time, price: col.low });
+                if (!pxTop || !pxBot) return null;
+                const stepY =
+                  Math.abs(pxBot.y - pxTop.y) / Math.max(1, col.boxes);
+                if (stepY < 7) return null;
+                const count = Math.min(18, col.boxes);
+                return Array.from({ length: count }).map((_, bIdx) => {
+                  const cy = Math.min(pxTop.y, pxBot.y) + stepY * (bIdx + 0.5);
+                  return (
+                    <text
+                      key={`${idx}-${bIdx}`}
+                      x={pxTop.x}
+                      y={cy + 3.5}
+                      textAnchor="middle"
+                      fontSize={Math.min(12, Math.max(8, stepY * 0.85))}
+                      fontWeight={800}
+                      fill={col.isX ? "#10b981" : "#f43f5e"}
+                    >
+                      {col.isX ? "X" : "O"}
+                    </text>
+                  );
+                });
+              })}
+            </svg>
+          )}
+
+          {/* Footprint Buy/Sell Delta Badges Overlay */}
+          {chartType === "footprint" && candles.length > 0 && (
+            <svg
+              width={chartWidth}
+              height={mainHeight}
+              className="pointer-events-none absolute left-0 top-0 z-[6] block"
+            >
+              {candles.slice(-26).map((c) => {
+                const pxHigh = converter.toPixel({ time: c.time, price: c.high });
+                const pxLow = converter.toPixel({ time: c.time, price: c.low });
+                if (!pxHigh || !pxLow) return null;
+                if (pxHigh.x < 16 || pxHigh.x > chartWidth - 84) return null;
+                const rng = Math.max(1e-9, c.high - c.low);
+                const buyFrac = Math.min(0.95, Math.max(0.05, (c.close - c.low) / rng));
+                const vol = Math.max(1, c.volume || 1);
+                const delta = Math.round(vol * (buyFrac - (1 - buyFrac)));
+                const isPos = delta >= 0;
+                const label = `${isPos ? "+" : ""}${Math.abs(delta) >= 1000 ? `${(delta / 1000).toFixed(1)}K` : delta}`;
+                return (
+                  <g key={c.time}>
+                    <rect
+                      x={pxHigh.x - 18}
+                      y={isPos ? pxLow.y + 4 : Math.max(4, pxHigh.y - 18)}
+                      width={36}
+                      height={14}
+                      rx={3}
+                      fill={isPos ? "rgba(16,185,129,0.22)" : "rgba(239,68,68,0.22)"}
+                      stroke={isPos ? "#10b981" : "#ef4444"}
+                      strokeWidth={0.7}
+                    />
+                    <text
+                      x={pxHigh.x}
+                      y={isPos ? pxLow.y + 14 : Math.max(14, pxHigh.y - 8)}
+                      textAnchor="middle"
+                      fontSize={8.5}
+                      fontWeight={700}
+                      fill={isPos ? "#34d399" : "#f87171"}
+                    >
+                      {label}
+                    </text>
+                  </g>
+                );
+              })}
+              <text
+                x={10}
+                y={mainHeight - 10}
+                fontSize={10}
+                fontWeight={700}
+                fill="#94a3b8"
+              >
+                FOOTPRINT DELTA (MODELED FROM OHLCV BUY/SELL PRESSURE)
+              </text>
+            </svg>
+          )}
+
+          {/* Market Profile (TPO) Histogram Overlay */}
+          {tpoProfile && tpoProfile.maxCount > 0 && (
+            <svg
+              width={chartWidth}
+              height={mainHeight}
+              className="pointer-events-none absolute left-0 top-0 z-[5] block"
+            >
+              {tpoProfile.buckets.map((b, i) => {
+                const pTop = mainSeriesRef.current?.priceToCoordinate(b.priceHigh);
+                const pBot = mainSeriesRef.current?.priceToCoordinate(b.priceLow);
+                if (pTop == null || pBot == null) return null;
+                const y = Math.min(Number(pTop), Number(pBot));
+                const h = Math.max(2, Math.abs(Number(pBot) - Number(pTop)) - 1);
+                const maxBarW = Math.min(140, chartWidth * 0.2);
+                const totalW = (b.count / tpoProfile.maxCount) * maxBarW;
+                const rightEdge = Math.max(80, chartWidth - 72);
+                const fill = b.isPoc
+                  ? "rgba(245, 166, 35, 0.7)"
+                  : b.inValueArea
+                    ? "rgba(56, 189, 248, 0.38)"
+                    : "rgba(148, 163, 184, 0.22)";
+                return (
+                  <rect
+                    key={i}
+                    x={rightEdge - totalW}
+                    y={y}
+                    width={totalW}
+                    height={h}
+                    rx={1.5}
+                    fill={fill}
+                  />
+                );
+              })}
+              {tpoProfile.pocPrice !== null && (() => {
+                const pocY = mainSeriesRef.current?.priceToCoordinate(tpoProfile.pocPrice);
+                if (pocY == null) return null;
+                return (
+                  <g>
+                    <line
+                      x1={0}
+                      y1={Number(pocY)}
+                      x2={Math.max(0, chartWidth - 72)}
+                      y2={Number(pocY)}
+                      stroke="#f5a623"
+                      strokeWidth={1.3}
+                      strokeDasharray="4 3"
+                    />
+                    <text
+                      x={10}
+                      y={Number(pocY) - 4}
+                      fontSize={9.5}
+                      fontWeight={700}
+                      fill="#f5a623"
+                    >
+                      TPO POC {tpoProfile.pocPrice.toFixed(tpoProfile.pocPrice < 1 ? 4 : 2)}
+                    </text>
+                  </g>
+                );
+              })()}
+            </svg>
+          )}
+
+          {/* Depth of Market (DOM) Ladder Card */}
+          {chartType === "dom" && domLadder && (
+            <div className="absolute right-[72px] top-12 z-[15] w-48 rounded-xl border border-subtle bg-surface/95 p-2 text-[10px] shadow-2xl backdrop-blur-sm">
+              <div className="mb-1 flex items-center justify-between border-b border-subtle pb-1">
+                <span className="font-bold uppercase tracking-wider text-ink">
+                  DOM Ladder
+                </span>
+                <span className="rounded bg-amber-500/15 px-1 py-0.5 text-[9px] font-semibold text-amber-400">
+                  Modeled
+                </span>
+              </div>
+              <div className="grid grid-cols-2 px-1 text-[9px] font-semibold uppercase text-ink-muted">
+                <span>Price</span>
+                <span className="text-right">Size</span>
+              </div>
+              <div className="mt-0.5 space-y-px font-mono">
+                {domLadder.asks.slice(-7).map((lvl, idx) => (
+                  <div
+                    key={`a-${idx}`}
+                    className="relative flex items-center justify-between overflow-hidden rounded px-1 py-0.5"
+                  >
+                    <div
+                      className="absolute inset-y-0 right-0 bg-rose-500/18"
+                      style={{ width: `${(lvl.total / domLadder.maxTotal) * 100}%` }}
+                    />
+                    <span className="relative text-rose-400">
+                      {lvl.price.toFixed(lvl.price < 1 ? 4 : 2)}
+                    </span>
+                    <span className="relative text-ink-secondary">
+                      {lvl.size >= 1000
+                        ? `${(lvl.size / 1000).toFixed(1)}K`
+                        : lvl.size.toFixed(1)}
+                    </span>
+                  </div>
+                ))}
+                <div className="my-1 flex items-center justify-between rounded border border-subtle/80 bg-surface-muted/80 px-1.5 py-0.5 font-bold text-ink">
+                  <span>{domLadder.mid.toFixed(domLadder.mid < 1 ? 4 : 2)}</span>
+                  <span className="text-[9px] font-normal text-ink-muted">
+                    Sprd {domLadder.spread.toFixed(domLadder.mid < 1 ? 4 : 2)}
+                  </span>
+                </div>
+                {domLadder.bids.slice(0, 7).map((lvl, idx) => (
+                  <div
+                    key={`b-${idx}`}
+                    className="relative flex items-center justify-between overflow-hidden rounded px-1 py-0.5"
+                  >
+                    <div
+                      className="absolute inset-y-0 right-0 bg-emerald-500/18"
+                      style={{ width: `${(lvl.total / domLadder.maxTotal) * 100}%` }}
+                    />
+                    <span className="relative text-emerald-400">
+                      {lvl.price.toFixed(lvl.price < 1 ? 4 : 2)}
+                    </span>
+                    <span className="relative text-ink-secondary">
+                      {lvl.size >= 1000
+                        ? `${(lvl.size / 1000).toFixed(1)}K`
+                        : lvl.size.toFixed(1)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Volume Profile (VPVR) Histogram Overlay */}
           {vpvrProfile && vpvrProfile.maxVolume > 0 && (
             <svg
@@ -2105,12 +2185,17 @@ export function TradingChart({
             activeTool={activeTool}
             timeframe={timeframe}
             drawings={drawings}
-            defaultStyle={defaultDrawingStyle}
+            defaultStyle={resolveDrawingStyle(
+              activeTool,
+              defaultDrawingStyle,
+              perToolStyles
+            )}
             candles={candles}
             magnetMode={magnetMode}
             converter={converter}
             width={chartWidth}
             height={mainHeight}
+            renderTick={renderTick}
             hidden={hideDrawings}
             locked={lockDrawings}
             selectedId={selectedDrawingId}
@@ -2129,7 +2214,7 @@ export function TradingChart({
           minHeight={240}
           maxHeight={1100}
           onChangeHeight={onMainHeightChange}
-          onReset={() => onMainHeightChange(500)}
+          onReset={() => onMainHeightChange(560)}
         />
       </div>
 
@@ -2140,7 +2225,7 @@ export function TradingChart({
           oscId={oscId}
           candles={candles}
           settings={indicatorSettings}
-          height={subHeights[oscId] ?? 150}
+          height={subHeights[oscId] ?? 115}
           chartColors={chartColors}
           showGrid={appearance.showGrid}
           visibleRange={syncedRange}
@@ -2151,4 +2236,4 @@ export function TradingChart({
       ))}
     </div>
   );
-}
+});

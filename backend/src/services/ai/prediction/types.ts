@@ -24,6 +24,7 @@ export interface TraderContextDto {
   fundingExtreme: string | null;
   liquidationTrapWarning?: string | null;
   expectancyWarning?: string | null;
+  orderFlowConflictWarning?: string | null;
 }
 
 export interface AppliedAiRiskReviewDto extends AiRiskReviewDto {
@@ -55,7 +56,8 @@ export interface PredictionDto {
     | "hit_tp"
     | "hit_sl"
     | "expired"
-    | "untriggered";
+    | "untriggered"
+    | "manually_closed";
   model_used: string;
   headline: string;
   explanation: string;
@@ -171,6 +173,9 @@ export interface PredictionDto {
     parabolicSar?: { value: number; direction: "bullish" | "bearish" } | null;
     swingWave?: Array<{ time: number; price: number; label: string }> | null;
     activeIndicatorsUsed?: string[];
+    playbook?: string;
+    selectedIndicators?: string[];
+    selectedDrawingTools?: string[];
   } | null;
   agent_steps?: AgentStepDto[];
   mtf_agreement?: MtfAgreementSummary | null;

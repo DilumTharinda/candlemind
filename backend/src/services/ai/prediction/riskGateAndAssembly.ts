@@ -263,6 +263,9 @@ export function applyRiskRewardGateAndAssemble(params: {
   if (deterministicVerdict?.traderContext?.expectancyWarning) {
     warnings.add(deterministicVerdict.traderContext.expectancyWarning);
   }
+  if (deterministicVerdict?.traderContext?.orderFlowConflictWarning) {
+    warnings.add(deterministicVerdict.traderContext.orderFlowConflictWarning);
+  }
 
   // Enforce deterministic direction & confidence when computed (prevents LLM flip-flopping!)
   let direction: PredictionDto["direction"] =
@@ -693,6 +696,24 @@ export function applyRiskRewardGateAndAssemble(params: {
         }
         return list;
       })(),
+      playbook:
+        direction === "long"
+          ? signals.tradeFraming.long.executionPlan.entryConfirmation?.setupStyle
+          : direction === "short"
+            ? signals.tradeFraming.short.executionPlan.entryConfirmation?.setupStyle
+            : undefined,
+      selectedIndicators:
+        direction === "long"
+          ? signals.tradeFraming.long.executionPlan.entryConfirmation?.selectedIndicators
+          : direction === "short"
+            ? signals.tradeFraming.short.executionPlan.entryConfirmation?.selectedIndicators
+            : undefined,
+      selectedDrawingTools:
+        direction === "long"
+          ? signals.tradeFraming.long.executionPlan.entryConfirmation?.selectedDrawingTools
+          : direction === "short"
+            ? signals.tradeFraming.short.executionPlan.entryConfirmation?.selectedDrawingTools
+            : undefined,
     },
     disclaimer: DISCLAIMER,
     engine_version: ENGINE_VERSION,

@@ -146,7 +146,19 @@ export function computeDeterministicVerdict(params: {
     flowScore += avgSent * 55;
   }
   if (supporting?.orderBook) {
-    const obBoost = supporting.orderBook.spoofWallFiltered ? 18 : 24;
+    const totalBookUsd =
+      (supporting.orderBook.bidVolumeUsd ?? 0) +
+      (supporting.orderBook.askVolumeUsd ?? 0);
+    const depthScale =
+      totalBookUsd < 50_000 ? 0.35 : totalBookUsd < 250_000 ? 0.65 : 1.0;
+    const tfScale =
+      signals.timeframe === "4h" ||
+      signals.timeframe === "1d" ||
+      signals.timeframe === "1w"
+        ? 0.5
+        : 1.0;
+    const baseBoost = supporting.orderBook.spoofWallFiltered ? 18 : 24;
+    const obBoost = Math.max(4, Math.round(baseBoost * depthScale * tfScale));
     if (supporting.orderBook.imbalance === "buy_pressure") {
       hasFlow = true;
       flowScore += obBoost;
@@ -308,8 +320,18 @@ export function computeDeterministicVerdict(params: {
   const isSqueeze = signals.indicators.regime.squeeze;
   const emaStretch = signals.indicators.rating.ema20StretchAtr ?? null;
   const rsi14 = signals.indicators.oscillators.rsi14;
+  const stochRsiK = signals.indicators.extended?.stochRsiK ?? null;
+  const bb = signals.indicators.volatility.bollinger;
+  const atrForGuard = signals.indicators.volatility.atr14 ?? lastPx * 0.015;
   const regime = signals.indicators.regime.regime;
   const dr = signals.smc.dealingRange ?? null;
+  const exhaustionBase = signals.exhaustionBase ?? null;
+  const isFreshSqueezeBreakoutLong =
+    signals.tradeFraming.long.executionPlan.entryConfirmation?.setupStyle ===
+    "squeeze_breakout";
+  const isFreshSqueezeBreakoutShort =
+    signals.tradeFraming.short.executionPlan.entryConfirmation?.setupStyle ===
+    "squeeze_breakout";
 
   if (eventGate.hasCriticalAssetHazard) {
     noTradeReason = `Active asset security or exchange halt hazard detected (${eventGate.detectedEvents.join(", ")}) — standing aside until resolved.`;
@@ -318,11 +340,27 @@ export function computeDeterministicVerdict(params: {
   } else if (isSqueeze && Math.abs(compositeScore) < CONVICTION_THRESHOLD + 10) {
     noTradeReason = `Volatility squeeze active (coiled range) — direction is not yet confirmed. Waiting for a clean breakout close.`;
   } else if (compositeScore >= CONVICTION_THRESHOLD) {
+    const longExtremeClimax =
+      (emaStretch !== null && emaStretch >= 2.65) ||
+      (emaStretch !== null && emaStretch >= 2.15 && (rsi14 === null || rsi14 >= 66));
     const longOverextendedTrend =
       regime === "trending_up" &&
-      emaStretch !== null &&
-      emaStretch > 2.65 &&
-      (rsi14 === null || rsi14 > 78);
+      (longExtremeClimax ||
+        (!isFreshSqueezeBreakoutLong &&
+          ((emaStretch !== null && emaStretch >= 1.65 && (rsi14 === null || rsi14 >= 62)) ||
+            (rsi14 !== null && rsi14 >= 74 && emaStretch !== null && emaStretch >= 1.35) ||
+            (stochRsiK !== null &&
+              stochRsiK >= 88 &&
+              emaStretch !== null &&
+              emaStretch >= 1.35) ||
+            (bb.upper !== null &&
+              lastPx >= bb.upper - atrForGuard * 0.15 &&
+              rsi14 !== null &&
+              rsi14 >= 65 &&
+              emaStretch !== null &&
+              emaStretch >= 1.3 &&
+              dr !== null &&
+              dr.positionPct >= 80))));
     const longOverextendedRange =
       regime !== "trending_up" &&
       ((emaStretch !== null && emaStretch > 1.45) ||
@@ -330,10 +368,20 @@ export function computeDeterministicVerdict(params: {
     const overextendedLong = longOverextendedTrend || longOverextendedRange;
     const poorLongLocation =
       dr !== null &&
-      regime !== "trending_up" &&
-      (dr.positionPct >= 72 || (regime === "ranging" && dr.positionPct >= 40 && dr.positionPct <= 60));
+      ((regime !== "trending_up" &&
+        (dr.positionPct >= 72 ||
+          (regime === "ranging" &&
+            dr.positionPct >= 40 &&
+            dr.positionPct <= 60))) ||
+        (regime === "trending_up" &&
+          !isFreshSqueezeBreakoutLong &&
+          dr.positionPct >= 86 &&
+          emaStretch !== null &&
+          emaStretch >= 1.45));
 
-    if (overextendedLong) {
+    if (exhaustionBase?.kind === "buyer_exhaustion_ceiling") {
+      noTradeReason = exhaustionBase.reason;
+    } else if (overextendedLong) {
       noTradeReason = `Anti-chase guard: price is overextended upward (${emaStretch !== null ? `+${emaStretch}× ATR from EMA20` : "stretched"}${rsi14 !== null ? `, RSI ${rsi14}` : ""}) — wait for a pullback to EMA20/Order Block instead of buying the top.`;
     } else if (poorLongLocation) {
       noTradeReason = `Poor trade location (${dr!.zone} · ${dr!.positionPct}% of dealing range in ${regime.replace(/_/g, " ")} market) — wait for a discount pullback near support.`;
@@ -371,11 +419,27 @@ export function computeDeterministicVerdict(params: {
       }
     }
   } else if (compositeScore <= -CONVICTION_THRESHOLD) {
+    const shortExtremeClimax =
+      (emaStretch !== null && emaStretch <= -2.65) ||
+      (emaStretch !== null && emaStretch <= -2.15 && (rsi14 === null || rsi14 <= 34));
     const shortOverextendedTrend =
       regime === "trending_down" &&
-      emaStretch !== null &&
-      emaStretch < -2.65 &&
-      (rsi14 === null || rsi14 < 22);
+      (shortExtremeClimax ||
+        (!isFreshSqueezeBreakoutShort &&
+          ((emaStretch !== null && emaStretch <= -1.65 && (rsi14 === null || rsi14 <= 38)) ||
+            (rsi14 !== null && rsi14 <= 26 && emaStretch !== null && emaStretch <= -1.35) ||
+            (stochRsiK !== null &&
+              stochRsiK <= 12 &&
+              emaStretch !== null &&
+              emaStretch <= -1.35) ||
+            (bb.lower !== null &&
+              lastPx <= bb.lower + atrForGuard * 0.15 &&
+              rsi14 !== null &&
+              rsi14 <= 35 &&
+              emaStretch !== null &&
+              emaStretch <= -1.3 &&
+              dr !== null &&
+              dr.positionPct <= 20))));
     const shortOverextendedRange =
       regime !== "trending_down" &&
       ((emaStretch !== null && emaStretch < -1.45) ||
@@ -383,10 +447,20 @@ export function computeDeterministicVerdict(params: {
     const overextendedShort = shortOverextendedTrend || shortOverextendedRange;
     const poorShortLocation =
       dr !== null &&
-      regime !== "trending_down" &&
-      (dr.positionPct <= 28 || (regime === "ranging" && dr.positionPct >= 40 && dr.positionPct <= 60));
+      ((regime !== "trending_down" &&
+        (dr.positionPct <= 28 ||
+          (regime === "ranging" &&
+            dr.positionPct >= 40 &&
+            dr.positionPct <= 60))) ||
+        (regime === "trending_down" &&
+          !isFreshSqueezeBreakoutShort &&
+          dr.positionPct <= 14 &&
+          emaStretch !== null &&
+          emaStretch <= -1.45));
 
-    if (overextendedShort) {
+    if (exhaustionBase?.kind === "seller_absorption_floor") {
+      noTradeReason = exhaustionBase.reason;
+    } else if (overextendedShort) {
       noTradeReason = `Anti-chase guard: price is overextended downward (${emaStretch !== null ? `${emaStretch}× ATR from EMA20` : "stretched"}${rsi14 !== null ? `, RSI ${rsi14}` : ""}) — avoiding shorting the floor; wait for a rally retest to EMA20/Order Block.`;
     } else if (poorShortLocation) {
       noTradeReason = `Poor trade location (${dr!.zone} · ${dr!.positionPct}% of dealing range in ${regime.replace(/_/g, " ")} market) — wait for a premium rally retest before shorting.`;
@@ -429,6 +503,66 @@ export function computeDeterministicVerdict(params: {
       : `Mixed signals: composite conviction score (${compositeScore > 0 ? "+" : ""}${compositeScore}/100) is inside the neutral zone (-${CONVICTION_THRESHOLD} to +${CONVICTION_THRESHOLD}). Waiting for a clearer trend or breakout.`;
   }
 
+  // Order-Book vs. Direction & Contrarian Extreme Sentiment Conflict Guard
+  const ob = supporting?.orderBook ?? null;
+  const fgValue = supporting?.fearGreed?.value ?? null;
+  const totalBookUsd =
+    (ob?.bidVolumeUsd ?? 0) + (ob?.askVolumeUsd ?? 0);
+  const bidPct = ob?.smoothedBidRatioPercent ?? ob?.bidRatioPercent ?? 50;
+  const shortOpposed =
+    direction === "short" &&
+    ob?.imbalance === "buy_pressure" &&
+    (totalBookUsd >= 50_000 || bidPct >= 65);
+  const longOpposed =
+    direction === "long" &&
+    ob?.imbalance === "sell_pressure" &&
+    (totalBookUsd >= 50_000 || 100 - bidPct >= 65);
+  const hasOrderBookConflict = shortOpposed || longOpposed;
+  const shortExtremeFearConflict =
+    direction === "short" &&
+    fgValue !== null &&
+    fgValue <= 20 &&
+    ob?.imbalance === "buy_pressure";
+  const longExtremeGreedConflict =
+    direction === "long" &&
+    fgValue !== null &&
+    fgValue >= 80 &&
+    ob?.imbalance === "sell_pressure";
+  const hasSentimentOrderFlowConflict =
+    shortExtremeFearConflict || longExtremeGreedConflict;
+
+  let orderFlowPenalty = 0;
+  if (hasOrderBookConflict) {
+    orderFlowPenalty +=
+      totalBookUsd >= 250_000 ? 8 : totalBookUsd >= 50_000 ? 6 : 5;
+  }
+  if (hasSentimentOrderFlowConflict) {
+    orderFlowPenalty += 4;
+  }
+
+  let orderFlowConflictWarning: string | null = null;
+  if (hasSentimentOrderFlowConflict && ob) {
+    const sideLabel = direction === "short" ? "bids" : "asks";
+    const pctLabel =
+      direction === "short" ? Math.round(bidPct) : Math.round(100 - bidPct);
+    const sideUsd =
+      direction === "short" ? ob.bidVolumeUsd ?? 0 : ob.askVolumeUsd ?? 0;
+    const usdK = Math.round(sideUsd / 1000);
+    const sentimentLabel =
+      direction === "short"
+        ? `Extreme Fear (${fgValue}/100)`
+        : `Extreme Greed (${fgValue}/100)`;
+    orderFlowConflictWarning = `Order-flow & contrarian sentiment conflict: live ${sideLabel} (${pctLabel}% · $${usdK}K on ${ob.exchange}) oppose the ${direction} setup during ${sentimentLabel}. High squeeze/absorption risk — wait for ${direction === "short" ? "bid wall absorption and breakdown close" : "ask wall absorption and breakout close"} before entering.`;
+  } else if (hasOrderBookConflict && ob) {
+    const sideLabel = direction === "short" ? "bids" : "asks";
+    const pctLabel =
+      direction === "short" ? Math.round(bidPct) : Math.round(100 - bidPct);
+    const sideUsd =
+      direction === "short" ? ob.bidVolumeUsd ?? 0 : ob.askVolumeUsd ?? 0;
+    const usdK = Math.round(sideUsd / 1000);
+    orderFlowConflictWarning = `Order-book conflict: live ${sideLabel} (${pctLabel}% · $${usdK}K on ${ob.exchange}) oppose the ${direction} setup — wait for ${direction === "short" ? "bid wall absorption / breakdown close" : "ask wall absorption / breakout close"} before entering.`;
+  }
+
   // Phase D: Honest Bayesian-calibrated confidence instead of inflated linear score
   const mtfAligned =
     Boolean(mtf) &&
@@ -442,7 +576,7 @@ export function computeDeterministicVerdict(params: {
     mtfAligned,
     hasHighVolatility: signals.indicators.regime.highVolatilityWarning,
     hasVolumeConfirmation: signals.indicators.rating.volumeConfirmed,
-    confidencePenalty: htfGate?.confidencePenalty ?? 0,
+    confidencePenalty: (htfGate?.confidencePenalty ?? 0) + orderFlowPenalty,
     historicalSamples,
   });
 
@@ -456,6 +590,7 @@ export function computeDeterministicVerdict(params: {
     fundingExtreme: supporting?.derivatives?.fundingExtreme ?? null,
     liquidationTrapWarning,
     expectancyWarning: expectancyGate.warning,
+    orderFlowConflictWarning,
   };
 
   return {

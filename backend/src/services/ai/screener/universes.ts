@@ -324,6 +324,7 @@ export function computeSetupQuality(params: {
   bestRR: number;
   expectedR?: number | null;
   ema20StretchAtr?: number | null;
+  orderFlowConflict?: boolean;
 }): number {
   const convScore = Math.min(
     100,
@@ -331,16 +332,16 @@ export function computeSetupQuality(params: {
   );
   const mtfScore = Math.min(100, Math.max(0, params.alignedRatio * 100));
 
-  // Pullback value: rewards entries near EMA20 (0..0.85 ATR) and penalizes climax chases (>1.2 ATR)
+  // Pullback value: rewards entries near EMA20 (0..0.65 ATR) and penalizes climax chases (>1.15 ATR)
   let pullbackScore = 65;
   if (typeof params.ema20StretchAtr === "number") {
     const absStretch = Math.abs(params.ema20StretchAtr);
-    if (absStretch <= 0.85) {
-      pullbackScore = 95 - absStretch * 15;
-    } else if (absStretch <= 1.35) {
-      pullbackScore = Math.max(35, 82 - (absStretch - 0.85) * 90);
+    if (absStretch <= 0.65) {
+      pullbackScore = 98 - absStretch * 12;
+    } else if (absStretch <= 1.15) {
+      pullbackScore = Math.max(45, 90 - (absStretch - 0.65) * 90);
     } else {
-      pullbackScore = Math.max(5, 35 - (absStretch - 1.35) * 40);
+      pullbackScore = Math.max(5, 45 - (absStretch - 1.15) * 45);
     }
   }
 
@@ -359,14 +360,18 @@ export function computeSetupQuality(params: {
   const expR = params.expectedR ?? 0.15;
   const expScore = Math.max(0, Math.min(100, 45 + expR * 60));
 
-  return Math.round(
-    pullbackScore * 0.2 +
-      convScore * 0.22 +
-      expScore * 0.16 +
-      mtfScore * 0.18 +
-      rsScore * 0.1 +
+  const rawQuality = Math.round(
+    pullbackScore * 0.28 +
+      convScore * 0.2 +
+      expScore * 0.14 +
+      mtfScore * 0.16 +
+      rsScore * 0.08 +
       qualityCleanliness * 0.08 +
       rrScore * 0.06
+  );
+  return Math.max(
+    0,
+    Math.min(100, rawQuality - (params.orderFlowConflict ? 6 : 0))
   );
 }
 
@@ -406,7 +411,7 @@ export function applyCorrelationDiversification(
       if (!highestCorr || corr > highestCorr.corr) {
         highestCorr = { symbol: leader.symbol, corr };
       }
-      if (corr >= 0.85) {
+      if (corr >= 0.82) {
         highCorrCloneCount += 1;
       }
     }
@@ -417,20 +422,22 @@ export function applyCorrelationDiversification(
       return { ...cand, correlation_with_leader: null };
     }
 
-    const isClone = highestCorr.corr >= 0.85;
-    const penalty = isClone ? (highCorrCloneCount >= 2 ? 12 : 6) : 0;
-    const updatedWarnings =
-      isClone
-        ? Array.from(
-            new Set([
-              `High return correlation (${highestCorr.corr.toFixed(2)} with ${highestCorr.symbol}) — scale risk if trading both.`,
-              ...cand.risk_warnings,
-            ])
-          ).slice(0, 4)
-        : cand.risk_warnings;
+    const isClone = highestCorr.corr >= 0.82;
+    const demoteToWatchlist = isClone && highCorrCloneCount >= 2;
+    const penalty = isClone ? (demoteToWatchlist ? 12 : 6) : 0;
+    const cloneWarning = demoteToWatchlist
+      ? `Correlated clone (${highestCorr.corr.toFixed(2)} with ${highestCorr.symbol}) — moved to Watchlist to prevent concentrated squeeze risk.`
+      : `High return correlation (${highestCorr.corr.toFixed(2)} with ${highestCorr.symbol}) — scale risk if trading both.`;
+    const updatedWarnings = isClone
+      ? Array.from(new Set([cloneWarning, ...cand.risk_warnings])).slice(0, 4)
+      : cand.risk_warnings;
 
     return {
       ...cand,
+      tier: demoteToWatchlist ? "watchlist" : cand.tier,
+      trigger_condition: demoteToWatchlist
+        ? cloneWarning
+        : cand.trigger_condition,
       setup_quality: Math.max(1, cand.setup_quality - penalty),
       risk_warnings: updatedWarnings,
       correlation_with_leader: {

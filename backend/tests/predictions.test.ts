@@ -13,11 +13,11 @@ import { analyzeTechnicalSignals } from "../src/services/signals";
 function makeUptrendBars(count = 120): OhlcvBar[] {
   const bars: OhlcvBar[] = [];
   let price = 42000;
-  const startSec = Math.floor(Date.now() / 1000) - count * 3600;
+  const startSec = Math.floor(Date.now() / 1000) - (count + 4) * 3600;
   for (let i = 0; i < count; i++) {
-    const wave = Math.sin(i / 5) * 180;
+    const wave = Math.sin(i / 3.2) * 260;
     const open = price;
-    const close = price + 65 + wave * 0.15;
+    const close = price + 52 + wave * 0.5;
     const high = Math.max(open, close) + 120;
     const low = Math.min(open, close) - 110;
     bars.push({
@@ -29,6 +29,14 @@ function makeUptrendBars(count = 120): OhlcvBar[] {
       volume: 1000 + (i % 7) * 150,
     });
     price = close;
+  }
+  // Realistic pullback toward EMA20 followed by a healthy continuation bounce (avoids RSI=100 climax top)
+  if (bars.length >= 4) {
+    const tLast = bars[bars.length - 1].time;
+    const p0 = price;
+    bars.push({ time: tLast + 3600, open: p0, high: p0 + 60, low: p0 - 260, close: p0 - 200, volume: 1100 });
+    bars.push({ time: tLast + 7200, open: p0 - 200, high: p0 - 140, low: p0 - 380, close: p0 - 320, volume: 1050 });
+    bars.push({ time: tLast + 10800, open: p0 - 320, high: p0 + 60, low: p0 - 340, close: p0 + 40, volume: 2150 });
   }
   return bars;
 }

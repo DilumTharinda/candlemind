@@ -29,7 +29,15 @@ export type EntryConfirmationRuleId =
   | "candle_close"
   | "volume_expansion"
   | "leader_alignment"
-  | "invalidation_freshness";
+  | "invalidation_freshness"
+  | "sweep_wick"
+  | "displacement_close"
+  | "flow_divergence"
+  | "squeeze_armed"
+  | "volatility_release"
+  | "trend_ribbon"
+  | "range_extreme"
+  | "oscillator_exhaustion";
 
 export interface EntryConfirmationRule {
   id: EntryConfirmationRuleId;
@@ -38,8 +46,28 @@ export interface EntryConfirmationRule {
   required: boolean;
 }
 
+export interface EntryConfirmationIndicatorMetrics {
+  adx?: number | null;
+  mfi?: number | null;
+  rsi?: number | null;
+  stochRsi?: number | null;
+  cmf?: number | null;
+  supertrendAligned?: boolean | null;
+  bbPosition?: "upper" | "lower" | "middle" | null;
+  squeezeActive?: boolean;
+  patternName?: string | null;
+  patternConfidence?: number | null;
+}
+
 export interface EntryConfirmationPlan {
-  setupStyle: "support_retest" | "break_and_retest" | "trendline_break";
+  setupStyle:
+    | "support_retest"
+    | "break_and_retest"
+    | "trendline_break"
+    | "momentum_continuation"
+    | "squeeze_breakout"
+    | "liquidity_sweep_reversal"
+    | "mean_reversion_fade";
   label: string;
   retestLevel: number;
   confirmationPrice: number;
@@ -56,6 +84,19 @@ export interface EntryConfirmationPlan {
   expiresAtEpochSec: number;
   stopHuntBufferAtr: number;
   trendline: EntryConfirmationTrendline | null;
+  /** Populated when a pullback, zone tap, or sweep wick already occurred prior to analysis */
+  preConfirmedStep?: {
+    label: string;
+    basis: string;
+    time: number;
+    price?: number;
+  } | null;
+  /** Snapshot of key indicator metrics used by this playbook's dynamic checklist */
+  indicatorMetrics?: EntryConfirmationIndicatorMetrics;
+  /** Top indicators chosen specifically for this playbook */
+  selectedIndicators?: string[];
+  /** Preferred drawing tools ordered by relevance for this playbook */
+  selectedDrawingTools?: string[];
   rules: EntryConfirmationRule[];
   checklist: string[];
 }
@@ -179,6 +220,12 @@ export interface TechnicalSignalsReport {
   patterns: DetectedPattern[];
   smc: SmcAnalysisReport;
   fibonacci: FibonacciAnalysisReport | null;
+  exhaustionBase?: {
+    kind: "seller_absorption_floor" | "buyer_exhaustion_ceiling";
+    impulseAtr: number;
+    flatBars: number;
+    reason: string;
+  } | null;
   tradeFraming: {
     long: StructuralTradeSetup;
     short: StructuralTradeSetup;

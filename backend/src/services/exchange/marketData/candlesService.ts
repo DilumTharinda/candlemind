@@ -232,6 +232,10 @@ export async function fetchSupportedSymbolsWithTickers(
       ? FULL_MARKET_CATALOG
       : FULL_MARKET_CATALOG.filter((item) => item.market === marketFilter);
 
+  if (normalizedExchFilter) {
+    items = items.filter((item) => isCryptoMarket(item.market));
+  }
+
   if (needle.length > 0) {
     items = items.filter(
       (item) =>

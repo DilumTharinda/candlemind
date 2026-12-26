@@ -6,6 +6,8 @@ import {
   computeHorizonWeightedMtf,
   computeSetupQuality,
   computeTrendEfficiency,
+  getCrossMarketAllUniverse,
+  getDefaultUniverseForMarket,
   toGlobalMacroOnlySupporting,
 } from "../src/services/ai/screener";
 import type { OhlcvBar } from "../src/services/indicators";
@@ -165,5 +167,31 @@ describe("Screener v2 Accuracy Upgrades", () => {
     expect(strong).toBeGreaterThan(weak);
     expect(strong).toBeLessThanOrEqual(100);
     expect(weak).toBeGreaterThanOrEqual(0);
+  });
+
+  it("covers indices, bonds, commodities, and cross-market all universe without falling back to crypto", () => {
+    const indices = getDefaultUniverseForMarket("indices");
+    expect(indices).toContain("^GSPC");
+    expect(indices).not.toContain("BTC/USDT");
+
+    const bonds = getDefaultUniverseForMarket("bonds");
+    expect(bonds).toContain("^TNX");
+    expect(bonds).not.toContain("BTC/USDT");
+
+    const commodities = getDefaultUniverseForMarket("commodities");
+    expect(commodities).toContain("BZ=F");
+    expect(commodities).toContain("NG=F");
+
+    const cross = getCrossMarketAllUniverse("binance");
+    const markets = new Set(cross.map((entry) => entry.market));
+    expect(markets.has("spot")).toBe(true);
+    expect(markets.has("futures")).toBe(true);
+    expect(markets.has("stocks")).toBe(true);
+    expect(markets.has("etfs")).toBe(true);
+    expect(markets.has("forex")).toBe(true);
+    expect(markets.has("indices")).toBe(true);
+    expect(markets.has("commodities")).toBe(true);
+    expect(markets.has("bonds")).toBe(true);
+    expect(cross.find((e) => e.market === "spot")?.exchange).toBe("binance");
   });
 });

@@ -10,6 +10,7 @@ import {
   listUserAlerts,
   type AlertCondition,
 } from "../services/alerts";
+import { sendTestNotificationEmail } from "../services/notifications/dispatcher";
 import type { Env } from "../types/env";
 
 const CreateAlertSchema = z.object({
@@ -111,6 +112,27 @@ alertsRoute.post("/check", async (c) => {
   const result = await checkAndTriggerAlerts({ userId: user.id, env: c.env });
   const alerts = await listUserAlerts(user.id, c.env);
   return c.json({ ...result, alerts }, 200);
+});
+
+alertsRoute.post("/test-email", async (c) => {
+  const user = c.get("authUser");
+  try {
+    const result = await sendTestNotificationEmail(user.email, c.env);
+    return c.json({ ...result, email: user.email }, 200);
+  } catch (err) {
+    return c.json(
+      {
+        error: {
+          code: "TEST_EMAIL_FAILED",
+          message:
+            err instanceof Error
+              ? err.message
+              : "Unable to send test notification email.",
+        },
+      },
+      500
+    );
+  }
 });
 
 alertsRoute.delete("/:id", async (c) => {

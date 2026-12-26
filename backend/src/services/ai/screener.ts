@@ -6,6 +6,8 @@ export {
   computeSetupQuality,
   computeTrendEfficiency,
   estimateCandidateExpectancyR,
+  getCrossMarketAllUniverse,
+  getDefaultUniverseForMarket,
   toGlobalMacroOnlySupporting,
   type ScreenerCandidateDto,
   type ScreenerResponseDto,

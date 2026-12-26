@@ -154,13 +154,27 @@ export function getDefaultUniverseForMarket(market: MarketCategory): string[] {
     ];
   }
   if (market === "commodities") {
-    return ["GC=F", "SI=F", "CL=F"];
+    return ["GC=F", "SI=F", "CL=F", "BZ=F", "NG=F", "HG=F"];
   }
   if (market === "etfs") {
-    return ["SPY", "QQQ", "DIA", "IWM", "GLD", "TLT"];
+    return ["SPY", "QQQ", "DIA", "IWM", "GLD", "TLT", "IBIT"];
   }
   if (market === "forex") {
-    return ["EUR/USD", "GBP/USD", "USD/JPY", "AUD/USD", "USD/CAD", "USD/CHF"];
+    return [
+      "EUR/USD",
+      "GBP/USD",
+      "USD/JPY",
+      "AUD/USD",
+      "USD/CAD",
+      "USD/CHF",
+      "EUR/GBP",
+    ];
+  }
+  if (market === "indices") {
+    return ["^GSPC", "^IXIC", "^DJI", "^FTSE", "^N225", "DX-Y.NYB"];
+  }
+  if (market === "bonds") {
+    return ["^TNX", "^TYX", "^IRX", "TLT"];
   }
   return [
     "BTC/USDT",
@@ -183,6 +197,29 @@ export function getDefaultUniverseForMarket(market: MarketCategory): string[] {
     "UNI/USDT",
     "ATOM/USDT",
     "TRX/USDT",
+  ];
+}
+
+export function getCrossMarketAllUniverse(
+  exchange?: string
+): Array<{ symbol: string; market: MarketCategory; exchange?: string }> {
+  return [
+    { symbol: "BTC/USDT", market: "spot", exchange },
+    { symbol: "ETH/USDT", market: "spot", exchange },
+    { symbol: "SOL/USDT", market: "futures", exchange },
+    { symbol: "BNB/USDT", market: "spot", exchange },
+    { symbol: "XRP/USDT", market: "futures", exchange },
+    { symbol: "AAPL", market: "stocks" },
+    { symbol: "NVDA", market: "stocks" },
+    { symbol: "MSFT", market: "stocks" },
+    { symbol: "SPY", market: "etfs" },
+    { symbol: "QQQ", market: "etfs" },
+    { symbol: "EUR/USD", market: "forex" },
+    { symbol: "GBP/USD", market: "forex" },
+    { symbol: "^GSPC", market: "indices" },
+    { symbol: "GC=F", market: "commodities" },
+    { symbol: "CL=F", market: "commodities" },
+    { symbol: "^TNX", market: "bonds" },
   ];
 }
 

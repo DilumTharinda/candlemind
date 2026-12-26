@@ -159,6 +159,9 @@ export function SettingsPage() {
     user?.available_models && user.available_models.length > 0
       ? user.available_models
       : DEFAULT_AI_MODELS;
+  const selectedModelName =
+    availableModels.find((m) => m.id === prefs.preferred_ai_model)?.name ??
+    prefs.preferred_ai_model;
 
   const loadPreferences = useCallback(async () => {
     if (!accessToken) {
@@ -295,35 +298,7 @@ export function SettingsPage() {
 
   return (
     <AppShell title="Settings" fullWidth>
-      <div className="w-full space-y-4 sm:space-y-5">
-        {/* Top Hero Header */}
-        <section className="rounded-2xl border border-subtle bg-surface p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-6 dark:shadow-none">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="min-w-0">
-              <h1 className="text-lg font-bold tracking-tight text-ink sm:text-xl">
-                Workspace &amp; Account Settings
-              </h1>
-              <p className="mt-1 text-xs text-ink-secondary">
-                All preferences sync automatically to your cloud profile across
-                desktop and mobile devices.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 text-[11px]">
-              <span className="inline-flex max-w-full items-center gap-1.5 truncate rounded-full border border-subtle bg-surface-muted/60 px-3 py-1 font-mono text-ink-secondary">
-                <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
-                <span className="truncate">
-                  News Retention: {prefs.news_retention_days}d
-                </span>
-              </span>
-              <span className="inline-flex max-w-full items-center gap-1.5 truncate rounded-full border border-subtle bg-surface-muted/60 px-3 py-1 font-mono text-ink-secondary">
-                <span className="truncate">
-                  Model: {prefs.preferred_ai_model}
-                </span>
-              </span>
-            </div>
-          </div>
-        </section>
-
+      <div className="flex min-h-[calc(100dvh-4.5rem)] w-full flex-col gap-3">
         {/* Global Feedback Banners */}
         {statusMessage && (
           <div className="flex items-start justify-between gap-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-xs font-medium text-emerald-700 sm:items-center dark:text-emerald-300">
@@ -361,137 +336,200 @@ export function SettingsPage() {
           </div>
         )}
 
-        {/* Mobile Custom Section Dropdown Selector */}
-        <div ref={mobileMenuRef} className="relative lg:hidden">
-          <button
-            type="button"
-            aria-expanded={mobileMenuOpen}
-            aria-haspopup="listbox"
-            onClick={() => setMobileMenuOpen((prev) => !prev)}
-            className={`flex w-full items-center justify-between gap-3 rounded-2xl border bg-surface px-3.5 py-3 text-left shadow-sm transition ${
-              mobileMenuOpen
-                ? "border-brand ring-1 ring-brand/40"
-                : "border-subtle hover:border-brand/40"
-            }`}
-          >
-            <div className="flex min-w-0 items-center gap-3">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand/15 text-brand-text">
-                <SectionIcon id={activeSectionMeta.id} />
-              </span>
+        {/* Unified Workspace Settings Shell */}
+        <div className="flex flex-1 flex-col overflow-hidden rounded-2xl border border-subtle bg-surface/95 shadow-[0_1px_3px_rgba(15,23,42,0.05)] dark:shadow-none">
+          {/* Top Header Bar */}
+          <header className="border-b border-subtle bg-surface px-4 py-4 sm:px-6">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="min-w-0">
-                <p className="truncate text-sm font-bold text-ink">
-                  {activeSectionMeta.label}
-                </p>
-                <p className="truncate text-[11px] text-ink-secondary">
-                  {activeSectionMeta.description}
+                <h1 className="text-lg font-bold tracking-tight text-ink sm:text-xl">
+                  Workspace &amp; Account Settings
+                </h1>
+                <p className="mt-0.5 text-xs text-ink-secondary">
+                  All preferences sync automatically to your cloud profile.
                 </p>
               </div>
+              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                <span className="inline-flex max-w-full items-center truncate rounded-full border border-subtle bg-surface-muted/60 px-3 py-1 font-medium text-ink-secondary">
+                  <span className="truncate">
+                    News Retention:{" "}
+                    <span className="font-mono font-semibold text-ink">
+                      {prefs.news_retention_days}d
+                    </span>
+                  </span>
+                </span>
+                <span className="inline-flex max-w-full items-center truncate rounded-full border border-subtle bg-surface-muted/60 px-3 py-1 font-medium text-ink-secondary">
+                  <span className="truncate">
+                    Model:{" "}
+                    <span className="font-semibold text-ink">
+                      {selectedModelName}
+                    </span>
+                  </span>
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-semibold ${
+                    saving
+                      ? "border-amber-500/35 bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                      : "border-emerald-500/35 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      saving
+                        ? "animate-pulse bg-amber-500"
+                        : "bg-emerald-500 dark:bg-emerald-400"
+                    }`}
+                  />
+                  {saving ? "Saving..." : "Saved"}
+                </span>
+              </div>
             </div>
-            <svg
-              className={`h-4 w-4 shrink-0 text-ink-muted transition-transform ${
-                mobileMenuOpen ? "rotate-180 text-brand-text" : ""
+          </header>
+
+          {/* Mobile Custom Section Dropdown Selector */}
+          <div
+            ref={mobileMenuRef}
+            className="relative border-b border-subtle bg-rail/30 p-3 lg:hidden"
+          >
+            <button
+              type="button"
+              aria-expanded={mobileMenuOpen}
+              aria-haspopup="listbox"
+              onClick={() => setMobileMenuOpen((prev) => !prev)}
+              className={`flex w-full items-center justify-between gap-3 rounded-xl border bg-surface px-3.5 py-2.5 text-left shadow-sm transition ${
+                mobileMenuOpen
+                  ? "border-brand ring-1 ring-brand/40"
+                  : "border-subtle hover:border-brand/40"
               }`}
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
             >
-              <path d="m6 9 6 6 6-6" />
-            </svg>
-          </button>
-
-          {mobileMenuOpen && (
-            <div
-              role="listbox"
-              aria-label="Settings sections"
-              className="absolute inset-x-0 top-full z-40 mt-2 overflow-hidden rounded-2xl border border-subtle bg-surface p-1.5 shadow-xl"
-            >
-              {SETTINGS_SECTIONS.map((sec) => {
-                const active = activeSection === sec.id;
-                return (
-                  <button
-                    key={sec.id}
-                    type="button"
-                    role="option"
-                    aria-selected={active}
-                    onClick={() => {
-                      setActiveSection(sec.id);
-                      setMobileMenuOpen(false);
-                    }}
-                    className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition ${
-                      active
-                        ? "bg-brand/15 text-brand-text ring-1 ring-brand/40"
-                        : "text-ink-secondary hover:bg-surface-muted/60 hover:text-ink"
-                    }`}
-                  >
-                    <span className="shrink-0">
-                      <SectionIcon id={sec.id} />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-xs font-bold text-ink">
-                        {sec.label}
-                      </span>
-                      <span className="mt-0.5 block truncate text-[11px] text-ink-secondary">
-                        {sec.description}
-                      </span>
-                    </span>
-                    {active && (
-                      <span className="h-2 w-2 shrink-0 rounded-full bg-brand" />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        {/* Desktop 2-Column Full-Width Layout: Fixed Left Sidebar Nav + Fluid Right Content */}
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[270px_minmax(0,1fr)] lg:gap-5">
-          {/* Desktop Left Rail */}
-          <aside className="hidden lg:block">
-            <nav className="sticky top-20 space-y-1.5 rounded-2xl border border-subtle bg-surface p-2.5">
-              {SETTINGS_SECTIONS.map((sec) => {
-                const active = activeSection === sec.id;
-                return (
-                  <button
-                    key={sec.id}
-                    type="button"
-                    onClick={() => setActiveSection(sec.id)}
-                    className={`flex w-full items-start gap-3 rounded-xl px-3 py-2.5 text-left transition ${
-                      active
-                        ? "bg-brand/15 text-brand-text ring-1 ring-brand/40"
-                        : "text-ink-secondary hover:bg-surface-muted/60 hover:text-ink"
-                    }`}
-                  >
-                    <span className="mt-0.5">
-                      <SectionIcon id={sec.id} />
-                    </span>
-                    <span className="min-w-0">
-                      <span className="block text-xs font-bold">
-                        {sec.label}
-                      </span>
-                      <span className="mt-0.5 block truncate text-[11px] opacity-80">
-                        {sec.description}
-                      </span>
-                    </span>
-                  </button>
-                );
-              })}
-            </nav>
-          </aside>
-
-          {/* Right Main Settings Card */}
-          <div className="min-w-0 space-y-5">
-            {prefsLoading ? (
-              <div className="space-y-3 rounded-2xl border border-subtle bg-surface p-6">
-                <div className="screener-shimmer h-5 w-48 rounded" />
-                <div className="screener-shimmer h-20 w-full rounded-xl" />
-                <div className="screener-shimmer h-20 w-full rounded-xl" />
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand/15 text-brand-text">
+                  <SectionIcon id={activeSectionMeta.id} />
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-bold text-ink">
+                    {activeSectionMeta.label}
+                  </p>
+                  <p className="truncate text-[11px] text-ink-secondary">
+                    {activeSectionMeta.description}
+                  </p>
+                </div>
               </div>
-            ) : (
-              <>
+              <svg
+                className={`h-4 w-4 shrink-0 text-ink-muted transition-transform ${
+                  mobileMenuOpen ? "rotate-180 text-brand-text" : ""
+                }`}
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="m6 9 6 6 6-6" />
+              </svg>
+            </button>
+
+            {mobileMenuOpen && (
+              <div
+                role="listbox"
+                aria-label="Settings sections"
+                className="absolute inset-x-3 top-full z-40 mt-1 overflow-hidden rounded-xl border border-subtle bg-surface p-1.5 shadow-2xl"
+              >
+                {SETTINGS_SECTIONS.map((sec) => {
+                  const active = activeSection === sec.id;
+                  return (
+                    <button
+                      key={sec.id}
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      onClick={() => {
+                        setActiveSection(sec.id);
+                        setMobileMenuOpen(false);
+                      }}
+                      className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left transition ${
+                        active
+                          ? "bg-gradient-to-r from-amber-500/15 to-transparent text-brand-text ring-1 ring-amber-500/35"
+                          : "text-ink-secondary hover:bg-surface-muted/60 hover:text-ink"
+                      }`}
+                    >
+                      <span className="shrink-0">
+                        <SectionIcon id={sec.id} />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-xs font-bold text-ink">
+                          {sec.label}
+                        </span>
+                        <span className="mt-0.5 block truncate text-[11px] text-ink-secondary">
+                          {sec.description}
+                        </span>
+                      </span>
+                      {active && (
+                        <span className="h-2 w-2 shrink-0 rounded-full bg-brand" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Seamless 2-Column Layout: Left Sidebar Rail + Fluid Right Panel */}
+          <div className="grid flex-1 grid-cols-1 lg:grid-cols-[252px_minmax(0,1fr)]">
+            {/* Desktop Left Rail */}
+            <aside className="hidden border-r border-subtle bg-rail/40 lg:block">
+              <nav className="sticky top-16 space-y-1 p-3">
+                {SETTINGS_SECTIONS.map((sec) => {
+                  const active = activeSection === sec.id;
+                  return (
+                    <button
+                      key={sec.id}
+                      type="button"
+                      onClick={() => setActiveSection(sec.id)}
+                      className={`group flex w-full items-start gap-3 rounded-xl border-l-2 px-3 py-2.5 text-left transition ${
+                        active
+                          ? "border-amber-400 bg-gradient-to-r from-amber-500/15 via-amber-500/[0.06] to-transparent text-brand-text"
+                          : "border-transparent text-ink-secondary hover:bg-surface-muted/50 hover:text-ink"
+                      }`}
+                    >
+                      <span
+                        className={`mt-0.5 shrink-0 ${
+                          active
+                            ? "text-brand-text"
+                            : "text-ink-muted group-hover:text-ink-secondary"
+                        }`}
+                      >
+                        <SectionIcon id={sec.id} />
+                      </span>
+                      <span className="min-w-0">
+                        <span
+                          className={`block text-xs font-bold ${
+                            active ? "text-brand-text" : "text-ink"
+                          }`}
+                        >
+                          {sec.label}
+                        </span>
+                        <span className="mt-0.5 block truncate text-[11px] text-ink-muted">
+                          {sec.description}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </nav>
+            </aside>
+
+            {/* Right Main Settings Content */}
+            <div className="flex min-w-0 flex-1 flex-col bg-surface p-4 sm:p-6 lg:p-7">
+              {prefsLoading ? (
+                <div className="space-y-3">
+                  <div className="screener-shimmer h-5 w-48 rounded" />
+                  <div className="screener-shimmer h-20 w-full rounded-xl" />
+                  <div className="screener-shimmer h-20 w-full rounded-xl" />
+                </div>
+              ) : (
+                <>
                 {/* 1. STORAGE MANAGEMENT */}
                 {activeSection === "data" && (
                   <section className="space-y-5 rounded-2xl border border-subtle bg-surface p-4 sm:p-6">
@@ -1030,23 +1068,24 @@ export function SettingsPage() {
 
                 {/* 2. AI & ANALYSIS ENGINE */}
                 {activeSection === "ai" && (
-                  <section className="space-y-5 rounded-2xl border border-subtle bg-surface p-4 sm:p-6">
+                  <section className="flex flex-1 flex-col justify-between gap-6">
+                    <div className="space-y-6">
                     <div>
-                      <h2 className="text-base font-bold text-ink">
+                      <h2 className="text-base font-bold text-ink sm:text-lg">
                         AI &amp; Market Analysis Defaults
                       </h2>
                       <p className="mt-1 text-xs text-ink-secondary">
-                        Choose your default Gemini model, minimum Risk:Reward
-                        threshold, market category, and preferred crypto venue.
+                        Choose your default Gemini model, risk:reward threshold,
+                        market category, and crypto exchange.
                       </p>
                     </div>
 
                     {/* Gemini Model Picker */}
                     <div>
-                      <p className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
                         Preferred Gemini Model
                       </p>
-                      <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
                         {availableModels.map((model) => {
                           const isSelected =
                             prefs.preferred_ai_model === model.id;
@@ -1060,21 +1099,37 @@ export function SettingsPage() {
                                   preferred_ai_model: model.id,
                                 }))
                               }
-                              className={`rounded-xl border p-3 text-left transition sm:p-3.5 ${
+                              className={`rounded-xl border p-3.5 text-left transition sm:p-4 ${
                                 isSelected
-                                  ? "border-brand bg-brand/10 ring-1 ring-brand/40"
-                                  : "border-subtle bg-surface-muted/25 hover:border-brand/40"
+                                  ? "border-amber-500/70 bg-gradient-to-r from-amber-500/[0.14] via-amber-500/[0.07] to-surface-muted/30 shadow-[0_0_0_1px_rgba(245,158,11,0.22)]"
+                                  : "border-subtle bg-surface-muted/30 hover:border-brand/40 hover:bg-surface-muted/45"
                               }`}
                             >
-                              <div className="flex flex-wrap items-center justify-between gap-1.5">
-                                <span className="text-xs font-bold text-ink">
-                                  {model.name}
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="inline-flex items-center gap-2 text-xs font-bold text-ink sm:text-[13px]">
+                                  {isSelected && (
+                                    <svg
+                                      width="15"
+                                      height="15"
+                                      viewBox="0 0 24 24"
+                                      fill="none"
+                                      stroke="currentColor"
+                                      strokeWidth="2.4"
+                                      strokeLinecap="round"
+                                      strokeLinejoin="round"
+                                      className="shrink-0 text-amber-500 dark:text-amber-400"
+                                    >
+                                      <circle cx="12" cy="12" r="9" />
+                                      <path d="m8.5 12 2.4 2.4 4.6-4.8" />
+                                    </svg>
+                                  )}
+                                  <span>{model.name}</span>
                                 </span>
-                                <span className="rounded bg-surface-muted px-1.5 py-0.5 text-[10px] font-semibold text-ink-muted">
+                                <span className="rounded-full border border-subtle bg-surface-muted/70 px-2.5 py-0.5 text-[10px] font-semibold text-ink-secondary">
                                   {model.tier}
                                 </span>
                               </div>
-                              <p className="mt-1.5 text-[11px] leading-relaxed text-ink-secondary">
+                              <p className="mt-2 text-[11px] leading-relaxed text-ink-secondary">
                                 {model.description}
                               </p>
                             </button>
@@ -1084,117 +1139,148 @@ export function SettingsPage() {
                     </div>
 
                     {/* Min R:R & Timeframe */}
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
                       <div>
-                        <p className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
                           Minimum Risk / Reward
                         </p>
-                        <div className="mt-2 grid grid-cols-4 gap-1.5 sm:flex sm:flex-wrap sm:gap-2">
-                          {RR_DEFAULTS.map((rr) => (
-                            <button
-                              key={rr}
-                              type="button"
-                              onClick={() =>
-                                setPrefs((p) => ({ ...p, default_min_rr: rr }))
-                              }
-                              className={`rounded-lg border px-2 py-1.5 text-center font-mono text-xs font-semibold transition sm:px-3 ${
-                                prefs.default_min_rr === rr
-                                  ? "border-brand bg-brand/15 text-brand-text"
-                                  : "border-subtle bg-surface-muted/30 text-ink-secondary hover:text-ink"
-                              }`}
-                            >
-                              {rr}:1
-                            </button>
-                          ))}
+                        <div className="mt-2.5 grid grid-cols-4 gap-2 sm:flex sm:flex-wrap">
+                          {RR_DEFAULTS.map((rr) => {
+                            const active = prefs.default_min_rr === rr;
+                            return (
+                              <button
+                                key={rr}
+                                type="button"
+                                onClick={() =>
+                                  setPrefs((p) => ({ ...p, default_min_rr: rr }))
+                                }
+                                className={`inline-flex items-center justify-center gap-1.5 rounded-full border px-3 py-1.5 font-mono text-xs font-semibold transition ${
+                                  active
+                                    ? "border-amber-500/70 bg-amber-500/[0.14] text-brand-text shadow-[0_0_0_1px_rgba(245,158,11,0.18)]"
+                                    : "border-subtle bg-surface-muted/30 text-ink-secondary hover:border-brand/40 hover:text-ink"
+                                }`}
+                              >
+                                <span
+                                  className={`h-2.5 w-2.5 rounded-full border ${
+                                    active
+                                      ? "border-amber-400 bg-amber-400/30 ring-1 ring-inset ring-amber-400"
+                                      : "border-ink-muted/60"
+                                  }`}
+                                />
+                                <span>{rr}:1</span>
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
 
                       <div>
-                        <p className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
                           Default Timeframe
                         </p>
-                        <div className="mt-2 grid grid-cols-4 gap-1.5 sm:flex sm:flex-wrap sm:gap-2">
-                          {TIMEFRAME_DEFAULTS.map((tf) => (
-                            <button
-                              key={tf}
-                              type="button"
-                              onClick={() =>
-                                setPrefs((p) => ({
-                                  ...p,
-                                  default_timeframe: tf,
-                                }))
-                              }
-                              className={`rounded-lg border px-2 py-1.5 text-center font-mono text-xs font-semibold transition sm:px-3 ${
-                                prefs.default_timeframe === tf
-                                  ? "border-brand bg-brand/15 text-brand-text"
-                                  : "border-subtle bg-surface-muted/30 text-ink-secondary hover:text-ink"
-                              }`}
-                            >
-                              {tf}
-                            </button>
-                          ))}
+                        <div className="mt-2.5 grid grid-cols-4 gap-2 sm:flex sm:flex-wrap">
+                          {TIMEFRAME_DEFAULTS.map((tf) => {
+                            const active = prefs.default_timeframe === tf;
+                            return (
+                              <button
+                                key={tf}
+                                type="button"
+                                onClick={() =>
+                                  setPrefs((p) => ({
+                                    ...p,
+                                    default_timeframe: tf,
+                                  }))
+                                }
+                                className={`inline-flex items-center justify-center gap-1.5 rounded-full border px-3 py-1.5 font-mono text-xs font-semibold transition ${
+                                  active
+                                    ? "border-amber-500/70 bg-amber-500/[0.14] text-brand-text shadow-[0_0_0_1px_rgba(245,158,11,0.18)]"
+                                    : "border-subtle bg-surface-muted/30 text-ink-secondary hover:border-brand/40 hover:text-ink"
+                                }`}
+                              >
+                                {active && (
+                                  <span className="h-2 w-2 rounded-full bg-amber-400" />
+                                )}
+                                <span>{tf}</span>
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
                     </div>
 
                     {/* Default Market & Crypto Exchange */}
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
                       <div>
-                        <p className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
                           Default Market
                         </p>
-                        <div className="mt-2 grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap sm:gap-1.5">
-                          {MARKET_DEFAULTS.map((m) => (
-                            <button
-                              key={m.value}
-                              type="button"
-                              onClick={() =>
-                                setPrefs((p) => ({
-                                  ...p,
-                                  default_market: m.value,
-                                }))
-                              }
-                              className={`rounded-lg border px-2.5 py-1.5 text-center text-xs font-medium transition ${
-                                prefs.default_market === m.value
-                                  ? "border-brand bg-brand/15 text-brand-text"
-                                  : "border-subtle bg-surface-muted/30 text-ink-secondary hover:text-ink"
-                              }`}
-                            >
-                              {m.label}
-                            </button>
-                          ))}
+                        <div className="mt-2.5 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+                          {MARKET_DEFAULTS.map((m) => {
+                            const active = prefs.default_market === m.value;
+                            return (
+                              <button
+                                key={m.value}
+                                type="button"
+                                onClick={() =>
+                                  setPrefs((p) => ({
+                                    ...p,
+                                    default_market: m.value,
+                                  }))
+                                }
+                                className={`rounded-full border px-3 py-1.5 text-center text-xs font-semibold transition ${
+                                  active
+                                    ? "border-amber-500/70 bg-amber-500/[0.14] text-brand-text shadow-[0_0_0_1px_rgba(245,158,11,0.18)]"
+                                    : "border-subtle bg-surface-muted/30 text-ink-secondary hover:border-brand/40 hover:text-ink"
+                                }`}
+                              >
+                                {m.label}
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
 
                       <div>
-                        <p className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
                           Default Crypto Exchange
                         </p>
-                        <div className="mt-2 grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap sm:gap-1.5">
-                          {EXCHANGE_DEFAULTS.map((ex) => (
-                            <button
-                              key={ex.value}
-                              type="button"
-                              onClick={() =>
-                                setPrefs((p) => ({
-                                  ...p,
-                                  default_exchange: ex.value,
-                                }))
-                              }
-                              className={`rounded-lg border px-2.5 py-1.5 text-center text-xs font-medium transition ${
-                                prefs.default_exchange === ex.value
-                                  ? "border-brand bg-brand/15 text-brand-text"
-                                  : "border-subtle bg-surface-muted/30 text-ink-secondary hover:text-ink"
-                              }`}
-                            >
-                              {ex.label}
-                            </button>
-                          ))}
+                        <div className="mt-2.5 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+                          {EXCHANGE_DEFAULTS.map((ex) => {
+                            const active = prefs.default_exchange === ex.value;
+                            return (
+                              <button
+                                key={ex.value}
+                                type="button"
+                                onClick={() =>
+                                  setPrefs((p) => ({
+                                    ...p,
+                                    default_exchange: ex.value,
+                                  }))
+                                }
+                                className={`rounded-full border px-3 py-1.5 text-center text-xs font-semibold transition ${
+                                  active
+                                    ? "border-amber-500/70 bg-amber-500/[0.14] text-brand-text shadow-[0_0_0_1px_rgba(245,158,11,0.18)]"
+                                    : "border-subtle bg-surface-muted/30 text-ink-secondary hover:border-brand/40 hover:text-ink"
+                                }`}
+                              >
+                                {ex.label}
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
                     </div>
+                    </div>
 
-                    <div className="flex justify-end border-t border-subtle pt-4">
+                    <div className="flex flex-col-reverse gap-2.5 border-t border-subtle pt-5 sm:flex-row sm:items-center sm:justify-end">
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => void loadPreferences()}
+                        className="w-full rounded-lg border border-subtle bg-surface-muted/40 px-4 py-2 text-xs font-semibold text-ink-secondary transition hover:border-brand/40 hover:text-ink disabled:opacity-60 sm:w-auto"
+                      >
+                        Cancel
+                      </button>
                       <button
                         type="button"
                         disabled={saving}
@@ -1207,10 +1293,10 @@ export function SettingsPage() {
                               default_exchange: prefs.default_exchange,
                               default_timeframe: prefs.default_timeframe,
                             },
-                            `AI & analysis defaults saved (${prefs.preferred_ai_model} · ${prefs.default_min_rr}:1 · ${prefs.default_timeframe}).`
+                            `AI & analysis defaults saved (${selectedModelName} · ${prefs.default_min_rr}:1 · ${prefs.default_timeframe}).`
                           )
                         }
-                        className="w-full rounded-lg bg-brand px-4 py-2 text-xs font-bold text-brand-fg shadow-sm transition hover:bg-brand-hover disabled:opacity-60 sm:w-auto"
+                        className="cm-gold-btn w-full rounded-lg px-5 py-2 text-xs font-bold disabled:opacity-60 sm:w-auto"
                       >
                         {saving ? "Saving..." : "Save AI & Analysis Settings"}
                       </button>
@@ -1798,8 +1884,9 @@ export function SettingsPage() {
                     />
                   </Suspense>
                 )}
-              </>
-            )}
+                </>
+              )}
+            </div>
           </div>
         </div>
       </div>

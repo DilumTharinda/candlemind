@@ -134,7 +134,7 @@ export interface WhyNotResponseDto {
 export function fetchBestCoinsScreener(
   accessToken: string,
   options: {
-    market: MarketCategory | "watchlist";
+    market: MarketCategory | "watchlist" | "all";
     timeframe: string;
     minRiskReward?: number;
     exchange?: string;

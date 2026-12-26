@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { MarketCategory } from "../../lib/api";
 
-export type ScreenerMarketTab = MarketCategory | "watchlist";
+export type ScreenerMarketTab = MarketCategory | "watchlist" | "all";
 
 export interface ScreenerDropdownOption<T extends string | number> {
   value: T;
@@ -96,10 +96,12 @@ export function ScreenerDropdown<T extends string | number>({
 }
 
 export const MARKET_OPTIONS: Array<{ value: ScreenerMarketTab; label: string }> = [
+  { value: "all", label: "All Markets" },
   { value: "spot", label: "Crypto Spot" },
   { value: "futures", label: "Crypto Futures" },
+  { value: "margin", label: "Crypto Margin" },
   { value: "watchlist", label: "★ My Watchlist" },
-  { value: "stocks", label: "Stocks" },
+  { value: "stocks", label: "Stocks / Shares" },
   { value: "etfs", label: "ETFs" },
   { value: "forex", label: "Forex" },
   { value: "indices", label: "Indices" },
@@ -116,6 +118,22 @@ export const SCREENER_EXCHANGE_OPTIONS: Array<{ value: string; label: string }> 
   { value: "kraken", label: "Kraken" },
 ];
 
-export const TIMEFRAME_OPTIONS = ["15m", "1h", "4h", "1d"] as const;
+export const TIMEFRAME_OPTIONS = [
+  "1m",
+  "3m",
+  "5m",
+  "15m",
+  "30m",
+  "1h",
+  "2h",
+  "4h",
+  "6h",
+  "8h",
+  "12h",
+  "1d",
+  "3d",
+  "1w",
+  "1M",
+] as const;
 export const RR_OPTIONS = [1.5, 2.0, 2.5, 3.0] as const;
 

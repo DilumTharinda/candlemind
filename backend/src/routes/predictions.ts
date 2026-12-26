@@ -306,7 +306,7 @@ predictionsRoute.get("/best-coins", async (c) => {
     c.req.query("forceRefresh") === "true";
 
   const marketParsed = z
-    .union([z.enum(MARKET_CATEGORIES), z.literal("watchlist")])
+    .union([z.enum(MARKET_CATEGORIES), z.literal("watchlist"), z.literal("all")])
     .safeParse(rawMarket);
   const tfParsed = z.enum(SUPPORTED_TIMEFRAMES).safeParse(rawTf);
 

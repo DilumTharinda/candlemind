@@ -55,6 +55,7 @@ import {
   computeTrendEfficiency,
   estimateCandidateExpectancyR,
   getBenchmarkSymbol,
+  getCrossMarketAllUniverse,
   getDefaultUniverseForMarket,
   toGlobalMacroOnlySupporting,
   type ScreenerCandidateDto,
@@ -82,7 +83,7 @@ function parseWatchlistEntry(raw: string): UniverseEntry | null {
 }
 
 export async function screenBestCoins(options: {
-  market: MarketCategory | "watchlist";
+  market: MarketCategory | "watchlist" | "all";
   timeframe: Timeframe;
   minRiskReward?: number;
   exchange?: string;
@@ -101,12 +102,14 @@ export async function screenBestCoins(options: {
   } = options;
 
   const isWatchlistMode = requestedMarket === "watchlist";
-  const effectiveMarket: MarketCategory = isWatchlistMode
-    ? "spot"
-    : requestedMarket;
+  const isAllMarketsMode = requestedMarket === "all";
+  const effectiveMarket: MarketCategory =
+    isWatchlistMode || isAllMarketsMode ? "spot" : requestedMarket;
   const cacheKey = isWatchlistMode
     ? `watchlist|${userId ?? "anon"}|${timeframe}|${minRiskReward.toFixed(2)}`
-    : `${effectiveMarket}|${exchange ?? "auto"}|${timeframe}|${minRiskReward.toFixed(2)}`;
+    : isAllMarketsMode
+      ? `all|${exchange ?? "auto"}|${timeframe}|${minRiskReward.toFixed(2)}`
+      : `${effectiveMarket}|${exchange ?? "auto"}|${timeframe}|${minRiskReward.toFixed(2)}`;
   if (!forceRefresh) {
     const hit = screenerCache.get(cacheKey);
     if (hit) {
@@ -145,6 +148,8 @@ export async function screenBestCoins(options: {
         { symbol: "GC=F", market: "commodities" },
       ];
     }
+  } else if (isAllMarketsMode) {
+    universeEntries = getCrossMarketAllUniverse(exchange);
   } else {
     let symbols = getDefaultUniverseForMarket(effectiveMarket).slice(0, 14);
     if (

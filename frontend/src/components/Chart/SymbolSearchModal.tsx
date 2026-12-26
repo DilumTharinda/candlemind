@@ -205,6 +205,20 @@ export function SymbolSearchModal({
     category === "futures" ||
     category === "margin";
 
+  const visibleCategoryTabs = useMemo(
+    () =>
+      onToggleFavorite
+        ? CATEGORY_TABS
+        : CATEGORY_TABS.filter((tab) => tab.id !== "favorites"),
+    [onToggleFavorite]
+  );
+
+  useEffect(() => {
+    if (!onToggleFavorite && category === "favorites") {
+      setCategory("all");
+    }
+  }, [onToggleFavorite, category]);
+
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -214,10 +228,16 @@ export function SymbolSearchModal({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, onClose]);
 
-  // Debounced live server search across multi-exchange crypto (KuCoin, Gate.io, MEXC, Kraken) + global Yahoo Finance
+  // Debounced live server search across multi-exchange crypto (Binance, KuCoin, Gate.io, MEXC, Kraken) + global Yahoo Finance
   useEffect(() => {
     const trimmed = query.trim();
-    if (!open || trimmed.length < 2 || category === "favorites") {
+    const shouldFetchExchangeCatalog =
+      showExchangeFilters && exchangeFilter !== "all";
+    if (
+      !open ||
+      category === "favorites" ||
+      (trimmed.length < 2 && !shouldFetchExchangeCatalog)
+    ) {
       setRemoteResults([]);
       setSearchingRemote(false);
       return;
@@ -225,26 +245,27 @@ export function SymbolSearchModal({
 
     let cancelled = false;
     setSearchingRemote(true);
-    const timer = window.setTimeout(() => {
-      fetchMarketSymbols(
-        category === "all" ? "all" : category,
-        trimmed,
-        showExchangeFilters && exchangeFilter !== "all"
-          ? exchangeFilter
-          : undefined
-      )
-        .then((res) => {
-          if (!cancelled) {
-            setRemoteResults(res.symbols ?? []);
-          }
-        })
-        .catch(() => {
-          if (!cancelled) setRemoteResults([]);
-        })
-        .finally(() => {
-          if (!cancelled) setSearchingRemote(false);
-        });
-    }, 200);
+    const timer = window.setTimeout(
+      () => {
+        fetchMarketSymbols(
+          category === "all" ? "all" : category,
+          trimmed.length >= 2 ? trimmed : undefined,
+          shouldFetchExchangeCatalog ? exchangeFilter : undefined
+        )
+          .then((res) => {
+            if (!cancelled) {
+              setRemoteResults(res.symbols ?? []);
+            }
+          })
+          .catch(() => {
+            if (!cancelled) setRemoteResults([]);
+          })
+          .finally(() => {
+            if (!cancelled) setSearchingRemote(false);
+          });
+      },
+      trimmed.length >= 2 ? 200 : 50
+    );
 
     return () => {
       cancelled = true;
@@ -326,6 +347,16 @@ export function SymbolSearchModal({
 
     const merged = new Map<string, MarketSymbolInfo>();
     for (const item of [...remoteResults, ...localMatches]) {
+      if (category !== "all" && item.market !== category) {
+        continue;
+      }
+      if (
+        showExchangeFilters &&
+        exchangeFilter !== "all" &&
+        (item.exchange_id ?? "").toLowerCase() !== exchangeFilter
+      ) {
+        continue;
+      }
       const exchKey = (item.exchange_id ?? item.exchange).toLowerCase();
       const key = `${item.symbol.toUpperCase()}:${item.market.toUpperCase()}:${exchKey}`;
       const existing = merged.get(key);
@@ -405,15 +436,29 @@ export function SymbolSearchModal({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md border border-subtle px-2 py-0.5 text-xs text-ink-secondary hover:text-ink"
+            aria-label="Close symbol search"
+            title="Close (Esc)"
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-subtle text-ink-secondary transition hover:border-brand/50 hover:text-ink"
           >
-            ESC
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M18 6 6 18" />
+              <path d="m6 6 12 12" />
+            </svg>
           </button>
         </div>
 
         {/* Market Category Tabs */}
         <div className="no-scrollbar flex gap-1.5 overflow-x-auto border-b border-subtle bg-surface-muted/40 px-4 py-2">
-          {CATEGORY_TABS.map((tab) => (
+          {visibleCategoryTabs.map((tab) => (
             <button
               key={tab.id}
               type="button"
@@ -457,8 +502,19 @@ export function SymbolSearchModal({
           {searchingRemote && filtered.length === 0 && (
             <div className="flex items-center justify-center gap-2 px-4 py-6 text-xs text-ink-muted">
               <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-brand/30 border-t-brand" />
-              Searching multi-exchange crypto &amp; global markets for &ldquo;
-              {trimmedQuery}&rdquo;...
+              {trimmedQuery.length >= 2 ? (
+                <>
+                  Searching multi-exchange crypto &amp; global markets for &ldquo;
+                  {trimmedQuery}&rdquo;...
+                </>
+              ) : (
+                <>
+                  Loading{" "}
+                  {CRYPTO_EXCHANGE_FILTERS.find((e) => e.id === exchangeFilter)
+                    ?.label ?? "exchange"}{" "}
+                  markets...
+                </>
+              )}
             </div>
           )}
           {filtered.map((item) => {

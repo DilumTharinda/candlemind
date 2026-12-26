@@ -109,6 +109,8 @@ export const PredictionPanel = memo(function PredictionPanel({
   const [selectedRiskPct, setSelectedRiskPct] = useState<number>(1.0);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const modelMenuRef = useRef<HTMLDivElement | null>(null);
+  const [historyMenuOpen, setHistoryMenuOpen] = useState(false);
+  const historyMenuRef = useRef<HTMLDivElement | null>(null);
   const [panelWidth, setPanelWidth] = useState<number>(readPanelWidth);
   const [isPopup, setIsPopup] = useState(false);
   const [mobileExpanded, setMobileExpanded] = useState(false);
@@ -145,6 +147,27 @@ export const PredictionPanel = memo(function PredictionPanel({
     document.addEventListener("mousedown", handleOutside);
     return () => document.removeEventListener("mousedown", handleOutside);
   }, [modelMenuOpen]);
+
+  useEffect(() => {
+    if (!historyMenuOpen) return;
+    function handleOutside(ev: MouseEvent) {
+      if (
+        historyMenuRef.current &&
+        !historyMenuRef.current.contains(ev.target as Node)
+      ) {
+        setHistoryMenuOpen(false);
+      }
+    }
+    function handleKey(ev: KeyboardEvent) {
+      if (ev.key === "Escape") setHistoryMenuOpen(false);
+    }
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("keydown", handleKey);
+    };
+  }, [historyMenuOpen]);
 
   if (!open) return null;
 
@@ -516,15 +539,15 @@ export const PredictionPanel = memo(function PredictionPanel({
       </div>
 
       {/* Mode Sub-Tabs: AI Prediction | AI Chat */}
-      <div className="border-b border-subtle bg-surface-muted/30 p-2">
-        <div className="grid grid-cols-2 gap-1 rounded-lg border border-subtle/80 bg-surface p-1">
+      <div className="border-b border-subtle bg-surface-muted/25 p-2">
+        <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-subtle bg-surface/80 p-1">
           <button
             type="button"
             onClick={() => setActiveTab("prediction")}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-semibold transition ${
+            className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition ${
               activeTab === "prediction"
-                ? "border border-brand/40 bg-brand/15 text-brand-text shadow-sm"
-                : "text-ink-muted hover:text-ink"
+                ? "border border-amber-500/60 bg-gradient-to-r from-amber-500/[0.18] to-amber-500/[0.06] text-brand-text shadow-sm"
+                : "border border-transparent text-ink-muted hover:text-ink"
             }`}
           >
             <SparkleIcon className="h-3.5 w-3.5" />
@@ -533,10 +556,10 @@ export const PredictionPanel = memo(function PredictionPanel({
           <button
             type="button"
             onClick={() => setActiveTab("chat")}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-semibold transition ${
+            className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition ${
               activeTab === "chat"
-                ? "border border-brand/40 bg-brand/15 text-brand-text shadow-sm"
-                : "text-ink-muted hover:text-ink"
+                ? "border border-amber-500/60 bg-gradient-to-r from-amber-500/[0.18] to-amber-500/[0.06] text-brand-text shadow-sm"
+                : "border border-transparent text-ink-muted hover:text-ink"
             }`}
           >
             <ChatBubbleIcon className="h-3.5 w-3.5" />
@@ -561,7 +584,7 @@ export const PredictionPanel = memo(function PredictionPanel({
                     onClick={() => onMinRiskRewardChange(rr)}
                     className={`rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold transition ${
                       minRiskReward === rr
-                        ? "border-brand bg-brand/15 text-brand-text"
+                        ? "border-amber-500/70 bg-amber-500/[0.15] text-brand-text"
                         : "border-subtle bg-surface text-ink-muted hover:text-ink"
                     }`}
                   >
@@ -575,13 +598,142 @@ export const PredictionPanel = memo(function PredictionPanel({
               type="button"
               disabled={loading}
               onClick={() => onAnalyze(false)}
-              className="flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-amber-500 via-brand to-amber-500 px-4 py-2.5 text-xs font-bold text-brand-fg shadow-[0_2px_12px_rgba(245,158,11,0.28)] transition hover:brightness-105 disabled:opacity-60"
+              className="cm-gold-btn flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold disabled:opacity-60"
             >
               <SparkleIcon className={`h-3.5 w-3.5 ${loading ? "animate-pulse" : ""}`} />
               {loading
                 ? "Analyzing signals, MTF & news..."
                 : `Run AI Analysis (${symbol} · ${timeframe})`}
             </button>
+
+            {history.length > 0 && (() => {
+              const activeHist =
+                history.find((h) => h.id === prediction?.id) ?? null;
+              const activeHistBadge = activeHist
+                ? directionBadge(activeHist.direction)
+                : null;
+              return (
+                <div ref={historyMenuRef} className="relative">
+                  <button
+                    type="button"
+                    aria-expanded={historyMenuOpen}
+                    aria-haspopup="listbox"
+                    onClick={() => setHistoryMenuOpen((o) => !o)}
+                    className={`flex w-full items-center justify-between gap-2 rounded-xl border bg-surface px-3 py-2 text-left text-xs transition ${
+                      historyMenuOpen
+                        ? "border-amber-500/70 ring-1 ring-amber-500/30"
+                        : "border-subtle hover:border-brand/50"
+                    }`}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <svg
+                        width="13"
+                        height="13"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.1"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        className="shrink-0 text-amber-500 dark:text-amber-400"
+                      >
+                        <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                        <path d="M3 3v5h5" />
+                        <path d="M12 7v5l3 2" />
+                      </svg>
+                      <span className="truncate font-semibold text-ink">
+                        {activeHist
+                          ? `${activeHist.symbol} · ${activeHist.timeframe}`
+                          : "Recent Predictions"}
+                      </span>
+                      <span className="shrink-0 rounded-full bg-surface-muted px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ink-muted">
+                        {history.length}
+                      </span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-1.5">
+                      {activeHist && activeHistBadge && (
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[9px] font-bold ${activeHistBadge.cls}`}
+                        >
+                          {activeHist.direction === "no_trade"
+                            ? "NO TRADE"
+                            : activeHist.direction.toUpperCase()}
+                        </span>
+                      )}
+                      <ChevronIcon
+                        rotated={historyMenuOpen}
+                        className="h-3.5 w-3.5 text-ink-muted"
+                      />
+                    </span>
+                  </button>
+
+                  {historyMenuOpen && (
+                    <div
+                      role="listbox"
+                      aria-label="Recent predictions"
+                      className="absolute inset-x-0 top-full z-40 mt-1.5 max-h-72 overflow-y-auto rounded-xl border border-subtle bg-surface p-1.5 shadow-2xl"
+                    >
+                      <p className="px-2 pb-1.5 pt-1 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                        Saved Predictions ({history.length})
+                      </p>
+                      <div className="space-y-1">
+                        {history.slice(0, 15).map((item) => {
+                          const b = directionBadge(item.direction);
+                          const active = prediction?.id === item.id;
+                          return (
+                            <div
+                              key={item.id}
+                              className={`flex items-center justify-between gap-1.5 rounded-lg border px-2.5 py-2 text-xs transition ${
+                                active
+                                  ? "border-amber-500/70 bg-amber-500/10"
+                                  : "border-transparent hover:border-subtle hover:bg-surface-muted/60"
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                role="option"
+                                aria-selected={active}
+                                onClick={() => {
+                                  onSelectHistory(item);
+                                  setHistoryMenuOpen(false);
+                                }}
+                                className="min-w-0 flex-1 text-left"
+                              >
+                                <p className="font-mono text-[11px] font-bold text-ink">
+                                  {item.symbol} · {item.timeframe}
+                                </p>
+                                <p className="truncate text-[10px] text-ink-muted">
+                                  {item.headline}
+                                </p>
+                              </button>
+                              <span
+                                className={`shrink-0 rounded-full border px-2 py-0.5 text-[9px] font-bold ${b.cls}`}
+                              >
+                                {item.direction === "no_trade"
+                                  ? "NO TRADE"
+                                  : item.direction.toUpperCase()}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onDeletePrediction(item.id);
+                                }}
+                                title="Delete saved prediction"
+                                aria-label={`Delete ${item.symbol} prediction`}
+                                className="shrink-0 rounded p-1 text-ink-muted transition hover:bg-rose-500/15 hover:text-rose-500"
+                              >
+                                <CloseIcon className="h-3 w-3" />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
 
           <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto p-3 sm:p-4">
@@ -638,56 +790,69 @@ export const PredictionPanel = memo(function PredictionPanel({
                   </div>
                 )}
 
-                {/* Hero Verdict Card with Left Accent Bar & Circular Confidence Ring */}
-                <div
-                  className={`rounded-xl border border-subtle border-l-[3px] bg-surface-muted/35 p-3.5 ${badge.accentBar}`}
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <span
-                        className={`inline-block rounded-full border px-2.5 py-0.5 text-[10px] font-bold tracking-wide ${badge.cls}`}
-                      >
-                        {badge.label}
-                      </span>
-                      <h3 className="mt-2 text-sm font-bold leading-snug text-ink">
-                        {prediction.headline}
-                      </h3>
-                      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-ink-muted">
-                        <span className="inline-flex items-center gap-1">
-                          <CpuIcon className="h-3 w-3 shrink-0" />
-                          Model: {prediction.model_used}
-                        </span>
-                        {prediction.scoring_mode && (
-                          <span className="rounded bg-brand/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-brand-text">
-                            {prediction.scoring_mode.replace("_", " ")}
+                {/* Hero Verdict Card — Confidence Ring Left + Divider + Suggestion Right */}
+                <div className="space-y-2.5">
+                  <div className="rounded-2xl border border-subtle bg-surface-muted/30 p-3.5">
+                    <div className="flex items-center gap-3.5">
+                      <div className="shrink-0 border-r border-subtle/80 pr-3.5">
+                        <ConfidenceRing
+                          value={prediction.confidence}
+                          direction={prediction.direction}
+                        />
+                      </div>
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="inline-flex items-center gap-1 rounded-full border border-subtle bg-surface px-2 py-0.5 text-[10px] font-medium text-ink-secondary">
+                            <CpuIcon className="h-3 w-3 shrink-0 text-ink-muted" />
+                            Model: {prediction.model_used}
                           </span>
-                        )}
+                          <span
+                            className={`inline-block rounded-full border px-2 py-0.5 text-[9px] font-bold tracking-wide ${badge.cls}`}
+                          >
+                            {badge.label}
+                          </span>
+                          {prediction.scoring_mode && (
+                            <span className="rounded-full bg-brand/10 px-2 py-0.5 text-[9px] font-semibold uppercase text-brand-text">
+                              {prediction.scoring_mode.replace("_", " ")}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-2 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                          AI Suggestion
+                        </p>
+                        <h3 className="mt-0.5 text-sm font-bold leading-snug text-ink">
+                          {prediction.headline}
+                        </h3>
                       </div>
                     </div>
-
-                    <ConfidenceRing
-                      value={prediction.confidence}
-                      direction={prediction.direction}
-                    />
                   </div>
 
-                  {/* Action Buttons with Standard Icons */}
-                  <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-subtle/60 pt-2.5">
+                  {/* Primary Action Row */}
+                  <div className="flex flex-wrap items-center gap-2">
                     {prediction.direction !== "no_trade" && (
                       <button
                         type="button"
                         onClick={onToggleOverlay}
-                        className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition ${
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-bold transition ${
                           showOverlay
-                            ? "border-brand/60 bg-brand/15 text-brand-text"
-                            : "border-subtle bg-surface text-ink-secondary hover:text-ink"
+                            ? "cm-gold-btn"
+                            : "border border-subtle bg-surface/85 text-ink hover:border-brand/50"
                         }`}
                       >
-                        <span
-                          className={`h-1.5 w-1.5 rounded-full ${
-                            showOverlay ? "bg-brand" : "bg-ink-muted"
-                          }`}
-                        />
+                        <svg
+                          width="13"
+                          height="13"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        >
+                          <path d="M3 17l6-6 4 4 8-8" />
+                          <path d="M17 7h4v4" />
+                        </svg>
                         {showOverlay ? "On Chart" : "Draw"}
                       </button>
                     )}
@@ -702,16 +867,16 @@ export const PredictionPanel = memo(function PredictionPanel({
                             window.setTimeout(() => setWatchSavedId(null), 2500);
                           }}
                           title="Create SL & TP1 proximity alerts"
-                          className="inline-flex items-center gap-1.5 rounded-md border border-subtle bg-surface px-2.5 py-1 text-[11px] font-semibold text-ink-secondary transition hover:border-brand/50 hover:text-ink"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-subtle bg-surface/85 px-3 py-1.5 text-[11px] font-semibold text-ink-secondary transition hover:border-brand/50 hover:text-ink"
                         >
                           {watchSavedId === prediction.id ? (
                             <>
-                              <CheckIcon className="h-3 w-3 text-emerald-500" />
+                              <CheckIcon className="h-3.5 w-3.5 text-emerald-500" />
                               Watching
                             </>
                           ) : (
                             <>
-                              <BellIcon className="h-3 w-3 text-amber-500" />
+                              <BellIcon className="h-3.5 w-3.5 text-amber-500" />
                               Watch
                             </>
                           )}
@@ -720,9 +885,9 @@ export const PredictionPanel = memo(function PredictionPanel({
                     <button
                       type="button"
                       onClick={() => setActiveTab("chat")}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-subtle bg-surface px-2.5 py-1 text-[11px] font-semibold text-ink-secondary transition hover:border-brand/50 hover:text-ink"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-subtle bg-surface/85 px-3 py-1.5 text-[11px] font-semibold text-ink-secondary transition hover:border-brand/50 hover:text-ink"
                     >
-                      <ChatBubbleIcon className="h-3 w-3" />
+                      <ChatBubbleIcon className="h-3.5 w-3.5" />
                       Ask AI
                     </button>
                   </div>
@@ -743,71 +908,79 @@ export const PredictionPanel = memo(function PredictionPanel({
                 {/* Asymmetric AI Risk Reviewer Status */}
                 {prediction.ai_risk_review && (
                   <div
-                    className={`rounded-xl border p-3 text-[11px] ${
+                    className={`rounded-2xl border border-subtle border-l-[3px] bg-surface-muted/30 p-3.5 text-[11px] ${
                       prediction.ai_risk_review.decision === "veto"
-                        ? "border-rose-500/40 bg-rose-500/10"
+                        ? "border-l-rose-500"
                         : prediction.ai_risk_review.decision === "downgrade"
-                          ? "border-amber-500/40 bg-amber-500/10"
-                          : "border-emerald-500/30 bg-emerald-500/[0.06]"
+                          ? "border-l-amber-400"
+                          : "border-l-amber-400"
                     }`}
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-ink">
-                        <ShieldCheckIcon
-                          className={`h-3.5 w-3.5 shrink-0 ${
-                            prediction.ai_risk_review.decision === "veto"
-                              ? "text-rose-500"
-                              : prediction.ai_risk_review.decision === "downgrade"
-                                ? "text-amber-500"
-                                : "text-emerald-500"
-                          }`}
-                        />
-                        AI Risk Review
+                    <div className="flex items-start gap-3">
+                      <span
+                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border ${
+                          prediction.ai_risk_review.decision === "veto"
+                            ? "border-rose-500/35 bg-rose-500/12 text-rose-500"
+                            : "border-amber-500/35 bg-amber-500/12 text-amber-400"
+                        }`}
+                      >
+                        <ShieldCheckIcon className="h-4 w-4" />
                       </span>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {prediction.ai_risk_review.priced_in_assessment !==
-                          "no_major_catalyst" && (
-                          <span className="rounded bg-surface px-1.5 py-0.5 text-[9px] font-semibold capitalize text-ink-secondary">
-                            {prediction.ai_risk_review.priced_in_assessment.replace(
-                              /_/g,
-                              " "
-                            )}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-ink">
+                            AI Risk Review
                           </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {prediction.ai_risk_review.priced_in_assessment !==
+                              "no_major_catalyst" && (
+                              <span className="rounded-full border border-subtle bg-surface px-2 py-0.5 text-[9px] font-semibold capitalize text-ink-secondary">
+                                {prediction.ai_risk_review.priced_in_assessment.replace(
+                                  /_/g,
+                                  " "
+                                )}
+                              </span>
+                            )}
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${
+                                prediction.ai_risk_review.decision === "veto"
+                                  ? "border-rose-500/45 bg-rose-500/15 text-rose-600 dark:text-rose-300"
+                                  : prediction.ai_risk_review.decision ===
+                                      "downgrade"
+                                    ? "border-amber-500/45 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                                    : "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                              }`}
+                            >
+                              {prediction.ai_risk_review.decision === "approve" && (
+                                <CheckIcon className="h-3 w-3" />
+                              )}
+                              {prediction.ai_risk_review.decision === "veto"
+                                ? "Vetoed"
+                                : prediction.ai_risk_review.decision === "downgrade"
+                                  ? `Downgraded (${prediction.ai_risk_review.applied_confidence_delta}%)`
+                                  : "Approved"}
+                            </span>
+                          </div>
+                        </div>
+                        {prediction.ai_risk_review.rationale && (
+                          <p className="mt-1 leading-relaxed text-ink-secondary">
+                            {prediction.ai_risk_review.rationale}
+                          </p>
                         )}
-                        <span
-                          className={`rounded-full border px-2 py-0.5 text-[9px] font-bold uppercase ${
-                            prediction.ai_risk_review.decision === "veto"
-                              ? "border-rose-500/45 bg-rose-500/15 text-rose-600 dark:text-rose-300"
-                              : prediction.ai_risk_review.decision === "downgrade"
-                                ? "border-amber-500/45 bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                                : "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                          }`}
-                        >
-                          {prediction.ai_risk_review.decision === "veto"
-                            ? "Vetoed"
-                            : prediction.ai_risk_review.decision === "downgrade"
-                              ? `Downgraded (${prediction.ai_risk_review.applied_confidence_delta}%)`
-                              : "Approved"}
-                        </span>
+                        {prediction.ai_risk_review.event_flags.length > 0 && (
+                          <div className="mt-2 flex flex-wrap gap-1">
+                            {prediction.ai_risk_review.event_flags.map((flag, idx) => (
+                              <span
+                                key={idx}
+                                className="rounded-md border border-subtle bg-surface px-1.5 py-0.5 text-[9px] font-medium text-ink-secondary"
+                              >
+                                {flag}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     </div>
-                    {prediction.ai_risk_review.rationale && (
-                      <p className="mt-1.5 leading-snug text-ink-secondary">
-                        {prediction.ai_risk_review.rationale}
-                      </p>
-                    )}
-                    {prediction.ai_risk_review.event_flags.length > 0 && (
-                      <div className="mt-1.5 flex flex-wrap gap-1">
-                        {prediction.ai_risk_review.event_flags.map((flag, idx) => (
-                          <span
-                            key={idx}
-                            className="rounded border border-subtle bg-surface px-1.5 py-0.5 text-[9px] font-medium text-ink-secondary"
-                          >
-                            {flag}
-                          </span>
-                        ))}
-                      </div>
-                    )}
                   </div>
                 )}
 
@@ -853,70 +1026,85 @@ export const PredictionPanel = memo(function PredictionPanel({
                   </div>
                 )}
 
-                {/* Vertical Connected Trade-Level Ladder */}
+                {/* Key Levels Table Card */}
                 {tradeLadderRows.length > 0 && (
-                  <div className="relative space-y-2 pl-5">
-                    {/* Vertical connector line */}
-                    <div
-                      aria-hidden="true"
-                      className="pointer-events-none absolute bottom-4 left-[5px] top-4 w-[2px] rounded-full bg-gradient-to-b from-rose-500/60 via-amber-500/60 to-emerald-500/60"
-                    />
-                    {tradeLadderRows.map((row) => {
-                      const dotCls =
-                        row.kind === "sl"
-                          ? "bg-rose-500 ring-rose-500/25"
-                          : row.kind === "entry"
-                            ? "bg-amber-400 ring-amber-400/25"
-                            : "bg-emerald-500 ring-emerald-500/25";
-                      const rowCls =
-                        row.kind === "sl"
-                          ? "border-rose-500/35 bg-rose-500/[0.08]"
-                          : row.kind === "entry"
-                            ? "border-amber-500/40 bg-amber-500/[0.09]"
-                            : "border-emerald-500/35 bg-emerald-500/[0.08]";
-                      const labelCls =
-                        row.kind === "sl"
-                          ? "text-rose-500 dark:text-rose-400"
-                          : row.kind === "entry"
-                            ? "text-amber-600 dark:text-amber-400"
-                            : "text-emerald-600 dark:text-emerald-400";
-                      const pillCls =
-                        row.kind === "sl"
-                          ? "bg-rose-500/15 text-rose-600 dark:text-rose-300"
-                          : row.kind === "entry"
-                            ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                            : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300";
+                  <div className="overflow-hidden rounded-2xl border border-subtle bg-surface-muted/25">
+                    <div className="flex items-center gap-2 border-b border-subtle/70 px-3.5 py-2.5">
+                      <svg
+                        width="14"
+                        height="14"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.4"
+                        strokeLinecap="round"
+                        className="text-amber-500 dark:text-amber-400"
+                      >
+                        <path d="M6 19v-6" />
+                        <path d="M12 19V5" />
+                        <path d="M18 19v-9" />
+                      </svg>
+                      <p className="text-xs font-bold text-ink">Key Levels</p>
+                    </div>
+                    <div className="divide-y divide-subtle/60">
+                      {tradeLadderRows.map((row) => {
+                        const labelCls =
+                          row.kind === "sl"
+                            ? "text-rose-500 dark:text-rose-400"
+                            : row.kind === "entry"
+                              ? "text-amber-600 dark:text-amber-400"
+                              : "text-emerald-600 dark:text-emerald-400";
+                        const pillCls =
+                          row.kind === "sl"
+                            ? "border border-rose-500/35 bg-rose-500/15 text-rose-600 dark:text-rose-300"
+                            : row.kind === "entry"
+                              ? "border border-amber-500/35 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                              : "border border-emerald-500/35 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300";
+                        const iconBg =
+                          row.kind === "sl"
+                            ? "bg-rose-500/15 text-rose-500"
+                            : row.kind === "entry"
+                              ? "bg-amber-500/15 text-amber-500 dark:text-amber-400"
+                              : "bg-emerald-500/15 text-emerald-500 dark:text-emerald-400";
 
-                      return (
-                        <div key={row.key} className="relative flex items-center">
-                          <span
-                            aria-hidden="true"
-                            className={`absolute -left-[19px] h-2.5 w-2.5 rounded-full ring-4 ${dotCls}`}
-                          />
+                        return (
                           <div
-                            className={`flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 ${rowCls}`}
+                            key={row.key}
+                            className="flex items-center justify-between gap-2 px-3.5 py-2.5"
                           >
-                            <div className="flex min-w-0 items-center gap-1.5">
+                            <div className="flex min-w-0 items-center gap-2">
                               <span
-                                className={`shrink-0 text-[10px] font-bold tracking-wide ${labelCls}`}
+                                className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${iconBg}`}
+                              >
+                                {row.kind === "sl" ? (
+                                  <span className="h-2 w-2 rounded-[2px] bg-current" />
+                                ) : row.kind === "entry" ? (
+                                  <span className="ml-0.5 h-0 w-0 border-y-[4px] border-l-[6px] border-y-transparent border-l-current" />
+                                ) : (
+                                  <span className="h-2.5 w-2.5 rounded-full border-2 border-current" />
+                                )}
+                              </span>
+                              <span
+                                className={`truncate text-[11px] font-semibold ${labelCls}`}
                               >
                                 {row.label}
                               </span>
-                              <span className="text-ink-muted">·</span>
-                              <span className="font-mono text-xs font-extrabold text-ink">
-                                ${fmtPrice(row.price)}
-                              </span>
                             </div>
+
+                            <span className="shrink-0 font-mono text-xs font-extrabold text-ink">
+                              ${fmtPrice(row.price)}
+                            </span>
+
                             <span
-                              className={`max-w-[52%] truncate rounded px-2 py-0.5 text-[10px] font-semibold ${pillCls}`}
+                              className={`max-w-[44%] truncate rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${pillCls}`}
                               title={row.rightBadge}
                             >
                               {row.rightBadge}
                             </span>
                           </div>
-                        </div>
-                      );
-                    })}
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
 
@@ -1010,42 +1198,81 @@ export const PredictionPanel = memo(function PredictionPanel({
                   prediction.execution_plan ||
                   prediction.time_horizon_hours ||
                   prediction.scenario) && (
-                  <div className="space-y-2 rounded-xl border border-subtle bg-surface p-3 text-[11px]">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
-                        Execution Plan &amp; Liquidity Targets
-                      </p>
-                      {prediction.time_horizon_hours && (
-                        <span className="rounded bg-surface-muted px-2 py-0.5 font-mono text-[10px] font-semibold text-ink-secondary">
-                          Horizon: ~{prediction.time_horizon_hours}h
-                        </span>
-                      )}
-                    </div>
-                    {prediction.entry_zone && (
-                      <div className="flex flex-wrap items-center justify-between gap-1 rounded-lg bg-surface-muted/40 px-2.5 py-1.5">
-                        <span className="font-semibold text-ink">
-                          {prediction.entry_zone.mode === "wait_for_retest"
-                            ? "Wait for Retest Zone"
-                            : "Entry Zone (Near Market)"}
-                        </span>
-                        <span className="font-mono font-bold text-brand-text">
-                          ${fmtPrice(prediction.entry_zone.low)} – $
-                          {fmtPrice(prediction.entry_zone.high)}
-                        </span>
-                        <p className="w-full text-[10px] text-ink-muted">
-                          {prediction.entry_zone.basis}
-                        </p>
+                  <div className="space-y-2.5 text-[11px]">
+                    {/* Entry Zone & Horizon Card */}
+                    {(prediction.entry_zone || prediction.time_horizon_hours) && (
+                      <div className="space-y-2.5 rounded-2xl border border-subtle bg-surface-muted/25 p-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-2 text-xs font-bold text-ink">
+                            <svg
+                              width="15"
+                              height="15"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2.1"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              className="text-amber-500 dark:text-amber-400"
+                            >
+                              <circle cx="12" cy="12" r="9" />
+                              <circle cx="12" cy="12" r="5" />
+                              <circle cx="12" cy="12" r="1.5" fill="currentColor" />
+                            </svg>
+                            Execution Plan &amp; Liquidity Targets
+                          </span>
+                          {prediction.time_horizon_hours && (
+                            <span className="rounded-full border border-subtle bg-surface px-2.5 py-0.5 font-mono text-[10px] font-semibold text-ink-secondary">
+                              Horizon: ~{prediction.time_horizon_hours}h
+                            </span>
+                          )}
+                        </div>
+                        {prediction.entry_zone && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-subtle/80 bg-surface/70 px-3 py-2.5">
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold text-ink">
+                                {prediction.entry_zone.mode === "wait_for_retest"
+                                  ? "Wait for Retest Zone"
+                                  : "Entry Zone (Near Market)"}
+                              </p>
+                              <p className="mt-0.5 text-[10px] text-ink-muted">
+                                {prediction.entry_zone.basis}
+                              </p>
+                            </div>
+                            <span className="font-mono text-sm font-extrabold text-amber-500 dark:text-amber-400">
+                              ${fmtPrice(prediction.entry_zone.low)} – $
+                              {fmtPrice(prediction.entry_zone.high)}
+                            </span>
+                          </div>
+                        )}
                       </div>
                     )}
+
+                    {/* Scale-Out Card */}
                     {prediction.execution_plan && (
-                      <div className="space-y-1.5 rounded-lg border border-subtle/80 bg-surface-muted/25 p-2.5 text-[11px]">
+                      <div className="space-y-2 rounded-2xl border border-subtle bg-surface-muted/25 p-3.5">
                         <div className="flex flex-wrap items-center justify-between gap-1.5">
-                          <span className="font-semibold text-ink">
+                          <span className="inline-flex items-center gap-2 text-xs font-bold text-ink">
+                            <svg
+                              width="14"
+                              height="14"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2.4"
+                              strokeLinecap="round"
+                              className="text-amber-500 dark:text-amber-400"
+                            >
+                              <path d="M6 19v-6" />
+                              <path d="M12 19V5" />
+                              <path d="M18 19v-9" />
+                            </svg>
                             Scale-Out: {prediction.execution_plan.tp1AllocationPercent}% TP1 /{" "}
                             {prediction.execution_plan.tp2AllocationPercent}% TP2
                           </span>
                           {prediction.execution_plan.moveStopToBreakEvenAtTp1 && (
-                            <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-bold uppercase text-emerald-600 dark:text-emerald-400">
+                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/12 px-2 py-0.5 text-[9px] font-bold text-emerald-600 dark:text-emerald-400">
+                              <ShieldCheckIcon className="h-3 w-3" />
                               SL → Break-Even @ TP1
                             </span>
                           )}
@@ -1055,41 +1282,50 @@ export const PredictionPanel = memo(function PredictionPanel({
                           {prediction.execution_plan.entryTrigger}
                         </p>
                         <p className="text-[10px] leading-snug text-ink-muted">
-                          TP1 Draw: {prediction.execution_plan.target1Basis} · TP2 Draw:{" "}
+                          <strong className="text-ink-secondary">TP1 Draw:</strong>{" "}
+                          {prediction.execution_plan.target1Basis} ·{" "}
+                          <strong className="text-ink-secondary">TP2 Draw:</strong>{" "}
                           {prediction.execution_plan.target2Basis}
                         </p>
-                        {prediction.execution_plan.entryConfirmation && (
-                          <div className="mt-1.5 border-t border-subtle/70 pt-1.5">
-                            <p className="text-[10px] font-bold text-brand-text">
-                              Entry Confirmation ·{" "}
-                              {prediction.execution_plan.entryConfirmation.label}
-                            </p>
-                            <ol className="mt-1 space-y-0.5 text-[10px] leading-snug text-ink-secondary">
-                              {prediction.execution_plan.entryConfirmation.checklist.map(
-                                (item, idx) => (
-                                  <li key={idx}>
-                                    <span className="font-mono font-bold text-ink">
-                                      {idx + 1}.
-                                    </span>{" "}
-                                    {item}
-                                  </li>
-                                )
-                              )}
-                            </ol>
-                          </div>
-                        )}
                       </div>
                     )}
+
+                    {/* Entry Confirmation Numbered Steps Card */}
+                    {prediction.execution_plan?.entryConfirmation && (
+                      <div className="rounded-2xl border border-subtle border-l-[3px] border-l-amber-400 bg-surface-muted/25 p-3.5">
+                        <p className="inline-flex items-center gap-2 text-xs font-bold text-amber-600 dark:text-amber-400">
+                          <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-amber-500/20 text-amber-500">
+                            <CheckIcon className="h-2.5 w-2.5" />
+                          </span>
+                          Entry Confirmation —{" "}
+                          {prediction.execution_plan.entryConfirmation.label}
+                        </p>
+                        <ol className="mt-2.5 space-y-2 text-[10px] leading-snug text-ink-secondary">
+                          {prediction.execution_plan.entryConfirmation.checklist.map(
+                            (item, idx) => (
+                              <li key={idx} className="flex items-start gap-2.5">
+                                <span className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-subtle bg-surface font-mono text-[9px] font-bold text-ink">
+                                  {idx + 1}
+                                </span>
+                                <span className="min-w-0 flex-1">{item}</span>
+                              </li>
+                            )
+                          )}
+                        </ol>
+                      </div>
+                    )}
+
+                    {/* Base Case & Invalidation Strip */}
                     {prediction.scenario && (
-                      <div className="space-y-1 text-[11px] leading-snug text-ink-secondary">
+                      <div className="space-y-1.5 rounded-2xl border border-subtle bg-surface-muted/25 p-3.5 text-[10px] leading-snug text-ink-secondary">
                         <p>
-                          <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                          <span className="font-bold text-amber-600 dark:text-amber-400">
                             Base case:
                           </span>{" "}
                           {prediction.scenario.baseCase}
                         </p>
                         <p>
-                          <span className="font-semibold text-rose-500">
+                          <span className="font-bold text-rose-500">
                             Invalidation:
                           </span>{" "}
                           {prediction.scenario.invalidationCase}
@@ -1141,13 +1377,14 @@ export const PredictionPanel = memo(function PredictionPanel({
                       : 1;
 
                     return (
-                      <div className="space-y-2.5 rounded-xl border border-subtle bg-surface p-3 text-[11px]">
+                      <div className="space-y-3 rounded-2xl border border-subtle bg-surface-muted/25 p-3.5 text-[11px]">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                          <p className="inline-flex items-center gap-2 text-xs font-bold text-ink">
+                            <ShieldCheckIcon className="h-3.5 w-3.5 text-amber-500 dark:text-amber-400" />
                             Position Sizing &amp; Risk Guard
                           </p>
                           {sizeMult < 1 && (
-                            <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-amber-600 dark:text-amber-300">
+                            <span className="rounded-full bg-amber-500/15 px-2 py-0.5 font-mono text-[9px] font-bold text-amber-600 dark:text-amber-300">
                               Cold-Streak Scale {sizeMult}x
                             </span>
                           )}
@@ -1164,7 +1401,7 @@ export const PredictionPanel = memo(function PredictionPanel({
                               onChange={(e) =>
                                 setAccountEquityInput(e.target.value)
                               }
-                              className="w-24 rounded-md border border-subtle bg-surface-muted/50 px-2 py-0.5 font-mono text-xs font-semibold text-ink focus:border-brand focus:outline-none"
+                              className="w-24 rounded-lg border border-subtle bg-surface px-2.5 py-1 font-mono text-xs font-semibold text-ink focus:border-brand focus:outline-none"
                             />
                           </label>
                           <div className="flex items-center gap-1">
@@ -1173,10 +1410,10 @@ export const PredictionPanel = memo(function PredictionPanel({
                                 key={rp}
                                 type="button"
                                 onClick={() => setSelectedRiskPct(rp)}
-                                className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold transition ${
+                                className={`rounded-lg border px-2 py-1 font-mono text-[10px] font-semibold transition ${
                                   selectedRiskPct === rp
-                                    ? "border-brand bg-brand/15 text-brand-text"
-                                    : "border-subtle bg-surface-muted/30 text-ink-muted hover:text-ink"
+                                    ? "border-amber-500/70 bg-amber-500/[0.15] text-brand-text"
+                                    : "border-subtle bg-surface text-ink-muted hover:text-ink"
                                 }`}
                               >
                                 {rp}%
@@ -1185,12 +1422,12 @@ export const PredictionPanel = memo(function PredictionPanel({
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-3 gap-2 rounded-lg bg-surface-muted/35 p-2">
+                        <div className="grid grid-cols-3 gap-2 rounded-xl border border-subtle/70 bg-surface/60 p-2.5">
                           <div>
                             <p className="text-[9px] font-semibold uppercase text-ink-muted">
                               1R Risk ({effRiskPct}%)
                             </p>
-                            <p className="font-mono text-xs font-bold text-rose-500">
+                            <p className="mt-0.5 font-mono text-xs font-bold text-rose-500">
                               ${riskUsd.toLocaleString()}
                             </p>
                           </div>
@@ -1198,7 +1435,7 @@ export const PredictionPanel = memo(function PredictionPanel({
                             <p className="text-[9px] font-semibold uppercase text-ink-muted">
                               Size (Units)
                             </p>
-                            <p className="truncate font-mono text-xs font-bold text-ink">
+                            <p className="mt-0.5 truncate font-mono text-xs font-bold text-ink">
                               {units >= 100
                                 ? units.toFixed(2)
                                 : units >= 1
@@ -1210,7 +1447,7 @@ export const PredictionPanel = memo(function PredictionPanel({
                             <p className="text-[9px] font-semibold uppercase text-ink-muted">
                               Notional · Lev
                             </p>
-                            <p className="truncate font-mono text-xs font-bold text-brand-text">
+                            <p className="mt-0.5 truncate font-mono text-xs font-bold text-amber-500 dark:text-amber-400">
                               ${Math.round(notional).toLocaleString()} · ≤{maxLev}x
                             </p>
                           </div>
@@ -1227,19 +1464,33 @@ export const PredictionPanel = memo(function PredictionPanel({
 
                 {/* Multi-Timeframe Agreement */}
                 {prediction.mtf_agreement && (
-                  <div className="rounded-xl border border-subtle bg-surface p-3">
+                  <div className="rounded-2xl border border-subtle bg-surface-muted/25 p-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                      <p className="inline-flex items-center gap-2 text-xs font-bold text-ink">
+                        <svg
+                          width="14"
+                          height="14"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.4"
+                          strokeLinecap="round"
+                          className="text-amber-500 dark:text-amber-400"
+                        >
+                          <path d="M6 19v-6" />
+                          <path d="M12 19V5" />
+                          <path d="M18 19v-9" />
+                        </svg>
                         Multi-Timeframe Agreement
                       </p>
                       <span
-                        className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase ${
+                        className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase ${
                           prediction.mtf_agreement.agreementLevel === "strong"
-                            ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                            ? "border-emerald-500/40 bg-emerald-500/12 text-emerald-600 dark:text-emerald-400"
                             : prediction.mtf_agreement.agreementLevel ===
                                 "moderate"
-                              ? "border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400"
-                              : "border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-400"
+                              ? "border-amber-500/40 bg-amber-500/12 text-amber-600 dark:text-amber-400"
+                              : "border-rose-500/40 bg-rose-500/12 text-rose-600 dark:text-rose-400"
                         }`}
                       >
                         {prediction.mtf_agreement.agreementLevel} (
@@ -1248,28 +1499,48 @@ export const PredictionPanel = memo(function PredictionPanel({
                       </span>
                     </div>
                     <div
-                      className={`mt-2 grid gap-1.5 ${
+                      className={`mt-3 grid gap-1.5 ${
                         prediction.mtf_agreement.timeframes.length >= 5
                           ? "grid-cols-5"
                           : "grid-cols-4"
                       }`}
                     >
-                      {prediction.mtf_agreement.timeframes.map((tf) => (
-                        <div
-                          key={tf.timeframe}
-                          className={`rounded-lg px-2 py-1.5 text-center text-[10px] ${
-                            tf.bias === "bullish"
-                              ? "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400"
-                              : tf.bias === "bearish"
-                                ? "bg-rose-500/12 text-rose-600 dark:text-rose-400"
-                                : "bg-surface-muted/60 text-ink-muted"
-                          }`}
-                        >
-                          <p className="font-mono font-bold">{tf.timeframe}</p>
-                          <p className="capitalize">{tf.bias}</p>
-                        </div>
-                      ))}
+                      {prediction.mtf_agreement.timeframes.map((tf) => {
+                        const isActiveTf =
+                          tf.timeframe.toLowerCase() === timeframe.toLowerCase();
+                        return (
+                          <div
+                            key={tf.timeframe}
+                            className="flex flex-col items-center gap-1"
+                          >
+                            <span
+                              className={`w-full rounded-full border py-1 text-center font-mono text-[10px] font-bold ${
+                                isActiveTf
+                                  ? "border-amber-400 bg-gradient-to-r from-amber-400 to-amber-500 text-slate-950"
+                                  : "border-subtle bg-surface text-ink"
+                              }`}
+                            >
+                              {tf.timeframe}
+                            </span>
+                            <span
+                              className={`inline-flex h-4 w-4 items-center justify-center rounded-full ${
+                                tf.bias === "bullish"
+                                  ? "bg-emerald-500/15 text-emerald-500"
+                                  : tf.bias === "bearish"
+                                    ? "bg-rose-500/15 text-rose-500"
+                                    : "bg-surface-muted text-ink-muted"
+                              }`}
+                              title={`${tf.timeframe}: ${tf.bias}`}
+                            >
+                              <CheckIcon className="h-2.5 w-2.5" />
+                            </span>
+                          </div>
+                        );
+                      })}
                     </div>
+                    <p className="mt-2 text-center text-[10px] text-ink-muted">
+                      Trend alignment across timeframes
+                    </p>
                   </div>
                 )}
 
@@ -1337,27 +1608,29 @@ export const PredictionPanel = memo(function PredictionPanel({
                 {/* Cited Data & News Sources Used */}
                 {prediction.sources_used &&
                   prediction.sources_used.length > 0 && (
-                    <div className="rounded-xl border border-subtle bg-surface p-3.5">
-                      <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
-                        Sources &amp; Data Used ({prediction.sources_used.length})
-                      </p>
-                      <div className="mt-2 space-y-1.5">
+                    <div className="overflow-hidden rounded-2xl border border-subtle bg-surface-muted/25">
+                      <div className="flex items-center justify-between border-b border-subtle/70 px-3.5 py-2.5">
+                        <p className="text-xs font-bold text-ink">
+                          Sources &amp; Data Used ({prediction.sources_used.length})
+                        </p>
+                      </div>
+                      <div className="divide-y divide-subtle/60">
                         {prediction.sources_used.map((src, idx) => (
                           <div
                             key={`${src.name}-${idx}`}
-                            className="flex items-start justify-between gap-2 rounded-lg bg-surface-muted/50 px-2.5 py-1.5 text-[11px]"
+                            className="flex items-center justify-between gap-2.5 px-3.5 py-2.5 text-[11px]"
                           >
                             <div className="min-w-0">
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="font-semibold text-ink">
                                   {src.name}
                                 </span>
-                                <span className="rounded bg-surface px-1.5 py-0.5 text-[9px] font-bold uppercase text-ink-muted">
+                                <span className="rounded-md bg-surface px-1.5 py-0.5 text-[9px] font-bold uppercase text-ink-muted">
                                   {src.category.replace("_", " ")}
                                 </span>
                                 {src.dataQuality && (
                                   <span
-                                    className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${
+                                    className={`rounded-md px-1.5 py-0.5 text-[9px] font-bold uppercase ${
                                       src.dataQuality === "measured"
                                         ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
                                         : "bg-sky-500/15 text-sky-600 dark:text-sky-400"
@@ -1367,7 +1640,7 @@ export const PredictionPanel = memo(function PredictionPanel({
                                   </span>
                                 )}
                               </div>
-                              <p className="mt-0.5 leading-snug text-ink-secondary">
+                              <p className="mt-0.5 truncate leading-snug text-ink-secondary">
                                 {src.detail}
                               </p>
                             </div>
@@ -1376,7 +1649,7 @@ export const PredictionPanel = memo(function PredictionPanel({
                                 href={src.url}
                                 target="_blank"
                                 rel="noreferrer"
-                                className="shrink-0 font-semibold text-brand-text hover:underline"
+                                className="shrink-0 rounded-lg border border-amber-500/45 bg-amber-500/[0.08] px-2.5 py-1 text-[10px] font-bold text-amber-600 transition hover:bg-amber-500/20 dark:text-amber-400"
                               >
                                 Open
                               </a>
@@ -1389,15 +1662,16 @@ export const PredictionPanel = memo(function PredictionPanel({
 
                 {prediction.why_this_might_fail &&
                   prediction.why_this_might_fail.length > 0 && (
-                    <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3">
-                      <p className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
-                        <AlertTriangleIcon className="h-3 w-3 shrink-0" />
+                    <div className="rounded-2xl border border-amber-500/40 bg-gradient-to-br from-amber-500/[0.11] to-amber-500/[0.03] p-3.5">
+                      <p className="inline-flex items-center gap-2 text-xs font-bold text-amber-600 dark:text-amber-400">
+                        <AlertTriangleIcon className="h-3.5 w-3.5 shrink-0" />
                         Why This Might Fail
                       </p>
-                      <ul className="mt-1.5 space-y-1 text-[11px] text-ink-secondary">
+                      <ul className="mt-2 space-y-1.5 text-[11px] text-ink-secondary">
                         {prediction.why_this_might_fail.map((item, i) => (
-                          <li key={i} className="leading-snug">
-                            • {item}
+                          <li key={i} className="flex items-start gap-2 leading-snug">
+                            <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" />
+                            <span>{item}</span>
                           </li>
                         ))}
                       </ul>
@@ -1408,26 +1682,34 @@ export const PredictionPanel = memo(function PredictionPanel({
                   prediction.key_factors.bearish.length > 0) && (
                   <div className="grid grid-cols-1 gap-2.5">
                     {prediction.key_factors.bullish.length > 0 && (
-                      <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-3">
-                        <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                      <div className="rounded-2xl border border-emerald-500/35 bg-gradient-to-br from-emerald-500/[0.11] to-emerald-500/[0.03] p-3.5">
+                        <p className="inline-flex items-center gap-2 text-xs font-bold text-emerald-600 dark:text-emerald-400">
+                          <ShieldCheckIcon className="h-3.5 w-3.5 shrink-0" />
                           Bullish Evidence
                         </p>
-                        <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs text-ink-secondary">
+                        <ul className="mt-2 space-y-1.5 text-[11px] text-ink-secondary">
                           {prediction.key_factors.bullish.map((b, i) => (
-                            <li key={i}>{b}</li>
+                            <li key={i} className="flex items-start gap-2 leading-snug">
+                              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
+                              <span>{b}</span>
+                            </li>
                           ))}
                         </ul>
                       </div>
                     )}
 
                     {prediction.key_factors.bearish.length > 0 && (
-                      <div className="rounded-xl border border-rose-500/25 bg-rose-500/5 p-3">
-                        <p className="text-[10px] font-bold uppercase tracking-wider text-rose-500">
+                      <div className="rounded-2xl border border-rose-500/35 bg-gradient-to-br from-rose-500/[0.11] to-rose-500/[0.03] p-3.5">
+                        <p className="inline-flex items-center gap-2 text-xs font-bold text-rose-500 dark:text-rose-400">
+                          <AlertTriangleIcon className="h-3.5 w-3.5 shrink-0" />
                           Bearish / Opposing Evidence
                         </p>
-                        <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs text-ink-secondary">
+                        <ul className="mt-2 space-y-1.5 text-[11px] text-ink-secondary">
                           {prediction.key_factors.bearish.map((b, i) => (
-                            <li key={i}>{b}</li>
+                            <li key={i} className="flex items-start gap-2 leading-snug">
+                              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-rose-400" />
+                              <span>{b}</span>
+                            </li>
                           ))}
                         </ul>
                       </div>
@@ -1436,72 +1718,21 @@ export const PredictionPanel = memo(function PredictionPanel({
                 )}
 
                 {prediction.risk_warnings.length > 0 && (
-                  <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3">
-                    <p className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
-                      <AlertTriangleIcon className="h-3 w-3 shrink-0" />
+                  <div className="rounded-2xl border border-amber-500/35 bg-amber-500/[0.06] p-3.5">
+                    <p className="inline-flex items-center gap-2 text-xs font-bold text-amber-600 dark:text-amber-400">
+                      <AlertTriangleIcon className="h-3.5 w-3.5 shrink-0" />
                       Risk &amp; Volatility Warnings
                     </p>
-                    <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs text-ink-secondary">
+                    <ul className="mt-2 space-y-1 text-[11px] text-ink-secondary">
                       {prediction.risk_warnings.map((w, i) => (
-                        <li key={i}>{w}</li>
+                        <li key={i} className="flex items-start gap-2 leading-snug">
+                          <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" />
+                          <span>{w}</span>
+                        </li>
                       ))}
                     </ul>
                   </div>
                 )}
-              </div>
-            )}
-
-            {history.length > 0 && (
-              <div className="border-t border-subtle pt-3">
-                <p className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
-                  Your Recent Predictions
-                </p>
-                <div className="space-y-1.5">
-                  {history.slice(0, 8).map((item) => {
-                    const b = directionBadge(item.direction);
-                    const active = prediction?.id === item.id;
-                    return (
-                      <div
-                        key={item.id}
-                        className={`flex items-center justify-between gap-1.5 rounded-lg border px-2.5 py-2 text-xs transition ${
-                          active
-                            ? "border-brand bg-brand/10"
-                            : "border-subtle bg-surface hover:border-brand/40"
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => onSelectHistory(item)}
-                          className="min-w-0 flex-1 text-left"
-                        >
-                          <p className="font-mono font-semibold text-ink">
-                            {item.symbol} · {item.timeframe}
-                          </p>
-                          <p className="truncate text-[11px] text-ink-muted">
-                            {item.headline}
-                          </p>
-                        </button>
-                        <span
-                          className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold ${b.cls}`}
-                        >
-                          {item.direction.toUpperCase()}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onDeletePrediction(item.id);
-                          }}
-                          title="Delete saved prediction"
-                          aria-label={`Delete ${item.symbol} prediction`}
-                          className="shrink-0 rounded p-1 text-ink-muted transition hover:bg-rose-500/15 hover:text-rose-500"
-                        >
-                          <CloseIcon className="h-3 w-3" />
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
               </div>
             )}
           </div>

@@ -86,7 +86,10 @@ export function ScreenerPage() {
   }, [accessToken]);
 
   const isCryptoTab =
-    market === "spot" || market === "futures" || market === "margin";
+    market === "all" ||
+    market === "spot" ||
+    market === "futures" ||
+    market === "margin";
 
   const loadScreener = useCallback(
     async (forceRefresh = false) => {
@@ -130,7 +133,8 @@ export function ScreenerPage() {
 
   async function openWhyNot(
     symbol: string,
-    targetMarket: MarketCategory = market === "watchlist" ? "spot" : market,
+    targetMarket: MarketCategory =
+      market === "watchlist" || market === "all" ? "spot" : market,
     targetExchange?: string
   ) {
     if (!accessToken || !symbol.trim()) return;
@@ -206,7 +210,11 @@ export function ScreenerPage() {
     if (!customSymbol.trim()) return;
     const raw = customSymbol.trim().toUpperCase();
     const inferredMarket: MarketCategory =
-      market === "watchlist" ? (raw.includes("/") ? "spot" : "stocks") : market;
+      market === "watchlist" || market === "all"
+        ? raw.includes("/")
+          ? "spot"
+          : "stocks"
+        : market;
     void openWhyNot(raw, inferredMarket);
   }
 
@@ -1338,7 +1346,9 @@ export function ScreenerPage() {
         open={searchModalOpen}
         symbols={catalogSymbols}
         activeSymbol={customSymbol || "BTC/USDT"}
-        activeMarket={market === "watchlist" ? "spot" : market}
+        activeMarket={
+          market === "watchlist" || market === "all" ? "spot" : market
+        }
         activeExchange={exchange !== "auto" ? exchange : undefined}
         favoriteSymbols={favoriteSymbols}
         onToggleFavorite={(sym, mkt, exch) => {

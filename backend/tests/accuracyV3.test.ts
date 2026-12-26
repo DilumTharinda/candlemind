@@ -451,7 +451,7 @@ describe("Institutional Accuracy Engine v3 (Phases A–G)", () => {
     expect(sizing?.suggestedMaxLeverage).toBeLessThanOrEqual(5);
   });
 
-  it("Anti-Chase, BTC Leader Gate, TP1 Break-Even Shift, Pullback Ranking & 64% Uncalibrated Cap", () => {
+  it("Anti-Chase, BTC Leader Gate, TP1 Break-Even Shift, Pullback Ranking & 82% Uncalibrated Cap & Score Differentiation", () => {
     // 1. Anti-chase guard blocks shorting a climax oversold breakdown
     const bars = makeTrendBars(140, -55, 50000);
     // Add sharp climax flush on final bar (>2 ATR below EMA20)
@@ -556,7 +556,8 @@ describe("Institutional Accuracy Engine v3 (Phases A–G)", () => {
     });
     expect(pullbackQ).toBeGreaterThan(chaseQ);
 
-    // 5. Uncalibrated confidence is capped at 64% when fewer than 10 closed outcomes exist
+    // 5. Uncalibrated confidence is capped at 82% when fewer than 10 closed outcomes exist,
+    //    and differentiates meaningfully across weak, moderate, and strong setups.
     const uncal = calibrateConfidence({
       compositeScore: 95,
       direction: "long",
@@ -566,7 +567,30 @@ describe("Institutional Accuracy Engine v3 (Phases A–G)", () => {
       hasVolumeConfirmation: true,
       historicalSamples: [],
     });
-    expect(uncal.calibratedConfidence).toBeLessThanOrEqual(64);
+    expect(uncal.calibratedConfidence).toBeLessThanOrEqual(82);
+    expect(uncal.calibratedConfidence).toBeGreaterThanOrEqual(75);
+
+    const moderate = calibrateConfidence({
+      compositeScore: 55,
+      direction: "long",
+      regime: "trending_up",
+      mtfAligned: true,
+      hasHighVolatility: false,
+      hasVolumeConfirmation: false,
+      historicalSamples: [],
+    });
+    const weak = calibrateConfidence({
+      compositeScore: 30,
+      direction: "long",
+      regime: "ranging",
+      mtfAligned: false,
+      hasHighVolatility: false,
+      hasVolumeConfirmation: false,
+      historicalSamples: [],
+    });
+    expect(weak.calibratedConfidence).toBeLessThanOrEqual(50);
+    expect(weak.calibratedConfidence).toBeLessThan(moderate.calibratedConfidence);
+    expect(moderate.calibratedConfidence).toBeLessThan(uncal.calibratedConfidence);
   });
 
   afterEach(() => {
@@ -809,5 +833,189 @@ Line two with unescaped newline.",
     expect(cleanup.retention_days).toBe(7);
     expect(cleanup.deleted_news_count).toBe(0);
     expect(new Date(cleanup.cutoff_iso).getTime()).toBeLessThan(Date.now());
+  });
+
+  it("weights order book flow by depth, flags Extreme Fear + opposing bid wall conflict on SHORT, and lowers conflicted screener quality", () => {
+    const bars = makeTrendBars(140, -18, 100);
+    const signals = analyzeTechnicalSignals("ARB/USDT", "futures", "15m", bars);
+    // Ensure a valid short setup for conflict testing
+    signals.summary.score = -48;
+    signals.summary.rating = "strong_sell";
+    signals.indicators.regime.regime = "trending_down";
+    signals.indicators.rating.ema20StretchAtr = -0.5;
+    signals.tradeFraming.short.riskReward1 = 1.8;
+    signals.tradeFraming.short.riskReward2 = 2.6;
+    if (signals.smc.dealingRange) {
+      signals.smc.dealingRange.positionPct = 65;
+      signals.smc.dealingRange.zone = "premium";
+    }
+
+    const baseSupporting = {
+      symbol: "ARB/USDT",
+      updatedAt: new Date().toISOString(),
+      orderBook: null,
+      derivatives: null,
+      fearGreed: null,
+      macro: {
+        btcDominance: null,
+        ethDominance: null,
+        totalMarketCapUsd: null,
+        marketCapChange24h: null,
+        dxy: null,
+        sp500: null,
+        oil: null,
+        onChainBtc: {
+          source: "Mempool.space",
+          mempoolTxCount: null,
+          fastestFeeSatVb: null,
+          blockHeight: null,
+        },
+      },
+    };
+
+    const mtfBearish = {
+      symbol: "ARB/USDT",
+      market: "futures" as const,
+      analyzedAt: new Date().toISOString(),
+      overallBias: "bearish" as const,
+      confluenceScore: 72,
+      timeframes: [
+        { timeframe: "15m" as const, bias: "bearish" as const, score: -45, rating: "sell" as const, rsi14: 42, marketStructure: "bearish" as const },
+        { timeframe: "1h" as const, bias: "bearish" as const, score: -40, rating: "sell" as const, rsi14: 40, marketStructure: "bearish" as const },
+        { timeframe: "4h" as const, bias: "bearish" as const, score: -35, rating: "sell" as const, rsi14: 38, marketStructure: "bearish" as const },
+      ],
+    };
+
+    const thinBidBook = computeDeterministicVerdict({
+      signals,
+      mtf: mtfBearish,
+      news: [],
+      supporting: {
+        ...baseSupporting,
+        orderBook: {
+          symbol: "ARB/USDT",
+          exchange: "KuCoin",
+          bestBid: 0.106,
+          bestAsk: 0.1061,
+          spreadPercent: 0.09,
+          bidVolumeUsd: 28_000,
+          askVolumeUsd: 12_000,
+          bidRatioPercent: 70,
+          smoothedBidRatioPercent: 70,
+          spoofWallFiltered: false,
+          imbalance: "buy_pressure",
+          topBidWall: { price: 0.106, sizeUsd: 9_300 },
+          topAskWall: { price: 0.107, sizeUsd: 3_200 },
+        },
+      },
+      minRiskReward: 1.5,
+    });
+
+    const deepBidBook = computeDeterministicVerdict({
+      signals,
+      mtf: mtfBearish,
+      news: [],
+      supporting: {
+        ...baseSupporting,
+        orderBook: {
+          symbol: "ARB/USDT",
+          exchange: "Binance",
+          bestBid: 0.106,
+          bestAsk: 0.1061,
+          spreadPercent: 0.09,
+          bidVolumeUsd: 350_000,
+          askVolumeUsd: 150_000,
+          bidRatioPercent: 70,
+          smoothedBidRatioPercent: 70,
+          spoofWallFiltered: false,
+          imbalance: "buy_pressure",
+          topBidWall: { price: 0.106, sizeUsd: 90_000 },
+          topAskWall: { price: 0.107, sizeUsd: 30_000 },
+        },
+      },
+      minRiskReward: 1.5,
+    });
+
+    // 1. Deep order book moves sentimentFlow more than thin order book
+    expect(deepBidBook.pillars.sentimentFlow).toBeGreaterThan(
+      thinBidBook.pillars.sentimentFlow
+    );
+
+    // 2. SHORT during Extreme Fear + opposing buy_pressure receives penalty & conflict warning
+    const cleanShort = computeDeterministicVerdict({
+      signals,
+      mtf: mtfBearish,
+      news: [],
+      supporting: baseSupporting,
+      minRiskReward: 1.5,
+    });
+
+    const conflictedShort = computeDeterministicVerdict({
+      signals,
+      mtf: mtfBearish,
+      news: [],
+      supporting: {
+        ...baseSupporting,
+        fearGreed: {
+          value: 15,
+          classification: "Extreme Fear",
+          updatedAt: new Date().toISOString(),
+          history7d: [],
+        },
+        orderBook: {
+          symbol: "ARB/USDT",
+          exchange: "KuCoin",
+          bestBid: 0.106,
+          bestAsk: 0.1061,
+          spreadPercent: 0.09,
+          bidVolumeUsd: 33_000,
+          askVolumeUsd: 14_000,
+          bidRatioPercent: 70.2,
+          smoothedBidRatioPercent: 70.2,
+          spoofWallFiltered: false,
+          imbalance: "buy_pressure",
+          topBidWall: { price: 0.106, sizeUsd: 9_300 },
+          topAskWall: { price: 0.107, sizeUsd: 3_200 },
+        },
+      },
+      minRiskReward: 1.5,
+    });
+
+    expect(cleanShort.direction).toBe("short");
+    expect(conflictedShort.direction).toBe("short");
+    expect(conflictedShort.confidence).toBeLessThan(cleanShort.confidence);
+    expect(conflictedShort.traderContext?.orderFlowConflictWarning).toContain(
+      "Extreme Fear"
+    );
+
+    // 3. Screener ranks clean aligned setup above otherwise identical conflicted setup
+    const alignedQ = computeSetupQuality({
+      compositeScore: -48,
+      confidence: 65,
+      alignedRatio: 0.8,
+      relativeStrengthPct: -1.5,
+      direction: "short",
+      volumeRatio: 1.2,
+      trendEfficiency: 0.5,
+      bestRR: 2.2,
+      expectedR: 0.4,
+      ema20StretchAtr: -0.5,
+      orderFlowConflict: false,
+    });
+    const conflictedQ = computeSetupQuality({
+      compositeScore: -48,
+      confidence: 65,
+      alignedRatio: 0.8,
+      relativeStrengthPct: -1.5,
+      direction: "short",
+      volumeRatio: 1.2,
+      trendEfficiency: 0.5,
+      bestRR: 2.2,
+      expectedR: 0.4,
+      ema20StretchAtr: -0.5,
+      orderFlowConflict: true,
+    });
+    expect(alignedQ).toBeGreaterThan(conflictedQ);
+    expect(alignedQ - conflictedQ).toBe(6);
   });
 });

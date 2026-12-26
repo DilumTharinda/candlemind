@@ -113,19 +113,19 @@ export function calibrateConfidence(params: {
     };
   }
 
-  // Conservative sigmoid-like base mapping capped realistically (35%–74%)
-  // rather than fake 90%+ certainty from uncalibrated indicators.
+  // Conservative sigmoid-like base mapping capped realistically (32%–88%)
+  // rather than fake 95%+ certainty from uncalibrated indicators.
   const absScore = Math.abs(compositeScore);
-  let prob = 46 + (absScore / 100) * 26; // 26 score -> ~52.8%, 70 score -> ~64.2%
+  let prob = 42 + (absScore / 100) * 38; // 26 score -> ~51.9%, 60 score -> ~64.8%, 90 score -> ~76.2%
 
-  if (mtfAligned) prob += 4;
-  else prob -= 5;
+  if (mtfAligned) prob += 5;
+  else prob -= 6;
 
-  if (hasVolumeConfirmation) prob += 3;
-  else prob -= 3;
+  if (hasVolumeConfirmation) prob += 4;
+  else prob -= 4;
 
   if (hasHighVolatility) prob -= 5;
-  if (regime === "ranging" || regime === "volatility_squeeze") prob -= 4;
+  if (regime === "ranging" || regime === "volatility_squeeze") prob -= 3;
   if (confidencePenalty > 0) prob -= confidencePenalty;
 
   let priorNote: string | null = null;
@@ -146,11 +146,11 @@ export function calibrateConfidence(params: {
     prob = prob * (1 - blendWeight) + empiricalWinRate * blendWeight;
     priorNote = `Calibrated against ${calibrationPool.length} closed ${regimeMatched.length >= 4 ? `${regime.replace(/_/g, " ")} ` : ""}historical outcome(s) (${Math.round(empiricalWinRate)}% observed win rate).`;
   } else {
-    priorNote = "Uncalibrated prior (fewer than 10 closed outcomes for this setup) — confidence capped at 64%.";
+    priorNote = "Uncalibrated prior (fewer than 10 closed outcomes for this setup) — confidence capped at 82%.";
   }
 
-  // Honest cap: never display >64% confidence without >=10 verified closed outcomes
-  const maxCeiling = hasVerifiedHistory ? 74 : 64;
+  // Honest cap: never display >82% confidence without >=10 verified closed outcomes
+  const maxCeiling = hasVerifiedHistory ? 88 : 82;
   const clamped = Math.round(Math.max(32, Math.min(maxCeiling, prob)));
   return {
     calibratedConfidence: clamped,

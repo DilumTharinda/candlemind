@@ -487,6 +487,9 @@ export async function screenBestCoins(options: {
         bestRR,
         expectedR,
         ema20StretchAtr: signals.indicators.rating.ema20StretchAtr,
+        orderFlowConflict: Boolean(
+          verdict.traderContext?.orderFlowConflictWarning
+        ),
       });
 
       const whyNotReasons = collectWhyNotReasons({
@@ -551,8 +554,13 @@ export async function screenBestCoins(options: {
     Math.abs(b.composite_score) - Math.abs(a.composite_score);
 
   const rawTopPicks = evaluated.filter((c) => c.tier === "top_pick").sort(byQuality);
-  const topPicks = applyCorrelationDiversification(rawTopPicks, barsBySymbol);
-  const watchlist = evaluated.filter((c) => c.tier === "watchlist").sort(byQuality);
+  const diversified = applyCorrelationDiversification(rawTopPicks, barsBySymbol);
+  const topPicks = diversified.filter((c) => c.tier === "top_pick");
+  const demotedClones = diversified.filter((c) => c.tier !== "top_pick");
+  const watchlist = [
+    ...demotedClones,
+    ...evaluated.filter((c) => c.tier === "watchlist"),
+  ].sort(byQuality);
   const notSelected = evaluated.filter((c) => c.tier === "avoid").sort(byQuality);
 
   const response: ScreenerResponseDto = {

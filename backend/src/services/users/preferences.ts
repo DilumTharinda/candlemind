@@ -20,6 +20,72 @@ export type NewsRetentionDays = (typeof NEWS_RETENTION_OPTIONS)[number];
 
 export const CANDLES_RETENTION_OPTIONS = [7, 14, 30, 90, 0] as const;
 
+export const NOTIFICATION_EVENT_KEYS = [
+  "entry_confirmed",
+  "tp1_hit",
+  "tp2_hit",
+  "sl_hit",
+  "invalidated",
+  "expired",
+  "stagnation_warning",
+] as const;
+
+export type NotificationEventKey = (typeof NOTIFICATION_EVENT_KEYS)[number];
+
+export const NotificationChannelPrefSchema = z.object({
+  in_app: z.boolean().default(true),
+  email: z.boolean().default(true),
+});
+
+export type NotificationChannelPrefDto = z.infer<
+  typeof NotificationChannelPrefSchema
+>;
+
+export const NotificationMatrixSchema = z.object({
+  entry_confirmed: NotificationChannelPrefSchema.default({
+    in_app: true,
+    email: true,
+  }),
+  tp1_hit: NotificationChannelPrefSchema.default({
+    in_app: true,
+    email: true,
+  }),
+  tp2_hit: NotificationChannelPrefSchema.default({
+    in_app: true,
+    email: true,
+  }),
+  sl_hit: NotificationChannelPrefSchema.default({
+    in_app: true,
+    email: true,
+  }),
+  invalidated: NotificationChannelPrefSchema.default({
+    in_app: true,
+    email: false,
+  }),
+  expired: NotificationChannelPrefSchema.default({
+    in_app: true,
+    email: false,
+  }),
+  stagnation_warning: NotificationChannelPrefSchema.default({
+    in_app: true,
+    email: false,
+  }),
+  real_money_email_only: z.boolean().default(false),
+});
+
+export type NotificationMatrixDto = z.infer<typeof NotificationMatrixSchema>;
+
+export const DEFAULT_NOTIFICATION_MATRIX: NotificationMatrixDto = {
+  entry_confirmed: { in_app: true, email: true },
+  tp1_hit: { in_app: true, email: true },
+  tp2_hit: { in_app: true, email: true },
+  sl_hit: { in_app: true, email: true },
+  invalidated: { in_app: true, email: false },
+  expired: { in_app: true, email: false },
+  stagnation_warning: { in_app: true, email: false },
+  real_money_email_only: false,
+};
+
 export const DASHBOARD_SECTION_KEYS = [
   "kpi_cards",
   "predictions_watchlist",
@@ -51,6 +117,7 @@ export const DashboardConfigSchema = z.object({
     .array(z.enum(DASHBOARD_SECTION_KEYS))
     .default([...DASHBOARD_SECTION_KEYS]),
   chart_settings: z.record(z.unknown()).optional(),
+  notification_matrix: NotificationMatrixSchema.optional(),
 });
 
 export type DashboardConfigDto = z.infer<typeof DashboardConfigSchema>;
@@ -387,6 +454,25 @@ export async function updateUserPreferencesRecord(
 ): Promise<UserPreferencesDto> {
   const nowIso = new Date().toISOString();
 
+  const mergeDashboardConfig = (
+    currentCfg: DashboardConfigDto,
+    patchCfg?: Partial<DashboardConfigDto>
+  ): DashboardConfigDto => {
+    if (!patchCfg) return currentCfg;
+    const mergedMatrix = patchCfg.notification_matrix
+      ? NotificationMatrixSchema.parse({
+          ...DEFAULT_NOTIFICATION_MATRIX,
+          ...(currentCfg.notification_matrix ?? {}),
+          ...patchCfg.notification_matrix,
+        })
+      : currentCfg.notification_matrix;
+    return {
+      ...currentCfg,
+      ...patchCfg,
+      ...(mergedMatrix ? { notification_matrix: mergedMatrix } : {}),
+    };
+  };
+
   if (!env?.SUPABASE_URL || !env?.SUPABASE_SECRET_KEY) {
     const current =
       memoryPreferences.get(userId) ?? buildDefaultPreferences(userId);
@@ -396,9 +482,10 @@ export async function updateUserPreferencesRecord(
       preferred_ai_model: patch.preferred_ai_model
         ? normalizeGeminiModelId(patch.preferred_ai_model)
         : current.preferred_ai_model,
-      dashboard_config: patch.dashboard_config
-        ? { ...current.dashboard_config, ...patch.dashboard_config }
-        : current.dashboard_config,
+      dashboard_config: mergeDashboardConfig(
+        current.dashboard_config,
+        patch.dashboard_config
+      ),
       updated_at: nowIso,
     };
     setMemoryPreference(userId, merged);
@@ -417,9 +504,10 @@ export async function updateUserPreferencesRecord(
     preferred_ai_model: patch.preferred_ai_model
       ? normalizeGeminiModelId(patch.preferred_ai_model)
       : current.preferred_ai_model,
-    dashboard_config: patch.dashboard_config
-      ? { ...current.dashboard_config, ...patch.dashboard_config }
-      : current.dashboard_config,
+    dashboard_config: mergeDashboardConfig(
+      current.dashboard_config,
+      patch.dashboard_config
+    ),
     updated_at: nowIso,
   };
 

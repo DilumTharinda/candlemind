@@ -50,6 +50,8 @@ export interface BtcLeaderContext {
   bias: "bullish" | "bearish" | "neutral";
   regime: string;
   ema20StretchAtr: number | null;
+  rsi14?: number | null;
+  dealingRangePct?: number | null;
 }
 
 export interface BtcLeaderGateResult {
@@ -72,6 +74,13 @@ export function buildBtcLeaderContext(
   const score = ind.rating.score;
   const bias: "bullish" | "bearish" | "neutral" =
     score >= 15 ? "bullish" : score <= -15 ? "bearish" : "neutral";
+  const rangeBars = btcClosedBars.slice(-60);
+  const rHigh = Math.max(...rangeBars.map((b) => b.high));
+  const rLow = Math.min(...rangeBars.map((b) => b.low));
+  const dealingRangePct =
+    rHigh > rLow
+      ? Math.round(((ind.lastPrice - rLow) / (rHigh - rLow)) * 100)
+      : null;
   return {
     symbol: "BTC/USDT",
     timeframe,
@@ -79,13 +88,17 @@ export function buildBtcLeaderContext(
     bias,
     regime: ind.regime.regime,
     ema20StretchAtr: ind.rating.ema20StretchAtr,
+    rsi14: ind.oscillators.rsi14,
+    dealingRangePct,
   };
 }
 
 /**
  * Live BTC Market-Leader Gate for Altcoins.
  * Blocks altcoin shorts when BTC is trending/bouncing bullishly (score >= +20)
- * and blocks altcoin longs when BTC is breaking down (score <= -20).
+ * OR oversold/stretched at support (relief-bounce squeeze risk),
+ * and blocks altcoin longs when BTC is breaking down (score <= -20)
+ * OR overbought/stretched at resistance.
  */
 export function evaluateBtcLeaderGate(params: {
   symbol: string;
@@ -115,12 +128,38 @@ export function evaluateBtcLeaderGate(params: {
     };
   }
 
+  if (
+    proposedDirection === "short" &&
+    ((btcContext.ema20StretchAtr !== null && btcContext.ema20StretchAtr <= -1.45) ||
+      (btcContext.rsi14 !== null && btcContext.rsi14 !== undefined && btcContext.rsi14 <= 31))
+  ) {
+    return {
+      allowed: false,
+      btcBias: btcContext.bias,
+      btcScore: btcContext.score,
+      reason: `Blocked by BTC Market-Leader Gate: BTC/USDT is oversold/stretched (${btcContext.ema20StretchAtr !== null ? `${btcContext.ema20StretchAtr}× ATR` : ""}${btcContext.rsi14 != null ? ` · RSI ${btcContext.rsi14}` : ""}) — high market-wide short-squeeze risk; wait for BTC bounce to resistance.`,
+    };
+  }
+
   if (proposedDirection === "long" && btcContext.score <= -20) {
     return {
       allowed: false,
       btcBias: "bearish",
       btcScore: btcContext.score,
       reason: `Blocked by BTC Market-Leader Gate: BTC/USDT is bearish (${btcContext.timeframe} score ${btcContext.score}) — longing ${symbol} into a falling BTC carries high breakdown risk.`,
+    };
+  }
+
+  if (
+    proposedDirection === "long" &&
+    ((btcContext.ema20StretchAtr !== null && btcContext.ema20StretchAtr >= 1.45) ||
+      (btcContext.rsi14 !== null && btcContext.rsi14 !== undefined && btcContext.rsi14 >= 69))
+  ) {
+    return {
+      allowed: false,
+      btcBias: btcContext.bias,
+      btcScore: btcContext.score,
+      reason: `Blocked by BTC Market-Leader Gate: BTC/USDT is overbought/stretched (${btcContext.ema20StretchAtr !== null ? `+${btcContext.ema20StretchAtr}× ATR` : ""}${btcContext.rsi14 != null ? ` · RSI ${btcContext.rsi14}` : ""}) — high pullback risk; wait for BTC dip.`,
     };
   }
 

@@ -32,7 +32,14 @@ export interface PredictionOverlayData {
     target2Basis: string;
     summary: string;
     entryConfirmation?: {
-      setupStyle: "support_retest" | "break_and_retest" | "trendline_break";
+      setupStyle:
+        | "support_retest"
+        | "break_and_retest"
+        | "trendline_break"
+        | "momentum_continuation"
+        | "squeeze_breakout"
+        | "liquidity_sweep_reversal"
+        | "mean_reversion_fade";
       label: string;
       retestLevel: number;
       confirmationPrice: number;
@@ -46,16 +53,57 @@ export interface PredictionOverlayData {
       maxConfirmationBars?: number;
       expiresAtEpochSec?: number;
       stopHuntBufferAtr?: number;
+      preConfirmedStep?: {
+        label: string;
+        basis: string;
+        time: number;
+        price?: number;
+      } | null;
+      indicatorMetrics?: {
+        adx?: number | null;
+        mfi?: number | null;
+        rsi?: number | null;
+        stochRsi?: number | null;
+        cmf?: number | null;
+        supertrendAligned?: boolean | null;
+        bbPosition?: "upper" | "lower" | "middle" | null;
+        squeezeActive?: boolean;
+        patternName?: string | null;
+        patternConfidence?: number | null;
+      };
+      selectedIndicators?: string[];
+      selectedDrawingTools?: string[];
       trendline: {
         p1: { time: number; price: number };
         p2: { time: number; price: number };
         breakoutPrice: number;
       } | null;
+      rules?: Array<{
+        id:
+          | "zone_retest"
+          | "candle_close"
+          | "volume_expansion"
+          | "leader_alignment"
+          | "invalidation_freshness"
+          | "sweep_wick"
+          | "displacement_close"
+          | "flow_divergence"
+          | "squeeze_armed"
+          | "volatility_release"
+          | "trend_ribbon"
+          | "range_extreme"
+          | "oscillator_exhaustion";
+        label: string;
+        detail: string;
+        required: boolean;
+      }>;
       checklist: string[];
     };
   } | null;
   /** When opened via Track Record "Compare on Chart", overlay actual candle closes as a bold dotted path */
   compareMode?: boolean;
+  /** Hide the floating Entry Confirmation checklist HUD (e.g. Track Record detail sub-page) */
+  hideConfirmationHud?: boolean;
   chartTools?: {
     orderBlocks: Array<{
       type: "bullish" | "bearish";
@@ -141,6 +189,9 @@ export interface PredictionOverlayData {
     parabolicSar?: { value: number; direction: "bullish" | "bearish" } | null;
     swingWave?: Array<{ time: number; price: number; label: string }> | null;
     activeIndicatorsUsed?: string[];
+    playbook?: string;
+    selectedIndicators?: string[];
+    selectedDrawingTools?: string[];
   } | null;
 }
 

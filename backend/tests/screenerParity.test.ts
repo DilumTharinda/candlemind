@@ -115,6 +115,11 @@ describe("Screener ↔ AI Analysis Unified Decision Parity", () => {
       });
       p = close;
     }
+    // Realistic pullback toward EMA20 + continuation bounce (avoids +2.64x ATR parabolic top)
+    const lastT = swingBars[swingBars.length - 1].time;
+    swingBars.push({ time: lastT + 3600, open: p, high: p + 0.3, low: p - 2.6, close: p - 2.2, volume: 2100 });
+    swingBars.push({ time: lastT + 7200, open: p - 2.2, high: p - 1.6, low: p - 4.8, close: p - 4.1, volume: 2000 });
+    swingBars.push({ time: lastT + 10800, open: p - 4.1, high: p - 2.4, low: p - 4.3, close: p - 2.7, volume: 3200 });
 
     const signals = analyzeTechnicalSignals("SOL/USDT", "spot", "1h", swingBars);
     const alignedMtf: MultiTimeframeAlignmentReport = {

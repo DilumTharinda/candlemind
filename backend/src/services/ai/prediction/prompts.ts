@@ -128,6 +128,20 @@ export function buildCompactPromptPayload(
         }
       : null,
     structuralCandidates: signals.tradeFraming,
+    selectedPlaybooks: {
+      long: {
+        style: signals.tradeFraming.long.executionPlan.entryConfirmation?.setupStyle,
+        preConfirmedStep: signals.tradeFraming.long.executionPlan.entryConfirmation?.preConfirmedStep ?? null,
+        selectedIndicators: signals.tradeFraming.long.executionPlan.entryConfirmation?.selectedIndicators ?? [],
+        selectedDrawingTools: signals.tradeFraming.long.executionPlan.entryConfirmation?.selectedDrawingTools ?? [],
+      },
+      short: {
+        style: signals.tradeFraming.short.executionPlan.entryConfirmation?.setupStyle,
+        preConfirmedStep: signals.tradeFraming.short.executionPlan.entryConfirmation?.preConfirmedStep ?? null,
+        selectedIndicators: signals.tradeFraming.short.executionPlan.entryConfirmation?.selectedIndicators ?? [],
+        selectedDrawingTools: signals.tradeFraming.short.executionPlan.entryConfirmation?.selectedDrawingTools ?? [],
+      },
+    },
     multiTimeframe: mtf
       ? {
           overallBias: mtf.overallBias,
@@ -149,11 +163,19 @@ export function buildCompactPromptPayload(
               }
             : null,
           orderBookImbalance: supporting.orderBook?.imbalance ?? null,
+          orderBookTotalDepthUsd: supporting.orderBook
+            ? Math.round(
+                (supporting.orderBook.bidVolumeUsd ?? 0) +
+                  (supporting.orderBook.askVolumeUsd ?? 0)
+              )
+            : null,
           smoothedBidRatioPercent:
             supporting.orderBook?.smoothedBidRatioPercent ??
             supporting.orderBook?.bidRatioPercent ??
             null,
           spoofWallFiltered: supporting.orderBook?.spoofWallFiltered ?? false,
+          orderFlowConflictWarning:
+            quantitativeVerdict.traderContext?.orderFlowConflictWarning ?? null,
           fundingRatePercent: supporting.derivatives?.fundingRatePercent ?? null,
           fundingExtreme: supporting.derivatives?.fundingExtreme ?? null,
           oiChange4hPercent: supporting.derivatives?.oiChange4hPercent ?? null,

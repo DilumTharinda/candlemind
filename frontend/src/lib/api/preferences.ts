@@ -20,6 +20,45 @@ export const DASHBOARD_SECTION_KEYS = [
 
 export type DashboardSectionKey = (typeof DASHBOARD_SECTION_KEYS)[number];
 
+export const NOTIFICATION_EVENT_KEYS = [
+  "entry_confirmed",
+  "tp1_hit",
+  "tp2_hit",
+  "sl_hit",
+  "invalidated",
+  "expired",
+  "stagnation_warning",
+] as const;
+
+export type NotificationEventKey = (typeof NOTIFICATION_EVENT_KEYS)[number];
+
+export interface NotificationChannelPrefDto {
+  in_app: boolean;
+  email: boolean;
+}
+
+export interface NotificationMatrixDto {
+  entry_confirmed: NotificationChannelPrefDto;
+  tp1_hit: NotificationChannelPrefDto;
+  tp2_hit: NotificationChannelPrefDto;
+  sl_hit: NotificationChannelPrefDto;
+  invalidated: NotificationChannelPrefDto;
+  expired: NotificationChannelPrefDto;
+  stagnation_warning: NotificationChannelPrefDto;
+  real_money_email_only: boolean;
+}
+
+export const DEFAULT_NOTIFICATION_MATRIX: NotificationMatrixDto = {
+  entry_confirmed: { in_app: true, email: true },
+  tp1_hit: { in_app: true, email: true },
+  tp2_hit: { in_app: true, email: true },
+  sl_hit: { in_app: true, email: true },
+  invalidated: { in_app: true, email: false },
+  expired: { in_app: true, email: false },
+  stagnation_warning: { in_app: true, email: false },
+  real_money_email_only: false,
+};
+
 export interface DashboardConfigDto {
   show_kpi_cards: boolean;
   show_live_hero_chart: boolean;
@@ -35,6 +74,7 @@ export interface DashboardConfigDto {
   news_rotate_seconds: number;
   section_order: DashboardSectionKey[];
   chart_settings?: Record<string, unknown>;
+  notification_matrix?: NotificationMatrixDto;
 }
 
 export const DEFAULT_DASHBOARD_CONFIG: DashboardConfigDto = {

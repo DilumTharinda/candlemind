@@ -53,7 +53,8 @@ export interface PredictionDto {
     | "hit_tp"
     | "hit_sl"
     | "expired"
-    | "untriggered";
+    | "untriggered"
+    | "manually_closed";
   model_used: string;
   headline: string;
   explanation: string;
@@ -106,7 +107,14 @@ export interface PredictionDto {
     target2Basis: string;
     summary: string;
     entryConfirmation?: {
-      setupStyle: "support_retest" | "break_and_retest" | "trendline_break";
+      setupStyle:
+        | "support_retest"
+        | "break_and_retest"
+        | "trendline_break"
+        | "momentum_continuation"
+        | "squeeze_breakout"
+        | "liquidity_sweep_reversal"
+        | "mean_reversion_fade";
       label: string;
       retestLevel: number;
       confirmationPrice: number;
@@ -120,6 +128,26 @@ export interface PredictionDto {
       maxConfirmationBars?: number;
       expiresAtEpochSec?: number;
       stopHuntBufferAtr?: number;
+      preConfirmedStep?: {
+        label: string;
+        basis: string;
+        time: number;
+        price?: number;
+      } | null;
+      indicatorMetrics?: {
+        adx?: number | null;
+        mfi?: number | null;
+        rsi?: number | null;
+        stochRsi?: number | null;
+        cmf?: number | null;
+        supertrendAligned?: boolean | null;
+        bbPosition?: "upper" | "lower" | "middle" | null;
+        squeezeActive?: boolean;
+        patternName?: string | null;
+        patternConfidence?: number | null;
+      };
+      selectedIndicators?: string[];
+      selectedDrawingTools?: string[];
       trendline: {
         p1: { time: number; price: number };
         p2: { time: number; price: number };
@@ -131,7 +159,15 @@ export interface PredictionDto {
           | "candle_close"
           | "volume_expansion"
           | "leader_alignment"
-          | "invalidation_freshness";
+          | "invalidation_freshness"
+          | "sweep_wick"
+          | "displacement_close"
+          | "flow_divergence"
+          | "squeeze_armed"
+          | "volatility_release"
+          | "trend_ribbon"
+          | "range_extreme"
+          | "oscillator_exhaustion";
         label: string;
         detail: string;
         required: boolean;
@@ -297,6 +333,9 @@ export interface PredictionDto {
     parabolicSar?: { value: number; direction: "bullish" | "bearish" } | null;
     swingWave?: Array<{ time: number; price: number; label: string }> | null;
     activeIndicatorsUsed?: string[];
+    playbook?: string;
+    selectedIndicators?: string[];
+    selectedDrawingTools?: string[];
   } | null;
   disclaimer: string;
   created_at: string;

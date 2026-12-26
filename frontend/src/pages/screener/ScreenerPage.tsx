@@ -49,6 +49,7 @@ export function ScreenerPage() {
   const [minRiskReward, setMinRiskReward] = useState<number>(
     user?.default_min_rr ?? 1.5
   );
+  const [directionFilter, setDirectionFilter] = useState<"all" | "long" | "short">("all");
 
   const [data, setData] = useState<ScreenerResponseDto | null>(null);
   const [loading, setLoading] = useState(false);
@@ -325,6 +326,32 @@ export function ScreenerPage() {
                 className="sm:w-28"
               />
 
+              <div className="col-span-2 flex flex-col gap-1 sm:col-span-1">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                  Direction
+                </span>
+                <div className="inline-flex h-[34px] items-center rounded-lg border border-subtle bg-surface-muted/60 p-0.5 text-[11px] font-semibold">
+                  {(["all", "long", "short"] as const).map((dir) => (
+                    <button
+                      key={dir}
+                      type="button"
+                      onClick={() => setDirectionFilter(dir)}
+                      className={`h-full rounded-md px-2.5 capitalize transition ${
+                        directionFilter === dir
+                          ? dir === "long"
+                            ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-400"
+                            : dir === "short"
+                              ? "bg-rose-500/20 text-rose-600 dark:text-rose-400"
+                              : "bg-surface text-ink shadow-sm"
+                          : "text-ink-muted hover:text-ink"
+                      }`}
+                    >
+                      {dir === "all" ? "All" : `${dir}s`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <button
                 type="button"
                 disabled={loading}
@@ -474,11 +501,16 @@ export function ScreenerPage() {
         {loading && !data && <ScreenerLoadingSkeleton market={market} />}
 
         {/* Qualified Trade Setups — Animated #1 Featured Hero + Sleek Horizontal Rows */}
-        {data && (
+        {data && (() => {
+          const visibleTopPicks = data.top_picks.filter((p) =>
+            directionFilter === "all" ? true : p.direction === directionFilter
+          );
+          return (
           <section className="space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-bold text-ink sm:text-base">
-                Qualified Trade Setups ({data.top_picks.length})
+                Qualified Trade Setups ({visibleTopPicks.length}
+                {directionFilter !== "all" ? ` of ${data.top_picks.length}` : ""})
               </h2>
               <span className="text-[11px] text-ink-muted">
                 Evaluated {data.scanned_count} instruments
@@ -488,27 +520,30 @@ export function ScreenerPage() {
               </span>
             </div>
 
-            {data.top_picks.length === 0 ? (
+            {visibleTopPicks.length === 0 ? (
               <div className="rounded-xl border border-dashed border-subtle bg-surface p-6 text-center">
                 <p className="text-sm font-semibold text-ink">
-                  No setups currently meet the active conviction and risk/reward
-                  criteria
+                  {directionFilter !== "all" && data.top_picks.length > 0
+                    ? `No ${directionFilter.toUpperCase()} setups match the current filter`
+                    : "No setups currently meet the active conviction and risk/reward criteria"}
                 </p>
                 <p className="mt-1 text-xs text-ink-secondary">
-                  Adjust the timeframe or minimum R:R ratio, or inspect excluded
-                  assets below.
+                  {directionFilter !== "all" && data.top_picks.length > 0
+                    ? "Switch Direction to All to view all qualified setups."
+                    : "Adjust the timeframe or minimum R:R ratio, or inspect excluded assets below."}
                 </p>
               </div>
             ) : (
-              <div className="space-y-2.5">
-                {data.top_picks.map((pick, index) => {
+              <div className="space-y-3 px-3 sm:px-5 lg:px-6">
+                {visibleTopPicks.map((pick, index) => {
                   const isLong = pick.direction === "long";
+                  const isSpotShort = !isLong && pick.market === "spot";
                   const isHero = index === 0;
                   const scoreSign = pick.composite_score > 0 ? "+" : "";
 
                   if (isHero) {
                     return (
-                      <div key={pick.symbol} className="top-pick-hero-shell">
+                      <div key={pick.symbol} className="top-pick-hero-shell tr-card-zoom-shell">
                         <article className="overflow-hidden rounded-[0.75rem] bg-surface bg-gradient-to-r from-amber-500/[0.11] via-surface to-surface">
                           {/* Featured #1 Animated Shimmer Ribbon */}
                           <div className="top-pick-ribbon-sheen flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/25 bg-amber-500/12 px-4 py-1.5">
@@ -530,7 +565,7 @@ export function ScreenerPage() {
                             <div className="flex items-center gap-3">
                               <CoinAvatar symbol={pick.symbol} size="lg" />
                               <div className="min-w-0">
-                                <div className="flex items-center gap-2">
+                                <div className="flex flex-wrap items-center gap-1.5">
                                   <h3 className="truncate text-base font-extrabold text-ink">
                                     {pick.symbol}
                                   </h3>
@@ -543,6 +578,11 @@ export function ScreenerPage() {
                                   >
                                     {pick.direction}
                                   </span>
+                                  {isSpotShort && (
+                                    <span className="rounded border border-amber-500/35 bg-amber-500/12 px-1.5 py-0.5 text-[9px] font-semibold text-amber-600 dark:text-amber-300">
+                                      Futures / Margin
+                                    </span>
+                                  )}
                                 </div>
                                 <p className="font-mono text-lg font-extrabold leading-tight text-ink">
                                   ${fmtPrice(pick.price)}
@@ -714,14 +754,25 @@ export function ScreenerPage() {
                             </div>
 
                             {/* Col 6: Primary CTA */}
-                            <div className="lg:justify-self-end">
+                            <div className="flex w-full flex-col gap-1.5 lg:w-[156px] lg:justify-self-end">
                               <button
                                 type="button"
                                 onClick={() => openInAiChart(pick)}
-                                className="w-full whitespace-nowrap rounded-lg bg-brand px-4 py-2 text-xs font-bold text-brand-fg shadow-sm transition hover:bg-brand-hover lg:w-auto"
+                                className="inline-flex w-full items-center justify-center whitespace-nowrap rounded-lg bg-brand px-3.5 py-2 text-xs font-bold text-brand-fg shadow-sm transition hover:bg-brand-hover"
                               >
                                 Analyze on Chart →
                               </button>
+                              {isSpotShort && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openInAiChart({ ...pick, market: "futures" })
+                                  }
+                                  className="inline-flex w-full items-center justify-center whitespace-nowrap rounded-lg border border-subtle bg-surface-muted/45 px-3.5 py-1.5 text-[11px] font-semibold text-ink-secondary transition hover:border-brand/50 hover:bg-brand/10 hover:text-brand-text"
+                                >
+                                  Open in Futures →
+                                </button>
+                              )}
                             </div>
                           </div>
                         </article>
@@ -733,13 +784,13 @@ export function ScreenerPage() {
                   return (
                     <article
                       key={pick.symbol}
-                      className="grid grid-cols-1 gap-3 rounded-xl border border-subtle bg-surface px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition hover:border-brand/45 lg:grid-cols-[minmax(195px,1.25fr)_100px_minmax(175px,1.15fr)_minmax(160px,1fr)_minmax(240px,1.5fr)_auto] lg:items-center dark:shadow-none"
+                      className="tr-card-zoom grid grid-cols-1 gap-3 rounded-xl border border-subtle bg-surface px-4 py-3 lg:grid-cols-[minmax(195px,1.25fr)_100px_minmax(175px,1.15fr)_minmax(160px,1fr)_minmax(240px,1.5fr)_auto] lg:items-center"
                     >
                       {/* Col 1: Coin & Price */}
                       <div className="flex items-center gap-3">
                         <CoinAvatar symbol={pick.symbol} size="md" />
                         <div className="min-w-0">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <h3 className="truncate text-sm font-bold text-ink">
                               {pick.symbol}
                             </h3>
@@ -752,6 +803,11 @@ export function ScreenerPage() {
                             >
                               {pick.direction}
                             </span>
+                            {isSpotShort && (
+                              <span className="rounded border border-amber-500/35 bg-amber-500/12 px-1.5 py-0.5 text-[8.5px] font-semibold text-amber-600 dark:text-amber-300">
+                                Futures / Margin
+                              </span>
+                            )}
                           </div>
                           <p className="mt-0.5 truncate text-[11px] text-ink-muted">
                             <span className="font-mono font-semibold text-ink-secondary">
@@ -912,14 +968,25 @@ export function ScreenerPage() {
                       </div>
 
                       {/* Col 6: Action */}
-                      <div className="lg:justify-self-end">
+                      <div className="flex w-full flex-col gap-1.5 lg:w-[156px] lg:justify-self-end">
                         <button
                           type="button"
                           onClick={() => openInAiChart(pick)}
-                          className="w-full whitespace-nowrap rounded-lg border border-subtle bg-surface-muted/60 px-3.5 py-2 text-xs font-semibold text-ink transition hover:border-brand/60 hover:bg-brand hover:text-brand-fg lg:w-auto"
+                          className="inline-flex w-full items-center justify-center whitespace-nowrap rounded-lg border border-subtle bg-surface-muted/60 px-3.5 py-2 text-xs font-semibold text-ink transition hover:border-brand/60 hover:bg-brand hover:text-brand-fg"
                         >
                           Analyze on Chart →
                         </button>
+                        {isSpotShort && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openInAiChart({ ...pick, market: "futures" })
+                            }
+                            className="inline-flex w-full items-center justify-center whitespace-nowrap rounded-lg border border-subtle bg-surface-muted/45 px-3.5 py-1.5 text-[11px] font-semibold text-ink-secondary transition hover:border-brand/50 hover:bg-brand/10 hover:text-brand-text"
+                          >
+                            Open in Futures →
+                          </button>
+                        )}
                       </div>
                     </article>
                   );
@@ -927,7 +994,8 @@ export function ScreenerPage() {
               </div>
             )}
           </section>
-        )}
+          );
+        })()}
 
         {/* Tier 2: Watchlist / Awaiting Confirmation — Sleek Compact Horizontal Rows */}
         {data && data.watchlist && data.watchlist.length > 0 && (
@@ -941,13 +1009,13 @@ export function ScreenerPage() {
                 confirmation
               </span>
             </div>
-            <div className="divide-y divide-subtle/70 overflow-hidden rounded-xl border border-subtle bg-surface">
+            <div className="space-y-2.5 px-3 sm:px-5 lg:px-6">
               {data.watchlist.map((item) => {
                 const scoreSign = item.composite_score > 0 ? "+" : "";
                 return (
                   <div
                     key={item.symbol}
-                    className="flex flex-col gap-2.5 px-4 py-3 transition hover:bg-surface-muted/30 xl:flex-row xl:items-center xl:gap-4"
+                    className="tr-card-zoom flex flex-col gap-2.5 rounded-xl border border-subtle bg-surface px-4 py-3 hover:bg-surface-muted/20 xl:flex-row xl:items-center xl:gap-4"
                   >
                     {/* Left: Coin + Watchlist Badge + Metrics */}
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 xl:shrink-0">
@@ -1049,13 +1117,13 @@ export function ScreenerPage() {
             <h2 className="text-sm font-bold text-ink sm:text-base">
               Excluded Setups ({data.not_selected.length})
             </h2>
-            <div className="divide-y divide-subtle/70 overflow-hidden rounded-xl border border-subtle bg-surface">
+            <div className="space-y-2.5 px-3 sm:px-5 lg:px-6">
               {data.not_selected.map((item) => {
                 const scoreSign = item.composite_score > 0 ? "+" : "";
                 return (
                   <div
                     key={item.symbol}
-                    className="flex flex-col gap-2.5 px-4 py-3 transition hover:bg-surface-muted/30 xl:flex-row xl:items-center xl:gap-4"
+                    className="tr-card-zoom flex flex-col gap-2.5 rounded-xl border border-subtle bg-surface px-4 py-3 hover:bg-surface-muted/20 xl:flex-row xl:items-center xl:gap-4"
                   >
                     {/* Left: Coin + Excluded Badge + Score */}
                     <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 xl:shrink-0">

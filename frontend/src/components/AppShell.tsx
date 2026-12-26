@@ -214,11 +214,7 @@ export function AppShell({
   return (
     <div className="flex min-h-screen flex-col bg-canvas text-ink">
       {/* Top Bar */}
-      <header
-        className={`sticky top-0 z-40 flex h-14 items-center justify-between gap-1.5 border-b border-subtle bg-rail/95 px-2 backdrop-blur sm:gap-2 sm:px-4 ${
-          compactLogo ? "md:pl-0" : ""
-        }`}
-      >
+      <header className="sticky top-0 z-40 flex h-14 items-center justify-between gap-1.5 border-b border-subtle bg-rail/95 px-2 backdrop-blur sm:gap-2 sm:px-4 md:pl-0">
         <div
           className={`flex min-w-0 items-center ${
             headerContent ? "flex-1 gap-1.5 sm:gap-3" : "gap-3 sm:gap-4"
@@ -248,11 +244,9 @@ export function AppShell({
             to="/dashboard"
             className={`shrink-0 items-center ${
               compactLogo && headerContent ? "hidden sm:flex" : "flex"
-            } ${
-              compactLogo ? "md:h-14 md:w-16 md:justify-center md:border-r md:border-subtle" : ""
             }`}
           >
-            <CandleMindLogo compact={compactLogo} />
+            <CandleMindLogo compact={compactLogo} alignWithSidebar />
           </Link>
 
           {headerContent ? (

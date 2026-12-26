@@ -12,9 +12,12 @@ import {
 import { SUPPORTED_AI_MODEL_IDS } from "../services/ai/gemini";
 import { runLiveBacktestForSymbol } from "../services/ai/backtest";
 import {
+  createDrawingModeTrackEntry,
   evaluateOpenPredictions,
   generateReviewForPrediction,
   getTrackRecordHistory,
+  setPredictionTrackingEnabled,
+  updatePredictionTradeJournal,
 } from "../services/ai/outcomeEvaluator";
 import {
   chatOnSavedPrediction,
@@ -72,6 +75,36 @@ const WhyNotSchema = z.object({
   timeframe: z.enum(SUPPORTED_TIMEFRAMES).default("1h"),
   minRiskReward: z.coerce.number().min(1).max(5).optional(),
   exchange: z.string().trim().toLowerCase().max(24).optional(),
+});
+
+const DrawingTrackSchema = z.object({
+  symbol: z.string().trim().min(1).max(30),
+  market: z.enum(MARKET_CATEGORIES).default("spot"),
+  timeframe: z.enum(SUPPORTED_TIMEFRAMES).default("1h"),
+  direction: z.enum(["long", "short"]),
+  entry_price: z.coerce.number().positive(),
+  stop_loss: z.coerce.number().positive(),
+  target1: z.coerce.number().positive(),
+  target2: z.coerce.number().positive().nullable().optional(),
+  headline: z.string().trim().max(160).optional(),
+  notes: z.string().trim().max(800).optional(),
+  entered_real_money: z.boolean().optional(),
+  invested_amount_usd: z.coerce.number().min(0).max(100_000_000).optional(),
+  leverage: z.coerce.number().min(1).max(125).optional(),
+});
+
+const TrackingToggleSchema = z.object({
+  tracking_enabled: z.boolean(),
+});
+
+const TradeJournalUpdateSchema = z.object({
+  action: z.enum(["enter", "close", "unmark"]),
+  invested_amount_usd: z.coerce.number().min(0).max(100_000_000).optional(),
+  leverage: z.coerce.number().min(1).max(125).optional(),
+  actual_entry_price: z.coerce.number().positive().optional(),
+  actual_exit_price: z.coerce.number().positive().optional(),
+  notes: z.string().trim().max(800).nullable().optional(),
+  mistake_tag: z.string().trim().max(64).nullable().optional(),
 });
 
 async function loadUserAiPrefs(
@@ -433,16 +466,89 @@ predictionsRoute.get("/history", async (c) => {
   const user = c.get("authUser");
   const status = c.req.query("status") || "all";
   const symbol = c.req.query("symbol") || undefined;
+  const sourceMode = c.req.query("source_mode") || "all";
+  const realMoneyOnly =
+    c.req.query("real_money_only") === "1" ||
+    c.req.query("real_money_only") === "true";
   const limit = Math.min(100, Math.max(1, Number(c.req.query("limit")) || 50));
 
   const history = await getTrackRecordHistory({
     userId: user.id,
     status,
     symbol,
+    source_mode: sourceMode,
+    real_money_only: realMoneyOnly,
     limit,
     env: c.env,
   });
   return c.json(history, 200);
+});
+
+predictionsRoute.post("/drawing", async (c) => {
+  let rawBody: unknown;
+  try {
+    rawBody = await c.req.json();
+  } catch {
+    return c.json(
+      {
+        error: {
+          code: "INVALID_JSON",
+          message: "Request body must be valid JSON.",
+        },
+      },
+      400
+    );
+  }
+
+  const parsed = DrawingTrackSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return c.json(
+      {
+        error: {
+          code: "VALIDATION_ERROR",
+          message:
+            parsed.error.issues[0]?.message ?? "Invalid drawing setup payload.",
+        },
+      },
+      400
+    );
+  }
+
+  const user = c.get("authUser");
+  try {
+    const entry = await createDrawingModeTrackEntry({
+      userId: user.id,
+      symbol: parsed.data.symbol,
+      market: parsed.data.market as MarketCategory,
+      timeframe: parsed.data.timeframe as Timeframe,
+      direction: parsed.data.direction,
+      entry_price: parsed.data.entry_price,
+      stop_loss: parsed.data.stop_loss,
+      target1: parsed.data.target1,
+      target2: parsed.data.target2 ?? null,
+      headline: parsed.data.headline,
+      notes: parsed.data.notes,
+      entered_real_money: parsed.data.entered_real_money,
+      invested_amount_usd: parsed.data.invested_amount_usd,
+      leverage: parsed.data.leverage,
+      env: c.env,
+    });
+    return c.json({ entry }, 201);
+  } catch (err) {
+    console.error("Failed to create drawing setup:", err);
+    return c.json(
+      {
+        error: {
+          code: "DRAWING_TRACK_FAILED",
+          message:
+            err instanceof Error
+              ? err.message
+              : "Unable to save drawing setup right now.",
+        },
+      },
+      500
+    );
+  }
 });
 
 predictionsRoute.post("/evaluate", async (c) => {
@@ -579,6 +685,122 @@ predictionsRoute.post("/:id/review", async (c) => {
     );
   }
   return c.json(result, 200);
+});
+
+predictionsRoute.patch("/:id/tracking", async (c) => {
+  let rawBody: unknown;
+  try {
+    rawBody = await c.req.json();
+  } catch {
+    return c.json(
+      { error: { code: "INVALID_JSON", message: "Request body must be valid JSON." } },
+      400
+    );
+  }
+
+  const parsed = TrackingToggleSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return c.json(
+      {
+        error: {
+          code: "VALIDATION_ERROR",
+          message: parsed.error.issues[0]?.message ?? "Invalid tracking payload.",
+        },
+      },
+      400
+    );
+  }
+
+  const user = c.get("authUser");
+  const id = c.req.param("id");
+  try {
+    const entry = await setPredictionTrackingEnabled({
+      userId: user.id,
+      predictionId: id,
+      trackingEnabled: parsed.data.tracking_enabled,
+      env: c.env,
+    });
+    if (!entry) {
+      return c.json(
+        { error: { code: "NOT_FOUND", message: "Prediction not found." } },
+        404
+      );
+    }
+    return c.json({ entry }, 200);
+  } catch (err) {
+    return c.json(
+      {
+        error: {
+          code: "TRACKING_UPDATE_FAILED",
+          message: err instanceof Error ? err.message : "Unable to update tracking.",
+        },
+      },
+      500
+    );
+  }
+});
+
+predictionsRoute.patch("/:id/trade-journal", async (c) => {
+  let rawBody: unknown;
+  try {
+    rawBody = await c.req.json();
+  } catch {
+    return c.json(
+      { error: { code: "INVALID_JSON", message: "Request body must be valid JSON." } },
+      400
+    );
+  }
+
+  const parsed = TradeJournalUpdateSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return c.json(
+      {
+        error: {
+          code: "VALIDATION_ERROR",
+          message:
+            parsed.error.issues[0]?.message ?? "Invalid trade journal payload.",
+        },
+      },
+      400
+    );
+  }
+
+  const user = c.get("authUser");
+  const id = c.req.param("id");
+  try {
+    const entry = await updatePredictionTradeJournal({
+      userId: user.id,
+      predictionId: id,
+      action: parsed.data.action,
+      invested_amount_usd: parsed.data.invested_amount_usd,
+      leverage: parsed.data.leverage,
+      actual_entry_price: parsed.data.actual_entry_price,
+      actual_exit_price: parsed.data.actual_exit_price,
+      notes: parsed.data.notes,
+      mistake_tag: parsed.data.mistake_tag,
+      env: c.env,
+    });
+    if (!entry) {
+      return c.json(
+        { error: { code: "NOT_FOUND", message: "Prediction not found." } },
+        404
+      );
+    }
+    return c.json({ entry }, 200);
+  } catch (err) {
+    return c.json(
+      {
+        error: {
+          code: "TRADE_JOURNAL_UPDATE_FAILED",
+          message:
+            err instanceof Error
+              ? err.message
+              : "Unable to update trade journal.",
+        },
+      },
+      500
+    );
+  }
 });
 
 predictionsRoute.get("/:id", async (c) => {

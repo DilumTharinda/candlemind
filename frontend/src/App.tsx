@@ -1,4 +1,4 @@
-import { Suspense, lazy } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -10,8 +10,14 @@ import { ProtectedRoute } from "./components/ProtectedRoute";
 import { SeasonalEffectsLayer } from "./components/SeasonalEffectsLayer";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { ThemeProvider } from "./context/ThemeContext";
+import { startAnimatedFavicon } from "./lib/animatedFavicon";
 const HomePage = lazy(() =>
   import("./pages/HomePage").then((m) => ({ default: m.HomePage }))
+);
+const PublicLiveChartPage = lazy(() =>
+  import("./pages/PublicLiveChartPage").then((m) => ({
+    default: m.PublicLiveChartPage,
+  }))
 );
 const LoginPage = lazy(() =>
   import("./pages/LoginPage").then((m) => ({ default: m.LoginPage }))
@@ -54,8 +60,19 @@ const TrackRecordPage = lazy(() =>
 function AppRoutes() {
   const { isLoading } = useAuth();
   const location = useLocation();
+  const [introActive, setIntroActive] = useState(
+    () => location.pathname !== "/auth/callback"
+  );
 
-  if (isLoading && location.pathname !== "/auth/callback") {
+  useEffect(() => {
+    if (!introActive) return;
+    const timer = window.setTimeout(() => {
+      setIntroActive(false);
+    }, 750);
+    return () => window.clearTimeout(timer);
+  }, [introActive]);
+
+  if ((isLoading || introActive) && location.pathname !== "/auth/callback") {
     return <FullScreenSessionSkeleton label="Verifying your session..." />;
   }
 
@@ -63,6 +80,7 @@ function AppRoutes() {
     <Suspense fallback={<RouteLoadingSkeleton />}>
       <Routes>
         <Route path="/" element={<HomePage />} />
+        <Route path="/live-chart" element={<PublicLiveChartPage />} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="/signup" element={<SignupPage />} />
         <Route path="/auth/callback" element={<AuthCallbackPage />} />
@@ -129,6 +147,8 @@ function AppRoutes() {
 }
 
 export default function App() {
+  useEffect(() => startAnimatedFavicon(), []);
+
   return (
     <ErrorBoundary>
       <ThemeProvider>

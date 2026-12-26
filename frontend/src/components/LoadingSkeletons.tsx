@@ -1,3 +1,5 @@
+import { CandleFlameIcon } from "./CandleMindLogo";
+
 export function ScanStatusBanner({
   label,
   tag = "Loading",
@@ -309,26 +311,9 @@ export function FullScreenSessionSkeleton({
       className="fixed inset-0 z-[70] flex items-center justify-center bg-canvas px-4"
     >
       <div className="inline-flex select-none items-center gap-3.5 sm:gap-4">
-        <svg
-          width="34"
-          height="38"
-          viewBox="0 0 20 22"
-          fill="none"
-          xmlns="http://www.w3.org/2000/svg"
-          aria-hidden="true"
-          className="cm-splash-icon shrink-0"
-        >
-          <path d="M4 2H16L10 20L4 2Z" fill="rgb(var(--accent))" />
-          <rect
-            x="9"
-            y="0"
-            width="2"
-            height="3"
-            rx="1"
-            fill="rgb(var(--accent))"
-            opacity="0.7"
-          />
-        </svg>
+        <span className="cm-splash-icon inline-flex shrink-0">
+          <CandleFlameIcon width={36} height={44} />
+        </span>
 
         <span className="inline-flex items-center text-2xl font-extrabold tracking-[0.18em] text-ink sm:text-3xl">
           {BRAND_LETTERS.map((ch, idx) => (

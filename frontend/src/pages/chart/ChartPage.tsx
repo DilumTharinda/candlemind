@@ -133,6 +133,7 @@ import {
   readStored,
   writeStored,
 } from "./chartPageHelpers";
+import { TrackDrawingSetupModal } from "./TrackDrawingSetupModal";
 
 export function ChartPage() {
   const { symbol: symbolParam } = useParams();
@@ -277,6 +278,8 @@ export function ChartPage() {
       ? "ai"
       : "manual"
   );
+  const [trackSetupOpen, setTrackSetupOpen] = useState(false);
+  const [trackToast, setTrackToast] = useState<string | null>(null);
   const [aiPanelTab, setAiPanelTab] = useState<"prediction" | "chat">(
     "prediction"
   );
@@ -924,7 +927,7 @@ export function ChartPage() {
     setChatError(null);
   }, [timeframe]);
 
-  // Auto-sync chart indicators to ONLY what's relevant in AI Mode, and restore user's manual setup on exit
+  // Auto-sync chart indicators to the AI playbook's selectedIndicators (with keyword fallback for legacy cached predictions)
   useEffect(() => {
     if (chartMode === "ai" && activePrediction) {
       if (!manualIndicatorsRef.current) {
@@ -933,32 +936,82 @@ export function ChartPage() {
           oscillators: activeOscillators,
         };
       }
-      const corpus = `${activePrediction.headline} ${activePrediction.explanation} ${activePrediction.risk_warnings.join(" ")}`.toLowerCase();
-      const nextOverlays: OverlayIndicatorId[] = ["ema", "volume"];
-      if (
-        corpus.includes("bollinger") ||
-        corpus.includes("squeeze") ||
-        corpus.includes("volatility")
-      ) {
-        nextOverlays.push("bb");
+      const selected = (
+        activePrediction.chart_tools?.selectedIndicators ??
+        activePrediction.execution_plan?.entryConfirmation?.selectedIndicators ??
+        []
+      ).map((s) => s.toLowerCase());
+
+      let nextOverlays: OverlayIndicatorId[];
+      let nextOscillators: OscillatorIndicatorId[];
+
+      if (selected.length > 0) {
+        const overlays: OverlayIndicatorId[] = ["volume"];
+        const pushOverlay = (id: OverlayIndicatorId) => {
+          if (!overlays.includes(id)) overlays.push(id);
+        };
+        const oscillators: OscillatorIndicatorId[] = [];
+        const pushOsc = (id: OscillatorIndicatorId) => {
+          if (!oscillators.includes(id)) oscillators.push(id);
+        };
+
+        for (const label of selected) {
+          if (label.includes("ema")) pushOverlay("ema");
+          if (label.includes("supertrend")) pushOverlay("supertrend");
+          if (label.includes("bollinger") || label === "bb" || label.startsWith("bb ")) pushOverlay("bb");
+          if (label.includes("keltner")) pushOverlay("keltner");
+          if (label.includes("donchian")) pushOverlay("donchian");
+          if (label.includes("vwap")) pushOverlay("vwap");
+          if (label.includes("vpvr") || label.includes("poc")) pushOverlay("vpvr");
+          if (label.includes("parabolic") || label.includes("psar") || label === "sar") pushOverlay("psar");
+          if (label.includes("ichimoku")) pushOverlay("ichimoku");
+
+          if (label.includes("adx")) pushOsc("adx");
+          if (label.includes("mfi")) pushOsc("mfi");
+          if (label.includes("obv")) pushOsc("obv");
+          if (label.includes("cmf")) pushOsc("cmf");
+          if (label.includes("a/d") || label.includes("ad_line")) pushOsc("ad_line");
+          if (label.includes("stochrsi") || label.includes("stoch_rsi")) pushOsc("stoch_rsi");
+          if (label.includes("tsi")) pushOsc("tsi");
+          if (label.includes("macd")) pushOsc("macd");
+          if (label.includes("rsi") && !label.includes("stoch")) pushOsc("rsi");
+          if (label.includes("atr")) pushOsc("atr");
+        }
+
+        const hasTrendOverlay = overlays.some((id) => id !== "volume");
+        if (!hasTrendOverlay) pushOverlay("ema");
+
+        nextOverlays = overlays.slice(0, 4);
+        nextOscillators = oscillators.length > 0 ? oscillators.slice(0, 2) : ["rsi"];
+      } else {
+        const corpus = `${activePrediction.headline} ${activePrediction.explanation} ${activePrediction.risk_warnings.join(" ")}`.toLowerCase();
+        nextOverlays = ["ema", "volume"];
+        if (
+          corpus.includes("bollinger") ||
+          corpus.includes("squeeze") ||
+          corpus.includes("volatility")
+        ) {
+          nextOverlays.push("bb");
+        }
+        if (corpus.includes("vwap")) {
+          nextOverlays.push("vwap");
+        }
+        nextOscillators = [];
+        if (
+          corpus.includes("rsi") ||
+          corpus.includes("overbought") ||
+          corpus.includes("oversold")
+        ) {
+          nextOscillators.push("rsi");
+        }
+        if (corpus.includes("macd")) {
+          nextOscillators.push("macd");
+        }
+        if (nextOscillators.length === 0) {
+          nextOscillators.push("rsi");
+        }
       }
-      if (corpus.includes("vwap")) {
-        nextOverlays.push("vwap");
-      }
-      const nextOscillators: OscillatorIndicatorId[] = [];
-      if (
-        corpus.includes("rsi") ||
-        corpus.includes("overbought") ||
-        corpus.includes("oversold")
-      ) {
-        nextOscillators.push("rsi");
-      }
-      if (corpus.includes("macd")) {
-        nextOscillators.push("macd");
-      }
-      if (nextOscillators.length === 0) {
-        nextOscillators.push("rsi");
-      }
+
       setActiveOverlays(nextOverlays);
       setActiveOscillators(nextOscillators);
       setActiveTool("cursor");
@@ -2229,6 +2282,38 @@ export function ChartPage() {
                   >
                     💬 <span className="hidden sm:inline">Chat</span>
                   </button>
+
+                  {chartMode === "manual" && (
+                    <button
+                      type="button"
+                      onClick={() => setTrackSetupOpen(true)}
+                      title="Save drawing setup to Prediction Track Record"
+                      className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-[11px] font-semibold text-emerald-500 shadow-md backdrop-blur-sm transition hover:bg-emerald-500/25 sm:px-2.5 sm:text-xs"
+                    >
+                      + <span className="hidden sm:inline">Track Setup</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {trackToast && (
+                <div className="absolute right-2 top-12 z-30 flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-surface/95 px-3 py-1.5 text-[11px] text-emerald-500 shadow-lg backdrop-blur sm:right-16">
+                  <span>{trackToast}</span>
+                  <button
+                    type="button"
+                    onClick={() => navigate("/track-record")}
+                    className="font-bold underline hover:text-emerald-400"
+                  >
+                    View →
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTrackToast(null)}
+                    className="ml-1 text-ink-muted hover:text-ink"
+                    aria-label="Dismiss"
+                  >
+                    ✕
+                  </button>
                 </div>
               )}
 
@@ -3197,6 +3282,59 @@ export function ChartPage() {
           </div>
         </div>
       )}
+
+      {trackSetupOpen && (() => {
+        const lastClose =
+          candles.length > 0 ? Number(candles[candles.length - 1].close) : 100;
+        const posDrawing =
+          selectedDrawing &&
+          (selectedDrawing.tool === "long_position" ||
+            selectedDrawing.tool === "short_position")
+            ? selectedDrawing
+            : [...drawings]
+                .reverse()
+                .find(
+                  (d) =>
+                    d.tool === "long_position" || d.tool === "short_position"
+                ) ?? null;
+
+        let defaultDirection: "long" | "short" = "long";
+        let defaultEntry = lastClose;
+        let defaultStopLoss = lastClose * 0.99;
+        let defaultTarget1 = lastClose * 1.02;
+
+        if (posDrawing && posDrawing.p2) {
+          defaultDirection =
+            posDrawing.tool === "short_position" ? "short" : "long";
+          defaultEntry = posDrawing.p1.price;
+          defaultTarget1 = posDrawing.p2.price;
+          const reward = Math.abs(defaultTarget1 - defaultEntry);
+          const risk = reward * 0.5;
+          defaultStopLoss =
+            defaultDirection === "long"
+              ? defaultEntry - risk
+              : defaultEntry + risk;
+        }
+
+        return (
+          <TrackDrawingSetupModal
+            open={trackSetupOpen}
+            accessToken={accessToken}
+            symbol={activeSymbol}
+            market={activeMarket}
+            timeframe={timeframe}
+            defaultDirection={defaultDirection}
+            defaultEntry={defaultEntry}
+            defaultStopLoss={defaultStopLoss}
+            defaultTarget1={defaultTarget1}
+            onClose={() => setTrackSetupOpen(false)}
+            onSaved={(sym) => {
+              setTrackToast(`Saved ${sym} setup to Track Record.`);
+              window.setTimeout(() => setTrackToast(null), 6000);
+            }}
+          />
+        );
+      })()}
       </div>
     </AppShell>
   );

@@ -324,11 +324,29 @@ export const TradingChart = memo(function TradingChart({
 
     let pendingRange: LogicalRange | null = null;
     let rangeRafId = 0;
+    let overlayRafId = 0;
+    let settleRafId = 0;
+
+    // Coalesce all pan/zoom/price-scale events into at most 1 overlay sync per animation frame
+    // plus an optional post-paint settle frame so Y-axis auto-scale stays pixel-locked.
+    const scheduleOverlaySync = (includeSettleFrame = false) => {
+      if (!overlayRafId) {
+        overlayRafId = requestAnimationFrame(() => {
+          overlayRafId = 0;
+          setRenderTick((n) => n + 1);
+          if (includeSettleFrame && !settleRafId) {
+            settleRafId = requestAnimationFrame(() => {
+              settleRafId = 0;
+              setRenderTick((n) => n + 1);
+            });
+          }
+        });
+      }
+    };
 
     const onVisibleChange = (range: LogicalRange | null) => {
       pendingRange = range;
-      // Bump overlay sync immediately so SVG drawings stay locked to candles during pan/zoom
-      setRenderTick((n) => n + 1);
+      scheduleOverlaySync(false);
       if (range && range.from < 20) {
         loadMoreRef.current?.();
       }
@@ -341,6 +359,8 @@ export const TradingChart = memo(function TradingChart({
       });
     };
     chart.timeScale().subscribeVisibleLogicalRangeChange(onVisibleChange);
+    const onTimeScaleSizeChange = () => scheduleOverlaySync(true);
+    chart.timeScale().subscribeSizeChange(onTimeScaleSizeChange);
 
     const onCrosshairMove = (param: { time?: unknown }) => {
       if (param.time === undefined || param.time === null) {
@@ -385,7 +405,7 @@ export const TradingChart = memo(function TradingChart({
     };
     container.addEventListener("wheel", onCtrlWheelZoom, { passive: false });
 
-    // Passive listeners for Y-axis price-scale drags/wheels so overlays stay locked vertically
+    // Coalesced passive listeners for Y-axis price-scale drags/wheels so overlays stay locked vertically at 60fps
     let isPointerDragging = false;
     const onPointerDownSync = () => {
       isPointerDragging = true;
@@ -393,16 +413,16 @@ export const TradingChart = memo(function TradingChart({
     const onPointerUpSync = () => {
       if (isPointerDragging) {
         isPointerDragging = false;
-        setRenderTick((n) => n + 1);
+        scheduleOverlaySync(true);
       }
     };
     const onPointerMoveSync = () => {
       if (isPointerDragging) {
-        setRenderTick((n) => n + 1);
+        scheduleOverlaySync(false);
       }
     };
     const onWheelSync = () => {
-      setRenderTick((n) => n + 1);
+      scheduleOverlaySync(true);
     };
     container.addEventListener("pointerdown", onPointerDownSync, { passive: true });
     window.addEventListener("pointerup", onPointerUpSync, { passive: true });
@@ -416,6 +436,7 @@ export const TradingChart = memo(function TradingChart({
         if (w > 0) {
           chart.applyOptions({ width: w });
           setChartWidth(w);
+          scheduleOverlaySync(true);
         }
       }
     });
@@ -423,6 +444,8 @@ export const TradingChart = memo(function TradingChart({
 
     return () => {
       if (rangeRafId) cancelAnimationFrame(rangeRafId);
+      if (overlayRafId) cancelAnimationFrame(overlayRafId);
+      if (settleRafId) cancelAnimationFrame(settleRafId);
       if (overlayRafRef.current) cancelAnimationFrame(overlayRafRef.current);
       onRegisterScreenshot?.(null);
       container.removeEventListener("wheel", onCtrlWheelZoom);
@@ -433,6 +456,7 @@ export const TradingChart = memo(function TradingChart({
       container.removeEventListener("wheel", onWheelSync);
       observer.disconnect();
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(onVisibleChange);
+      chart.timeScale().unsubscribeSizeChange(onTimeScaleSizeChange);
       chart.unsubscribeCrosshairMove(onCrosshairMove);
       chart.remove();
       mainChartRef.current = null;
@@ -1147,6 +1171,7 @@ export const TradingChart = memo(function TradingChart({
     }
 
     if (!predictionOverlay || predictionOverlay.direction === "no_trade") {
+      lastZoomedPredIdRef.current = null;
       if (chart) {
         try {
           chart.priceScale(appearance.priceScalePosition).applyOptions({
@@ -1159,31 +1184,47 @@ export const TradingChart = memo(function TradingChart({
       return;
     }
 
-    // Invisible 2-point bounds series so Lightweight Charts autoScale tightly frames Entry, SL, TP1, TP2 with strong vertical height zoom
+    // Anchor index computed once so BOTH vertical bounds AND horizontal zoom target the exact prediction footprint
+    const anchorIdx =
+      candles.length > 0
+        ? findPredictionAnchorIndex(candles, predictionOverlay.createdAt)
+        : 0;
+
+    // Invisible 2-point bounds series anchored at anchorIdx so Lightweight Charts autoScale tightly frames Entry, SL, TP1, TP2 & Entry Zone for BOTH live and historical predictions
     const effectiveTargets = resolveEffectiveTargets(predictionOverlay);
     if (chart && candles.length >= 2) {
       const prices = [
         predictionOverlay.entry,
         ...(predictionOverlay.stopLoss !== null ? [predictionOverlay.stopLoss] : []),
+        ...(predictionOverlay.entryZone
+          ? [predictionOverlay.entryZone.low, predictionOverlay.entryZone.high]
+          : []),
         ...effectiveTargets.map((t) => t.price),
-      ];
+      ].filter((p) => Number.isFinite(p) && p > 0);
       const minP = Math.min(...prices);
       const maxP = Math.max(...prices);
       const span = Math.max(maxP - minP, predictionOverlay.entry * 0.015);
-      const paddedHigh = maxP + span * 0.1;
-      const paddedLow = Math.max(0.000001, minP - span * 0.08);
-      const t1 = candles[candles.length - 2].time;
-      const t2 = candles[candles.length - 1].time;
+      const paddedHigh = maxP + span * 0.12;
+      const paddedLow = Math.max(0.000001, minP - span * 0.1);
+      const i1 = Math.max(0, Math.min(candles.length - 2, anchorIdx - 1));
+      const i2 = Math.max(i1 + 1, Math.min(candles.length - 1, i1 + 1));
+      const tLow = candles[i1].time;
+      const tHigh = candles[i2].time;
+      const lastTime = candles[candles.length - 1].time;
       const tfSec = timeframeToSeconds(timeframe);
 
-      const futureWhitespace: Array<
+      const boundsPoints: Array<
         { time: UTCTimestamp; value: number } | { time: UTCTimestamp }
       > = [
-        { time: t1 as UTCTimestamp, value: paddedLow },
-        { time: t2 as UTCTimestamp, value: paddedHigh },
+        { time: tLow as UTCTimestamp, value: paddedLow },
+        { time: tHigh as UTCTimestamp, value: paddedHigh },
       ];
-      for (let i = 1; i <= 42; i++) {
-        futureWhitespace.push({ time: (t2 + i * tfSec) as UTCTimestamp });
+      // Append future whitespace strictly after lastTime for projected path & callout column
+      for (let i = 1; i <= 64; i++) {
+        const ft = lastTime + i * tfSec;
+        if (ft > tHigh) {
+          boundsPoints.push({ time: ft as UTCTimestamp });
+        }
       }
 
       const boundsSeries = chart.addSeries(LineSeries, {
@@ -1194,7 +1235,7 @@ export const TradingChart = memo(function TradingChart({
         crosshairMarkerVisible: false,
         priceScaleId: appearance.priceScalePosition,
       });
-      boundsSeries.setData(futureWhitespace);
+      boundsSeries.setData(boundsPoints);
       predictionBoundsSeriesRef.current = boundsSeries;
     }
 
@@ -1247,63 +1288,44 @@ export const TradingChart = memo(function TradingChart({
       );
     });
 
-    // Auto-zoom into the prediction area with generous future whitespace for the animated path & callout column
+    // Key auto-zoom by prediction + symbol/market/timeframe + loaded candle range so switching symbols always re-zooms accurately once candles arrive
+    const zoomKey = `${predictionOverlay.id}|${symbol}|${market}|${timeframe}|${candles[0]?.time ?? 0}|${candles.length}`;
     if (
       chart &&
       candles.length > 0 &&
-      lastZoomedPredIdRef.current !== predictionOverlay.id
+      lastZoomedPredIdRef.current !== zoomKey
     ) {
-      lastZoomedPredIdRef.current = predictionOverlay.id;
-      const anchorIdx = findPredictionAnchorIndex(
-        candles,
-        predictionOverlay.createdAt
+      lastZoomedPredIdRef.current = zoomKey;
+      const tfHours = Math.max(0.05, timeframeToSeconds(timeframe) / 3600);
+      const horizonBars = Math.max(
+        14,
+        Math.min(
+          28,
+          Math.round((predictionOverlay.timeHorizonHours ?? tfHours * 18) / tfHours)
+        )
       );
-      // Include timestamps of all active AI drawing tools so nothing is clipped off-screen
-      const toolTimes: number[] = [];
-      const ct = predictionOverlay.chartTools;
-      if (ct) {
-        for (const ob of ct.orderBlocks ?? []) if (ob.time) toolTimes.push(ob.time);
-        for (const fvg of ct.fairValueGaps ?? []) if (fvg.time) toolTimes.push(fvg.time);
-        for (const sd of ct.supplyDemandZones ?? []) if (sd.time) toolTimes.push(sd.time);
-        if (ct.structureEvent?.time) toolTimes.push(ct.structureEvent.time);
-        if (ct.regressionChannel?.startTime) toolTimes.push(ct.regressionChannel.startTime);
-        for (const sw of ct.swingWave ?? []) if (sw.time) toolTimes.push(sw.time);
-      }
-      const tlStart = predictionOverlay.executionPlan?.entryConfirmation?.trendline?.p1?.time;
-      if (tlStart) toolTimes.push(tlStart);
-
-      let earliestToolIdx = anchorIdx;
-      for (const tt of toolTimes) {
-        const idx = candles.findIndex((c) => c.time >= tt);
-        if (idx >= 0 && idx < earliestToolIdx) {
-          earliestToolIdx = idx;
-        }
-      }
       const zoomToPrediction = () => {
         try {
-          const paneW =
+          const rawPaneW =
             typeof chart.timeScale().width === "function"
               ? chart.timeScale().width()
-              : window.innerWidth;
-          const isMobile = paneW > 0 && paneW < 640;
-          const maxToolLookback = isMobile ? 26 : 42;
-          const clampedToolIdx = Math.max(
-            anchorIdx - maxToolLookback,
-            earliestToolIdx
-          );
-          const defaultLookback = isMobile ? 22 : 34;
-          const from = Math.max(
-            0,
-            Math.min(anchorIdx - defaultLookback, clampedToolIdx - 5)
-          );
-          const predRightEdge = anchorIdx + (isMobile ? 22 : 30);
-          const isRecentPrediction = candles.length - 1 - anchorIdx <= 20;
-          const to = isRecentPrediction
-            ? Math.max(candles.length + 14, predRightEdge)
-            : predRightEdge;
+              : 0;
+          const paneW = Math.max(320, rawPaneW || window.innerWidth);
+          const isMobile = paneW < 640;
+          // Reserve exact pixel bands for the left Entry Confirmation HUD and right callout badges
+          const leftHudPx = isMobile ? 12 : 300;
+          const rightCalloutPx = isMobile ? 140 : 180;
+          const freePx = Math.max(160, paneW - leftHudPx - rightCalloutPx);
+          const toolBackBars = isMobile ? 10 : 22;
+          const drawingBars = toolBackBars + horizonBars;
+          const barPx = freePx / Math.max(16, drawingBars);
+          const leftExtraBars = Math.ceil(leftHudPx / barPx);
+          const rightExtraBars = Math.ceil(rightCalloutPx / barPx);
+          const from = Math.max(0, anchorIdx - toolBackBars - leftExtraBars);
+          const to = anchorIdx + horizonBars + rightExtraBars;
           chart.priceScale(appearance.priceScalePosition).applyOptions({
             autoScale: true,
-            scaleMargins: { top: 0.1, bottom: 0.14 },
+            scaleMargins: { top: 0.12, bottom: 0.16 },
           });
           chart.timeScale().setVisibleLogicalRange({ from, to });
         } catch {
@@ -1312,10 +1334,14 @@ export const TradingChart = memo(function TradingChart({
         requestAnimationFrame(() => setRenderTick((n) => n + 1));
       };
       zoomToPrediction();
-      const timer = window.setTimeout(zoomToPrediction, 120);
-      return () => window.clearTimeout(timer);
+      const timer1 = window.setTimeout(zoomToPrediction, 120);
+      const timer2 = window.setTimeout(zoomToPrediction, 300);
+      return () => {
+        window.clearTimeout(timer1);
+        window.clearTimeout(timer2);
+      };
     }
-  }, [predictionOverlay, candles, timeframe, chartType, appearance.priceScalePosition]);
+  }, [predictionOverlay, candles, symbol, market, timeframe, chartType, appearance.priceScalePosition]);
 
   // Apply live WebSocket candle ticks directly
   useEffect(() => {

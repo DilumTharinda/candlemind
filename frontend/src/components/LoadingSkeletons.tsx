@@ -295,22 +295,77 @@ export function ModalAnalysisSkeleton({
   );
 }
 
+const BRAND_LETTERS = "CANDLEMIND".split("");
+
 export function FullScreenSessionSkeleton({
   label = "Restoring your workspace session...",
 }: {
   label?: string;
 }) {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-canvas px-4">
-      <div className="w-full max-w-sm rounded-2xl border border-subtle bg-surface p-6 shadow-sm">
-        <div className="mb-3 flex items-center gap-2.5">
-          <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-brand" />
-          <span className="text-sm font-bold tracking-tight text-ink">
-            CandleMind
-          </span>
-        </div>
-        <p className="mb-3 text-xs text-ink-secondary">{label}</p>
-        <div className="screener-scan-bar h-1.5 w-full rounded-full" />
+    <div
+      role="status"
+      aria-label={label}
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-canvas px-4"
+    >
+      <div className="inline-flex select-none items-center gap-3.5 sm:gap-4">
+        <svg
+          width="34"
+          height="38"
+          viewBox="0 0 20 22"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+          aria-hidden="true"
+          className="cm-splash-icon shrink-0"
+        >
+          <path d="M4 2H16L10 20L4 2Z" fill="rgb(var(--accent))" />
+          <rect
+            x="9"
+            y="0"
+            width="2"
+            height="3"
+            rx="1"
+            fill="rgb(var(--accent))"
+            opacity="0.7"
+          />
+        </svg>
+
+        <span className="inline-flex items-center text-2xl font-extrabold tracking-[0.18em] text-ink sm:text-3xl">
+          {BRAND_LETTERS.map((ch, idx) => (
+            <span
+              key={`${ch}-${idx}`}
+              className="cm-splash-letter"
+              style={{
+                animationDelay: `${35 + idx * 18}ms, ${480 + idx * 55}ms`,
+              }}
+            >
+              {ch}
+            </span>
+          ))}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+export function RouteLoadingSkeleton({
+  label = "Loading...",
+}: {
+  label?: string;
+}) {
+  return (
+    <div
+      role="status"
+      aria-label={label}
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-canvas px-4"
+    >
+      <div className="inline-flex select-none items-baseline gap-1 text-base font-semibold tracking-[0.08em] text-ink-secondary sm:text-lg">
+        <span>Loading</span>
+        <span className="inline-flex items-center gap-0.5 text-brand-text" aria-hidden="true">
+          <span className="cm-dot-pulse" style={{ animationDelay: "0ms" }}>.</span>
+          <span className="cm-dot-pulse" style={{ animationDelay: "160ms" }}>.</span>
+          <span className="cm-dot-pulse" style={{ animationDelay: "320ms" }}>.</span>
+        </span>
       </div>
     </div>
   );

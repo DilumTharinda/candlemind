@@ -5,7 +5,7 @@ import type {
   SeriesType,
   UTCTimestamp,
 } from "lightweight-charts";
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 
 import { fmtPrice } from "../../../lib/format";
 import {
@@ -79,6 +79,69 @@ export const AiPredictionOverlay = memo(function AiPredictionOverlay({
     };
   }, [overlay.id]);
 
+  // Memoize confirmation evaluation ABOVE early return (Rules of Hooks) so pan/zoom frames stay 60fps
+  const anchorIdxMemo = useMemo(
+    () => findPredictionAnchorIndex(candles, overlay.createdAt),
+    [candles, overlay.createdAt]
+  );
+  const entryConfirmMemo = useMemo(() => {
+    const isLongMemo = overlay.direction === "long";
+    const riskApproxMemo =
+      overlay.stopLoss !== null
+        ? Math.abs(overlay.entry - overlay.stopLoss)
+        : overlay.entry * 0.015;
+    const nearestSupportMemo = (overlay.chartTools?.supportResistance ?? []).find(
+      (z) => (isLongMemo ? z.type === "support" : z.type === "resistance")
+    )?.price;
+    const fallbackRetestMemo = overlay.entryZone
+      ? (overlay.entryZone.low + overlay.entryZone.high) / 2
+      : nearestSupportMemo ??
+        (isLongMemo ? overlay.entry - riskApproxMemo * 0.25 : overlay.entry + riskApproxMemo * 0.25);
+    const fallbackConfirmMemo = isLongMemo
+      ? overlay.entry + riskApproxMemo * 0.22
+      : Math.max(0.000001, overlay.entry - riskApproxMemo * 0.22);
+    return (
+      overlay.executionPlan?.entryConfirmation ?? {
+        setupStyle: "support_retest" as const,
+        label: isLongMemo
+          ? "Support / Zone Retest & Confirm"
+          : "Resistance / Zone Retest & Confirm",
+        retestLevel: fallbackRetestMemo,
+        confirmationPrice: fallbackConfirmMemo,
+        trendline: null,
+        checklist: isLongMemo
+          ? [
+              `Retest & hold Support / Zone near $${fmtPrice(fallbackRetestMemo)}`,
+              `Bullish candle close above $${fmtPrice(fallbackConfirmMemo)}`,
+              `Stop-Loss intact below $${fmtPrice(overlay.stopLoss ?? overlay.entry)}`,
+            ]
+          : [
+              `Retest & reject Resistance / Zone near $${fmtPrice(fallbackRetestMemo)}`,
+              `Bearish candle close below $${fmtPrice(fallbackConfirmMemo)}`,
+              `Stop-Loss intact above $${fmtPrice(overlay.stopLoss ?? overlay.entry)}`,
+            ],
+      }
+    );
+  }, [overlay]);
+
+  const liveConfirmReportMemo = useMemo(
+    () =>
+      evaluateLiveEntryConfirmation({
+        overlay,
+        candles,
+        anchorIndex: anchorIdxMemo,
+        retestLevel: entryConfirmMemo.retestLevel,
+        confirmationPrice: entryConfirmMemo.confirmationPrice,
+      }),
+    [
+      overlay,
+      candles,
+      anchorIdxMemo,
+      entryConfirmMemo.retestLevel,
+      entryConfirmMemo.confirmationPrice,
+    ]
+  );
+
   if (
     overlay.direction === "no_trade" ||
     !chart ||
@@ -132,8 +195,8 @@ export const AiPredictionOverlay = memo(function AiPredictionOverlay({
   const pathColor = isLong ? "#22c55e" : "#f43f5e";
   const glowColor = isLong ? "#4ade80" : "#fb7185";
 
-  // Freeze prediction origin at the exact bar where it was created
-  const anchorIdx = findPredictionAnchorIndex(candles, overlay.createdAt);
+  // Reuse memoized anchor index, entryConfirm & liveConfirmReport for 60fps pan/zoom
+  const anchorIdx = anchorIdxMemo;
   const barsSincePrediction = Math.max(0, lastIdx - anchorIdx);
   const anchorTime = candles[anchorIdx]?.time;
   const anchorTimeX =
@@ -150,67 +213,49 @@ export const AiPredictionOverlay = memo(function AiPredictionOverlay({
   const horizonBars = Math.max(14, Math.min(24, rawHorizonBars));
 
   const isWaitRetest = overlay.entryZone?.mode === "wait_for_retest";
-  const retestZoneTopY = overlay.entryZone
-    ? series.priceToCoordinate(overlay.entryZone.high)
+  // Defensively clamp visual retest zone strictly inside SL so even legacy records never invert Retest vs SL
+  const clampedRetestZone = overlay.entryZone
+    ? (() => {
+        if (overlay.stopLoss === null) {
+          return { low: overlay.entryZone.low, high: overlay.entryZone.high };
+        }
+        const buf = Math.abs(overlay.entry - overlay.stopLoss) * 0.06;
+        if (isLong) {
+          const low = Math.max(overlay.entryZone.low, overlay.stopLoss + buf);
+          const high = Math.max(overlay.entryZone.high, low);
+          return { low, high };
+        }
+        const high = Math.min(overlay.entryZone.high, overlay.stopLoss - buf);
+        const low = Math.min(overlay.entryZone.low, high);
+        return { low, high };
+      })()
     : null;
-  const retestZoneBotY = overlay.entryZone
-    ? series.priceToCoordinate(overlay.entryZone.low)
+  const retestZoneTopY = clampedRetestZone
+    ? series.priceToCoordinate(clampedRetestZone.high)
+    : null;
+  const retestZoneBotY = clampedRetestZone
+    ? series.priceToCoordinate(clampedRetestZone.low)
     : null;
   const hasRetestZoneCoords =
     isWaitRetest && retestZoneTopY !== null && retestZoneBotY !== null;
 
-  // Derive real or fallback Entry Confirmation geometry (works for both new & older saved predictions)
-  const riskApprox =
-    overlay.stopLoss !== null
-      ? Math.abs(overlay.entry - overlay.stopLoss)
-      : overlay.entry * 0.015;
-  const nearestChartSupport = (overlay.chartTools?.supportResistance ?? []).find(
-    (z) => (isLong ? z.type === "support" : z.type === "resistance")
-  )?.price;
-  const fallbackRetest =
-    overlay.entryZone
-      ? (overlay.entryZone.low + overlay.entryZone.high) / 2
-      : nearestChartSupport ??
-        (isLong ? overlay.entry - riskApprox * 0.25 : overlay.entry + riskApprox * 0.25);
-  const fallbackConfirm = isLong
-    ? overlay.entry + riskApprox * 0.22
-    : Math.max(0.000001, overlay.entry - riskApprox * 0.22);
-
-  const entryConfirm = overlay.executionPlan?.entryConfirmation ?? {
-    setupStyle: "support_retest" as const,
-    label: isLong ? "Support / Zone Retest & Confirm" : "Resistance / Zone Retest & Confirm",
-    retestLevel: fallbackRetest,
-    confirmationPrice: fallbackConfirm,
-    trendline: null,
-    checklist: isLong
-      ? [
-          `Retest & hold Support / Zone near $${fmtPrice(fallbackRetest)}`,
-          `Bullish candle close above $${fmtPrice(fallbackConfirm)}`,
-          `Stop-Loss intact below $${fmtPrice(overlay.stopLoss ?? overlay.entry)}`,
-        ]
-      : [
-          `Retest & reject Resistance / Zone near $${fmtPrice(fallbackRetest)}`,
-          `Bearish candle close below $${fmtPrice(fallbackConfirm)}`,
-          `Stop-Loss intact above $${fmtPrice(overlay.stopLoss ?? overlay.entry)}`,
-        ],
-  };
+  const entryConfirm = entryConfirmMemo;
 
   const isBreakFirst =
     entryConfirm.setupStyle === "break_and_retest" ||
     entryConfirm.setupStyle === "trendline_break";
+  const isDirectContinuation =
+    entryConfirm.setupStyle === "momentum_continuation" ||
+    entryConfirm.setupStyle === "squeeze_breakout" ||
+    entryConfirm.setupStyle === "liquidity_sweep_reversal" ||
+    entryConfirm.setupStyle === "mean_reversion_fade";
 
   const step1BarOffset = Math.max(2, Math.round(horizonBars * 0.16));
   const step2BarOffset = Math.max(5, Math.round(horizonBars * 0.32));
   const tp1BarOffset = Math.max(9, Math.round(horizonBars * 0.66));
   const tp2BarOffset = Math.max(14, horizonBars);
 
-  const liveConfirmReport = evaluateLiveEntryConfirmation({
-    overlay,
-    candles,
-    anchorIndex: anchorIdx,
-    retestLevel: entryConfirm.retestLevel,
-    confirmationPrice: entryConfirm.confirmationPrice,
-  });
+  const liveConfirmReport = liveConfirmReportMemo;
 
   // Single canonical post-confirmation trade entry price (never duplicate with pre-confirm price)
   const effectiveEntryPrice =
@@ -246,8 +291,36 @@ export const AiPredictionOverlay = memo(function AiPredictionOverlay({
     return Number((reward / effectiveRiskAbs).toFixed(2));
   };
 
+  // Resolve optional historical Step-1 anchor when confirmation started BEFORE analysis time
+  const preStep = entryConfirm.preConfirmedStep ?? null;
+  let histStep1Point: [number, number] | null = null;
+  if (preStep && typeof preStep.time === "number") {
+    const hxCoord = ts.timeToCoordinate(preStep.time as UTCTimestamp);
+    let hx: number | null = hxCoord !== null ? Number(hxCoord) : null;
+    if (hx === null) {
+      const hIdx = candles.findIndex((c) => c.time >= preStep.time);
+      if (hIdx >= 0 && hIdx <= anchorIdx) hx = logicalToX(hIdx);
+    }
+    const hPrice =
+      typeof preStep.price === "number" && Number.isFinite(preStep.price)
+        ? preStep.price
+        : isBreakFirst
+          ? entryConfirm.confirmationPrice
+          : entryConfirm.retestLevel;
+    const hyCoord = series.priceToCoordinate(hPrice);
+    if (hx !== null && hyCoord !== null && hx <= startX + 2) {
+      histStep1Point = [hx, Number(hyCoord)];
+    }
+  }
+  const hasHistoricalStep1 = histStep1Point !== null;
+
   const retestX = logicalToX(anchorIdx + step1BarOffset);
-  const step2X = logicalToX(anchorIdx + step2BarOffset);
+  const distToStep2 = Math.abs(anchorClosePrice - effectiveEntryPrice);
+  const step2X = hasHistoricalStep1
+    ? effectiveRiskAbs > 0 && distToStep2 <= effectiveRiskAbs * 0.25
+      ? logicalToX(anchorIdx + 2)
+      : logicalToX(anchorIdx + Math.max(4, Math.round(step2BarOffset * 0.65)))
+    : logicalToX(anchorIdx + step2BarOffset);
   const tp1X = logicalToX(anchorIdx + tp1BarOffset);
   const tp2X = logicalToX(anchorIdx + tp2BarOffset);
   const invalX = logicalToX(anchorIdx + Math.max(5, Math.round(horizonBars * 0.36)));
@@ -277,13 +350,19 @@ export const AiPredictionOverlay = memo(function AiPredictionOverlay({
   const stage4Badges = Math.max(0, Math.min(1, (progress - 0.78) / 0.22));
 
   // Build structural confirmation scenario waypoints:
-  // - support_retest: Now -> 1. Retest -> 2. Entry (Confirm Close) -> TP1 -> pullback -> TP2
-  // - break_and_retest / trendline_break: Now -> 1. Break -> 2. Entry (Retest) -> TP1 -> pullback -> TP2
-  const step1Point: [number, number] = isBreakFirst
-    ? [retestX, confirmY]
-    : [retestX, retestMidY];
+  // - If Step 1 already happened historically, plot (1) on that historical candle and project Now -> (2) -> TP1 -> TP2!
+  // - Otherwise keep future Now -> 1 -> 2 -> TP1 -> TP2 unchanged.
+  const step1Point: [number, number] = histStep1Point
+    ? histStep1Point
+    : isBreakFirst
+      ? [retestX, confirmY]
+      : [retestX, retestMidY];
   const step2Point: [number, number] = [step2X, tradeEntryY];
   const step1Label = isBreakFirst ? "1. Break" : "1. Retest";
+
+  const historicalBridgeD = histStep1Point
+    ? buildSmoothBezierPath([histStep1Point, [startX, originY]])
+    : null;
 
   // Anchor the red/green R:R position box horizontally at Step 2 (actual entry after confirmation)
   const rrBoxStartX = step2Point[0];
@@ -291,7 +370,9 @@ export const AiPredictionOverlay = memo(function AiPredictionOverlay({
 
   const pathPoints: Array<[number, number]> = [[startX, originY]];
   if (tp1Y !== null) {
-    pathPoints.push(step1Point);
+    if (!isDirectContinuation && !hasHistoricalStep1) {
+      pathPoints.push(step1Point);
+    }
     pathPoints.push(step2Point);
     pathPoints.push([tp1X, Number(tp1Y)]);
     if (tp2Y !== null) {
@@ -371,6 +452,16 @@ export const AiPredictionOverlay = memo(function AiPredictionOverlay({
 
   const pathD = buildSmoothBezierPath(pathPoints);
 
+  // Anchor probability cone & invalidation branch cleanly to the actual entry/pivot point
+  const branchOrigin: [number, number] =
+    !isBreakFirst && !isDirectContinuation && hasRetestZoneCoords
+      ? [retestX, retestMidY]
+      : step2Point;
+  const invalEndX = Math.max(
+    invalX,
+    branchOrigin[0] + Math.max(28, rrBoxWidth * 0.42)
+  );
+
   // Subtle translucent scenario uncertainty cone fanning from origin toward TP1/TP2
   let conePolygon: string | null = null;
   if (tp1Y !== null) {
@@ -380,17 +471,15 @@ export const AiPredictionOverlay = memo(function AiPredictionOverlay({
       14,
       Math.min(48, Math.abs(endY - Number(entryY)) * 0.24)
     );
-    const pivotX = hasRetestZoneCoords ? retestX : startX;
-    const pivotY = hasRetestZoneCoords ? retestMidY : Number(entryY);
-    conePolygon = `${pivotX.toFixed(1)},${pivotY.toFixed(1)} ${endX.toFixed(1)},${(endY - halfSpread).toFixed(1)} ${endX.toFixed(1)},${(endY + halfSpread).toFixed(1)}`;
+    conePolygon = `${branchOrigin[0].toFixed(1)},${branchOrigin[1].toFixed(1)} ${endX.toFixed(1)},${(endY - halfSpread).toFixed(1)} ${endX.toFixed(1)},${(endY + halfSpread).toFixed(1)}`;
   }
 
-  // Subtle dashed Invalidation scenario branch toward Stop-Loss
+  // Clear dashed Invalidation scenario branch curving from Entry/Pivot to Stop-Loss
   const invalidationBranchD =
     slY !== null
       ? buildSmoothBezierPath([
-          [hasRetestZoneCoords ? retestX : startX, hasRetestZoneCoords ? retestMidY : Number(entryY)],
-          [invalX, Number(slY)],
+          branchOrigin,
+          [invalEndX, Number(slY)],
         ])
       : null;
 
@@ -500,7 +589,19 @@ export const AiPredictionOverlay = memo(function AiPredictionOverlay({
                   dotCls: "bg-rose-500",
                   textCls: "text-rose-400",
                 }
-              : isWaitRetest && !retestTouched && overlay.entryZone && liveConfirmReport.overallState !== "confirmed"
+              : liveConfirmReport.stagnationWarning
+                ? {
+                    text: `Stalling · Absorption Risk (${liveConfirmReport.barsSinceConfirm ?? 10}b)`,
+                    dotCls: "bg-amber-400",
+                    textCls: "text-amber-300",
+                  }
+                : liveConfirmReport.overextendedPullbackWait
+                  ? {
+                      text: `Wait Pullback (${liveConfirmReport.realizedRr1 ?? "low"}R left)`,
+                      dotCls: "bg-amber-400",
+                      textCls: "text-amber-300",
+                    }
+                  : isWaitRetest && !retestTouched && overlay.entryZone && liveConfirmReport.overallState !== "confirmed"
                 ? {
                     text: `Awaiting Retest ($${fmtPrice(overlay.entryZone.low)}–$${fmtPrice(overlay.entryZone.high)})`,
                     dotCls: "bg-amber-400",
@@ -580,8 +681,47 @@ export const AiPredictionOverlay = memo(function AiPredictionOverlay({
     return true;
   };
 
+  // ── DYNAMIC DRAWING TOOL PRIORITY (Follows AI playbook selectedDrawingTools order) ──
+  const preferredTools =
+    tools?.selectedDrawingTools && tools.selectedDrawingTools.length > 0
+      ? tools.selectedDrawingTools
+      : (entryConfirm.selectedDrawingTools ?? []);
+  const toolRank = (key: string, defaultRank: number): number => {
+    const idx = preferredTools.indexOf(key);
+    return idx >= 0 ? idx : 100 + defaultRank;
+  };
+
   // ── PRIMARY ZONES (Strict max 2 total across OB / Supply-Demand / FVG / Fib OTE) ──
   let zonesClaimed = 0;
+  const basisLower = (overlay.entryZone?.basis ?? "").toLowerCase();
+
+  type ObItem = NonNullable<typeof tools>["orderBlocks"][number] & {
+    x: number;
+    w: number;
+    y: number;
+    h: number;
+  };
+  type SdItem = NonNullable<NonNullable<typeof tools>["supplyDemandZones"]>[number] & {
+    x: number;
+    w: number;
+    y: number;
+    h: number;
+  };
+  type FvgItem = NonNullable<typeof tools>["fairValueGaps"][number] & {
+    x: number;
+    w: number;
+    y: number;
+    h: number;
+  };
+  type FibOteItem = NonNullable<NonNullable<typeof tools>["fibonacci"]> & {
+    y: number;
+    h: number;
+  };
+
+  let visibleOB: ObItem[] = [];
+  let visibleSD: SdItem[] = [];
+  let visibleFVG: FvgItem[] = [];
+  let visibleFibOte: FibOteItem | null = null;
 
   const candidateOB = (tools?.orderBlocks ?? [])
     .filter((ob) => {
@@ -608,179 +748,192 @@ export const AiPredictionOverlay = memo(function AiPredictionOverlay({
       );
     })[0];
 
-  // Prefer 1 aligned Order Block OR 1 aligned Supply/Demand zone (never stack both)
-  const visibleOB = (() => {
-    if (!candidateOB || zonesClaimed >= 2) return [];
-    const yTop = series.priceToCoordinate(candidateOB.top);
-    const yBot = series.priceToCoordinate(candidateOB.bottom);
-    if (yTop === null || yBot === null) return [];
-    const y = Math.min(Number(yTop), Number(yBot));
-    const h = Math.max(8, Math.abs(Number(yBot) - Number(yTop)));
-    if (y + h > volumeFloorY || !claimLevel(y + h / 2, 32)) return [];
-    zonesClaimed += 1;
-    const x = resolveOriginX(candidateOB.time) ?? toolStartX;
-    const w = Math.max(24, extendedToolEndX - x);
-    return [{ ...candidateOB, x, w, y, h }];
-  })();
+  const zoneOrder = ["order_block", "supply_demand", "fvg", "fib_ote"]
+    .map((key, idx) => ({ key, rank: toolRank(key, idx) }))
+    .sort((a, b) => a.rank - b.rank);
 
-  const visibleSD = (() => {
-    if (visibleOB.length > 0 || !candidateSD || zonesClaimed >= 2) return [];
-    const yTop = series.priceToCoordinate(candidateSD.top);
-    const yBot = series.priceToCoordinate(candidateSD.bottom);
-    if (yTop === null || yBot === null) return [];
-    const y = Math.min(Number(yTop), Number(yBot));
-    const h = Math.max(8, Math.abs(Number(yBot) - Number(yTop)));
-    if (y + h > volumeFloorY || !claimLevel(y + h / 2, 32)) return [];
-    zonesClaimed += 1;
-    const x = resolveOriginX(candidateSD.time) ?? toolStartX;
-    const w = Math.max(26, extendedToolEndX - x);
-    return [{ ...candidateSD, x, w, y, h }];
-  })();
+  for (const { key } of zoneOrder) {
+    if (zonesClaimed >= 2) break;
+    if (key === "order_block") {
+      if (visibleSD.length > 0 || !candidateOB) continue;
+      const yTop = series.priceToCoordinate(candidateOB.top);
+      const yBot = series.priceToCoordinate(candidateOB.bottom);
+      if (yTop === null || yBot === null) continue;
+      const y = Math.min(Number(yTop), Number(yBot));
+      const h = Math.max(8, Math.abs(Number(yBot) - Number(yTop)));
+      if (y + h > volumeFloorY || !claimLevel(y + h / 2, 32)) continue;
+      zonesClaimed += 1;
+      const x = resolveOriginX(candidateOB.time) ?? toolStartX;
+      const w = Math.max(24, extendedToolEndX - x);
+      visibleOB = [{ ...candidateOB, x, w, y, h }];
+    } else if (key === "supply_demand") {
+      if (visibleOB.length > 0 || !candidateSD) continue;
+      const yTop = series.priceToCoordinate(candidateSD.top);
+      const yBot = series.priceToCoordinate(candidateSD.bottom);
+      if (yTop === null || yBot === null) continue;
+      const y = Math.min(Number(yTop), Number(yBot));
+      const h = Math.max(8, Math.abs(Number(yBot) - Number(yTop)));
+      if (y + h > volumeFloorY || !claimLevel(y + h / 2, 32)) continue;
+      zonesClaimed += 1;
+      const x = resolveOriginX(candidateSD.time) ?? toolStartX;
+      const w = Math.max(26, extendedToolEndX - x);
+      visibleSD = [{ ...candidateSD, x, w, y, h }];
+    } else if (key === "fvg") {
+      const fvg = (tools?.fairValueGaps ?? [])
+        .filter((f) => {
+          if (f.filled) return false;
+          if (isLong ? f.type !== "bullish" : f.type !== "bearish") return false;
+          return isPriceRelevant((f.top + f.bottom) / 2);
+        })
+        .sort(
+          (a, b) =>
+            Math.abs((a.top + a.bottom) / 2 - effectiveEntryPrice) -
+            Math.abs((b.top + b.bottom) / 2 - effectiveEntryPrice)
+        )[0];
+      if (!fvg) continue;
+      const yTop = series.priceToCoordinate(fvg.top);
+      const yBot = series.priceToCoordinate(fvg.bottom);
+      if (yTop === null || yBot === null) continue;
+      const y = Math.min(Number(yTop), Number(yBot));
+      const h = Math.max(6, Math.abs(Number(yBot) - Number(yTop)));
+      if (y + h > volumeFloorY || !claimLevel(y + h / 2, 32)) continue;
+      zonesClaimed += 1;
+      const x = resolveOriginX(fvg.time) ?? toolStartX;
+      const w = Math.max(24, extendedToolEndX - x);
+      visibleFVG = [{ ...fvg, x, w, y, h }];
+    } else if (key === "fib_ote") {
+      const fib = tools?.fibonacci;
+      if (!fib) continue;
+      const relevant =
+        fib.inGoldenPocket ||
+        basisLower.includes("ote") ||
+        basisLower.includes("fib") ||
+        preferredTools.includes("fib_ote");
+      if (!relevant) continue;
+      const yTop = series.priceToCoordinate(fib.oteTop);
+      const yBot = series.priceToCoordinate(fib.oteBottom);
+      if (yTop === null || yBot === null) continue;
+      const y = Math.min(Number(yTop), Number(yBot));
+      const h = Math.max(8, Math.abs(Number(yBot) - Number(yTop)));
+      if (!claimLevel(y + h / 2, 34)) continue;
+      zonesClaimed += 1;
+      visibleFibOte = { ...fib, y, h };
+    }
+  }
 
-  const visibleFVG = (() => {
-    if (zonesClaimed >= 2) return [];
-    const fvg = (tools?.fairValueGaps ?? [])
-      .filter((f) => {
-        if (f.filled) return false;
-        if (isLong ? f.type !== "bullish" : f.type !== "bearish") return false;
-        return isPriceRelevant((f.top + f.bottom) / 2);
-      })
-      .sort(
-        (a, b) =>
-          Math.abs((a.top + a.bottom) / 2 - effectiveEntryPrice) -
-          Math.abs((b.top + b.bottom) / 2 - effectiveEntryPrice)
-      )[0];
-    if (!fvg) return [];
-    const yTop = series.priceToCoordinate(fvg.top);
-    const yBot = series.priceToCoordinate(fvg.bottom);
-    if (yTop === null || yBot === null) return [];
-    const y = Math.min(Number(yTop), Number(yBot));
-    const h = Math.max(6, Math.abs(Number(yBot) - Number(yTop)));
-    if (y + h > volumeFloorY || !claimLevel(y + h / 2, 32)) return [];
-    zonesClaimed += 1;
-    const x = resolveOriginX(fvg.time) ?? toolStartX;
-    const w = Math.max(24, extendedToolEndX - x);
-    return [{ ...fvg, x, w, y, h }];
-  })();
-
-  const basisLower = (overlay.entryZone?.basis ?? "").toLowerCase();
-  const visibleFibOte = (() => {
-    if (zonesClaimed >= 2) return null;
-    const fib = tools?.fibonacci;
-    if (!fib) return null;
-    const relevant = fib.inGoldenPocket || basisLower.includes("ote") || basisLower.includes("fib");
-    if (!relevant) return null;
-    const yTop = series.priceToCoordinate(fib.oteTop);
-    const yBot = series.priceToCoordinate(fib.oteBottom);
-    if (yTop === null || yBot === null) return null;
-    const y = Math.min(Number(yTop), Number(yBot));
-    const h = Math.max(8, Math.abs(Number(yBot) - Number(yTop)));
-    if (!claimLevel(y + h / 2, 34)) return null;
-    zonesClaimed += 1;
-    return { ...fib, y, h };
-  })();
-
-  // ── SECONDARY REFERENCE LINES (Strict max 2 total in priority order, >=28px clear) ──
+  // ── SECONDARY REFERENCE LINES (Strict max 2 total in playbook priority order, >=28px clear) ──
   let linesClaimed = 0;
   const MAX_REF_LINES = 2;
 
-  const visibleLiquidityPool = (() => {
-    if (linesClaimed >= MAX_REF_LINES) return null;
-    const pools = tools?.liquidityPools ?? [];
-    const targetSide = isLong ? "buy_side" : "sell_side";
-    const pool =
-      pools.find(
-        (p) =>
-          p.side === targetSide &&
-          (isLong ? p.price > effectiveEntryPrice : p.price < effectiveEntryPrice)
-      ) ?? null;
-    if (!pool) return null;
-    const y = series.priceToCoordinate(pool.price);
-    if (y === null || !claimLevel(Number(y), 28)) return null;
-    linesClaimed += 1;
-    return { ...pool, y: Number(y) };
-  })();
+  type LiqPoolItem = NonNullable<NonNullable<typeof tools>["liquidityPools"]>[number] & { y: number };
+  type StructEvItem = NonNullable<NonNullable<typeof tools>["structureEvent"]> & { y: number };
+  type SupertrendItem = NonNullable<NonNullable<typeof tools>["supertrend"]> & { y: number };
+  type PocItem = { price: number; y: number };
+  type SweepItem = NonNullable<NonNullable<typeof tools>["liquiditySweep"]> & { y: number };
+  type SrItem = NonNullable<typeof tools>["supportResistance"][number] & { y: number };
+  type PivotItem = { label: string; price: number; y: number };
+  type FibExtItem = { ratio: number; price: number; y: number };
 
-  const visibleStructure = (() => {
-    if (linesClaimed >= MAX_REF_LINES) return null;
-    const ev = tools?.structureEvent;
-    if (!ev) return null;
-    const aligned = (isLong && ev.bias === "bullish") || (!isLong && ev.bias === "bearish");
-    if (!aligned) return null;
-    const y = series.priceToCoordinate(ev.level);
-    if (y === null || !claimLevel(Number(y), 28)) return null;
-    linesClaimed += 1;
-    return { ...ev, y: Number(y) };
-  })();
+  let visibleLiquidityPool: LiqPoolItem | null = null;
+  let visibleStructure: StructEvItem | null = null;
+  let visibleSupertrend: SupertrendItem | null = null;
+  let visiblePoc: PocItem | null = null;
+  let visibleSweep: SweepItem | null = null;
+  let visibleSR: SrItem[] = [];
+  let visiblePivot: PivotItem | null = null;
+  let visibleFibExts: FibExtItem[] = [];
 
-  const visibleSupertrend = (() => {
-    if (linesClaimed >= MAX_REF_LINES) return null;
-    const st = tools?.supertrend;
-    if (!st) return null;
-    const aligned = (isLong && st.direction === "bullish") || (!isLong && st.direction === "bearish");
-    if (!aligned) return null;
-    const y = series.priceToCoordinate(st.value);
-    if (y === null || !claimLevel(Number(y), 28)) return null;
-    linesClaimed += 1;
-    return { ...st, y: Number(y) };
-  })();
+  const lineOrder = [
+    "liquidity_pool",
+    "structure_event",
+    "supertrend",
+    "vpvr_poc",
+    "liquidity_sweep",
+    "support_resistance",
+    "pivot",
+    "fib_extensions",
+  ]
+    .map((key, idx) => ({ key, rank: toolRank(key, idx) }))
+    .sort((a, b) => a.rank - b.rank);
 
-  const visiblePoc = (() => {
-    if (linesClaimed >= MAX_REF_LINES) return null;
-    const poc = tools?.vpvrPoc;
-    if (poc === null || poc === undefined) return null;
-    const y = series.priceToCoordinate(poc);
-    if (y === null || !claimLevel(Number(y), 28)) return null;
-    linesClaimed += 1;
-    return { price: poc, y: Number(y) };
-  })();
-
-  const visibleSweep = (() => {
-    if (linesClaimed >= MAX_REF_LINES) return null;
-    const sw = tools?.liquiditySweep;
-    if (!sw) return null;
-    const y = series.priceToCoordinate(sw.wickExtreme);
-    if (y === null || !claimLevel(Number(y), 28)) return null;
-    linesClaimed += 1;
-    return { ...sw, y: Number(y) };
-  })();
-
-  const visibleSR = (() => {
-    if (linesClaimed >= MAX_REF_LINES) return [];
-    const sr = (tools?.supportResistance ?? []).find((s) =>
-      isLong ? s.type === "support" : s.type === "resistance"
-    );
-    if (!sr) return [];
-    const y = series.priceToCoordinate(sr.price);
-    if (y === null || !claimLevel(Number(y), 28)) return [];
-    linesClaimed += 1;
-    return [{ ...sr, y: Number(y) }];
-  })();
-
-  const visiblePivot = (() => {
-    if (linesClaimed >= MAX_REF_LINES) return null;
-    const pv = tools?.pivots;
-    if (!pv) return null;
-    const label = isLong ? "Pivot R1" : "Pivot S1";
-    const price = isLong ? pv.r1 : pv.s1;
-    const y = series.priceToCoordinate(price);
-    if (y === null || !claimLevel(Number(y), 28)) return null;
-    linesClaimed += 1;
-    return { label, price, y: Number(y) };
-  })();
-
-  const visibleFibExts = (() => {
-    if (linesClaimed >= MAX_REF_LINES) return [];
-    for (const f of tools?.fibExtensions ?? []) {
-      if (f.ratio !== 1.272 && f.ratio !== 1.618) continue;
-      if (isLong ? f.price <= effectiveEntryPrice : f.price >= effectiveEntryPrice) continue;
-      const y = series.priceToCoordinate(f.price);
+  for (const { key } of lineOrder) {
+    if (linesClaimed >= MAX_REF_LINES) break;
+    if (key === "liquidity_pool") {
+      const pools = tools?.liquidityPools ?? [];
+      const targetSide = isLong ? "buy_side" : "sell_side";
+      const pool =
+        pools.find(
+          (p) =>
+            p.side === targetSide &&
+            (isLong ? p.price > effectiveEntryPrice : p.price < effectiveEntryPrice)
+        ) ?? null;
+      if (!pool) continue;
+      const y = series.priceToCoordinate(pool.price);
       if (y === null || !claimLevel(Number(y), 28)) continue;
       linesClaimed += 1;
-      return [{ ratio: f.ratio, price: f.price, y: Number(y) }];
+      visibleLiquidityPool = { ...pool, y: Number(y) };
+    } else if (key === "structure_event") {
+      const ev = tools?.structureEvent;
+      if (!ev) continue;
+      const aligned = (isLong && ev.bias === "bullish") || (!isLong && ev.bias === "bearish");
+      if (!aligned) continue;
+      const y = series.priceToCoordinate(ev.level);
+      if (y === null || !claimLevel(Number(y), 28)) continue;
+      linesClaimed += 1;
+      visibleStructure = { ...ev, y: Number(y) };
+    } else if (key === "supertrend") {
+      const st = tools?.supertrend;
+      if (!st) continue;
+      const aligned = (isLong && st.direction === "bullish") || (!isLong && st.direction === "bearish");
+      if (!aligned) continue;
+      const y = series.priceToCoordinate(st.value);
+      if (y === null || !claimLevel(Number(y), 28)) continue;
+      linesClaimed += 1;
+      visibleSupertrend = { ...st, y: Number(y) };
+    } else if (key === "vpvr_poc") {
+      const poc = tools?.vpvrPoc;
+      if (poc === null || poc === undefined) continue;
+      const y = series.priceToCoordinate(poc);
+      if (y === null || !claimLevel(Number(y), 28)) continue;
+      linesClaimed += 1;
+      visiblePoc = { price: poc, y: Number(y) };
+    } else if (key === "liquidity_sweep") {
+      const sw = tools?.liquiditySweep;
+      if (!sw) continue;
+      const y = series.priceToCoordinate(sw.wickExtreme);
+      if (y === null || !claimLevel(Number(y), 28)) continue;
+      linesClaimed += 1;
+      visibleSweep = { ...sw, y: Number(y) };
+    } else if (key === "support_resistance") {
+      const sr = (tools?.supportResistance ?? []).find((s) =>
+        isLong ? s.type === "support" : s.type === "resistance"
+      );
+      if (!sr) continue;
+      const y = series.priceToCoordinate(sr.price);
+      if (y === null || !claimLevel(Number(y), 28)) continue;
+      linesClaimed += 1;
+      visibleSR = [{ ...sr, y: Number(y) }];
+    } else if (key === "pivot") {
+      const pv = tools?.pivots;
+      if (!pv) continue;
+      const label = isLong ? "Pivot R1" : "Pivot S1";
+      const price = isLong ? pv.r1 : pv.s1;
+      const y = series.priceToCoordinate(price);
+      if (y === null || !claimLevel(Number(y), 28)) continue;
+      linesClaimed += 1;
+      visiblePivot = { label, price, y: Number(y) };
+    } else if (key === "fib_extensions") {
+      for (const f of tools?.fibExtensions ?? []) {
+        if (f.ratio !== 1.272 && f.ratio !== 1.618) continue;
+        if (isLong ? f.price <= effectiveEntryPrice : f.price >= effectiveEntryPrice) continue;
+        const y = series.priceToCoordinate(f.price);
+        if (y === null || !claimLevel(Number(y), 28)) continue;
+        linesClaimed += 1;
+        visibleFibExts = [{ ratio: f.ratio, price: f.price, y: Number(y) }];
+        break;
+      }
     }
-    return [];
-  })();
+  }
 
   const visibleEquilibrium = (() => {
     if (linesClaimed >= MAX_REF_LINES || visibleFibOte || visibleOB.length > 0) return null;
@@ -899,6 +1052,12 @@ export const AiPredictionOverlay = memo(function AiPredictionOverlay({
   if (tools?.parabolicSar) {
     activeToolTags.push(`SAR ${tools.parabolicSar.direction}`);
   }
+  // Dedicated playbook indicator chips (never hidden by drawing tool tag truncation)
+  const selectedIndicatorChips = (
+    tools?.selectedIndicators && tools.selectedIndicators.length > 0
+      ? tools.selectedIndicators
+      : (entryConfirm.selectedIndicators ?? [])
+  ).slice(0, 4);
   // Ensure legend still lists key confirmed tools even when visually pruned to prevent clutter
   if (tools?.activeIndicatorsUsed) {
     for (const ind of tools.activeIndicatorsUsed.slice(0, 6)) {
@@ -1030,7 +1189,7 @@ export const AiPredictionOverlay = memo(function AiPredictionOverlay({
   return (
     <>
       {/* Modern Collapsible Live 5-Point Entry Confirmation Checklist */}
-      {progress >= 0.7 && (
+      {!overlay.hideConfirmationHud && progress >= 0.7 && (
         <div
           className={`pointer-events-auto absolute left-2 top-14 z-20 max-h-[62%] w-[272px] max-w-[calc(100%-16px)] overflow-y-auto rounded-xl border sm:left-3 sm:max-h-none sm:w-[286px] sm:max-w-[calc(100%-24px)] sm:overflow-hidden ${readinessTone.border} bg-surface/95 text-[10px] shadow-xl backdrop-blur-md`}
         >
@@ -1188,32 +1347,43 @@ export const AiPredictionOverlay = memo(function AiPredictionOverlay({
               <p className="mt-1 text-[9.5px] leading-snug text-ink-secondary">
                 {liveConfirmReport.entryInstruction}
               </p>
-              {activeToolTags.length > 0 && (
-                <div className="mt-1.5 flex flex-wrap items-center gap-1 border-t border-subtle/50 pt-1.5">
-                  <svg
-                    width="11"
-                    height="11"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2.2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    className="shrink-0 text-ink-muted"
-                    aria-hidden="true"
-                  >
-                    <polygon points="12 2 2 7 12 12 22 7 12 2" />
-                    <polyline points="2 17 12 22 22 17" />
-                    <polyline points="2 12 12 17 22 12" />
-                  </svg>
-                  {activeToolTags.slice(0, 4).map((tag) => (
-                    <span
-                      key={tag}
-                      className="rounded border border-subtle/70 bg-surface/80 px-1.5 py-0.5 text-[8.5px] font-medium text-ink-secondary"
-                    >
-                      {tag}
-                    </span>
-                  ))}
+              {liveConfirmReport.stagnationWarning && (
+                <p className="mt-1.5 rounded border border-amber-500/35 bg-amber-500/12 px-2 py-1 text-[9px] font-medium leading-snug text-amber-300">
+                  ⚠ {liveConfirmReport.stagnationWarning}
+                </p>
+              )}
+              {(activeToolTags.length > 0 || selectedIndicatorChips.length > 0) && (
+                <div className="mt-1.5 space-y-1 border-t border-subtle/50 pt-1.5">
+                  {activeToolTags.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span className="mr-0.5 font-mono text-[8px] font-bold uppercase tracking-wide text-ink-muted">
+                        Tools
+                      </span>
+                      {activeToolTags.slice(0, 4).map((tag) => (
+                        <span
+                          key={tag}
+                          className="rounded border border-subtle/70 bg-surface/80 px-1.5 py-0.5 text-[8.5px] font-medium text-ink-secondary"
+                        >
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {selectedIndicatorChips.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span className="mr-0.5 font-mono text-[8px] font-bold uppercase tracking-wide text-brand-text/80">
+                        Ind
+                      </span>
+                      {selectedIndicatorChips.map((ind) => (
+                        <span
+                          key={ind}
+                          className="rounded border border-brand/30 bg-brand/10 px-1.5 py-0.5 text-[8.5px] font-semibold text-brand-text"
+                        >
+                          {ind}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -1728,40 +1898,69 @@ export const AiPredictionOverlay = memo(function AiPredictionOverlay({
                 strokeDasharray="3 3"
                 strokeOpacity={0.7}
               />
-              {visibleSwingWave.map((p, idx) => (
-                <g key={`sw-${idx}`}>
-                  <circle cx={p.x} cy={p.y} r={2.5} fill="#38bdf8" />
-                  <circle cx={p.x} cy={p.y - 11} r={7} fill="#0b0f17" fillOpacity={0.9} stroke="#38bdf8" strokeWidth={0.8} />
-                  <text x={p.x} y={p.y - 8} textAnchor="middle" fontSize={7.5} fontWeight={700} fill="#7dd3fc">
-                    {p.label}
-                  </text>
-                </g>
-              ))}
-              {tools?.chartPattern && tools.chartPattern.confidence >= 65 && (
-                <g>
-                  <rect
-                    x={visibleSwingWave[visibleSwingWave.length - 1].x - 54}
-                    y={visibleSwingWave[visibleSwingWave.length - 1].y + 8}
-                    width={108}
-                    height={14}
-                    rx={3}
-                    fill="#0b0f17"
-                    fillOpacity={0.9}
-                    stroke="#38bdf8"
-                    strokeWidth={0.75}
-                  />
-                  <text
-                    x={visibleSwingWave[visibleSwingWave.length - 1].x}
-                    y={visibleSwingWave[visibleSwingWave.length - 1].y + 18}
-                    textAnchor="middle"
-                    fontSize={8}
-                    fontWeight={700}
-                    fill="#7dd3fc"
-                  >
-                    {tools.chartPattern.name}
-                  </text>
-                </g>
-              )}
+              {visibleSwingWave.map((p, idx) => {
+                const tooCloseToWaypoint =
+                  Math.hypot(p.x - step1Point[0], p.y - step1Point[1]) < 16 ||
+                  Math.hypot(p.x - step2Point[0], p.y - step2Point[1]) < 16;
+                return (
+                  <g key={`sw-${idx}`}>
+                    <circle cx={p.x} cy={p.y} r={2.5} fill="#38bdf8" />
+                    {!tooCloseToWaypoint && (
+                      <>
+                        <circle cx={p.x} cy={p.y - 11} r={7} fill="#0b0f17" fillOpacity={0.9} stroke="#38bdf8" strokeWidth={0.8} />
+                        <text x={p.x} y={p.y - 8} textAnchor="middle" fontSize={7.5} fontWeight={700} fill="#7dd3fc">
+                          {p.label}
+                        </text>
+                      </>
+                    )}
+                  </g>
+                );
+              })}
+              {tools?.chartPattern &&
+                tools.chartPattern.confidence >= 65 &&
+                (() => {
+                  const lastSw = visibleSwingWave[visibleSwingWave.length - 1];
+                  const hitsWaypoint = (cy: number) =>
+                    (Math.abs(lastSw.x - step1Point[0]) < 96 &&
+                      Math.abs(cy - step1Point[1]) < 36) ||
+                    (Math.abs(lastSw.x - step2Point[0]) < 96 &&
+                      Math.abs(cy - step2Point[1]) < 36);
+                  const belowY = lastSw.y + 8;
+                  const aboveY = lastSw.y - 34;
+                  const badgeY = !hitsWaypoint(belowY + 7)
+                    ? belowY
+                    : !hitsWaypoint(aboveY + 7) &&
+                        aboveY > 18 &&
+                        (slY === null || Math.abs(aboveY - Number(slY)) > 20)
+                      ? aboveY
+                      : null;
+                  if (badgeY === null) return null;
+                  return (
+                    <g>
+                      <rect
+                        x={lastSw.x - 54}
+                        y={badgeY}
+                        width={108}
+                        height={14}
+                        rx={3}
+                        fill="#0b0f17"
+                        fillOpacity={0.9}
+                        stroke="#38bdf8"
+                        strokeWidth={0.75}
+                      />
+                      <text
+                        x={lastSw.x}
+                        y={badgeY + 10}
+                        textAnchor="middle"
+                        fontSize={8}
+                        fontWeight={700}
+                        fill="#7dd3fc"
+                      >
+                        {tools.chartPattern.name}
+                      </text>
+                    </g>
+                  );
+                })()}
             </g>
           )}
 
@@ -1883,8 +2082,8 @@ export const AiPredictionOverlay = memo(function AiPredictionOverlay({
             />
           )}
 
-          {/* Dedicated Amber Retest Zone Band (label merged cleanly on Step 1 node to prevent text collision) */}
-          {hasRetestZoneCoords && overlay.entryZone && (
+          {/* Dedicated Amber Retest Zone Band (only on support/resistance retest playbooks) */}
+          {!isBreakFirst && !isDirectContinuation && hasRetestZoneCoords && overlay.entryZone && (
             <g>
               {(() => {
                 const rzY = Math.min(Number(retestZoneTopY), Number(retestZoneBotY));
@@ -1977,27 +2176,63 @@ export const AiPredictionOverlay = memo(function AiPredictionOverlay({
         {/* ─── STEP 3: Smooth Curved Scenario Path + Invalidation Branch ─── */}
         {stage3Path > 0 && totalPathLen > 0 && (
           <g>
-            {/* Subtle Dashed Invalidation Branch toward Stop-Loss */}
+            {/* Dotted historical bridge connecting verified Step-1 candle to current bar */}
+            {historicalBridgeD && (
+              <path
+                d={historicalBridgeD}
+                fill="none"
+                stroke="#10b981"
+                strokeWidth={1.8}
+                strokeDasharray="3 3"
+                strokeOpacity={0.85}
+                strokeLinecap="round"
+              />
+            )}
+
+            {/* High-Contrast Dashed Invalidation Branch toward Stop-Loss */}
             {invalidationBranchD && stage3Path >= 0.45 && (
-              <g opacity={Math.min(0.75, (stage3Path - 0.45) * 2)}>
+              <g opacity={Math.min(0.92, (stage3Path - 0.45) * 2.2)}>
                 <path
                   d={invalidationBranchD}
                   fill="none"
-                  stroke="#f43f5e"
-                  strokeWidth={1.6}
-                  strokeDasharray="4 4"
+                  stroke="#fb7185"
+                  strokeWidth={1.9}
+                  strokeDasharray="5 4"
                   strokeLinecap="round"
                 />
                 {slY !== null && (
-                  <text
-                    x={invalX + 4}
-                    y={Number(slY) + (isLong ? 11 : -5)}
-                    fontSize={8.5}
-                    fontWeight={700}
-                    fill="#fb7185"
-                  >
-                    Invalidation
-                  </text>
+                  <>
+                    <circle
+                      cx={invalEndX}
+                      cy={Number(slY)}
+                      r={3.8}
+                      fill="#0b0f17"
+                      stroke="#fb7185"
+                      strokeWidth={1.8}
+                    />
+                    <rect
+                      x={invalEndX + 6}
+                      y={Number(slY) + (isLong ? 4 : -17)}
+                      width={58}
+                      height={14}
+                      rx={3}
+                      fill="#0b0f17"
+                      fillOpacity={0.9}
+                      stroke="#f43f5e"
+                      strokeOpacity={0.75}
+                      strokeWidth={0.8}
+                    />
+                    <text
+                      x={invalEndX + 35}
+                      y={Number(slY) + (isLong ? 14 : -7)}
+                      textAnchor="middle"
+                      fontSize={8.5}
+                      fontWeight={700}
+                      fill="#fda4af"
+                    >
+                      Invalidation
+                    </text>
+                  </>
                 )}
               </g>
             )}
@@ -2129,11 +2364,19 @@ export const AiPredictionOverlay = memo(function AiPredictionOverlay({
               strokeWidth={1.5}
             />
 
-            {/* Numbered Entry Confirmation Waypoint 1 (Merged dynamic-width pill, zero overlap) */}
-            {stage3Path >= 0.22 &&
+            {/* Numbered Entry Confirmation Waypoint 1 (green ✓ on historical candle, amber in future) */}
+            {(!isDirectContinuation || hasHistoricalStep1) &&
+              (hasHistoricalStep1 || stage3Path >= 0.22) &&
               (() => {
-                const text1 =
-                  !isBreakFirst && hasRetestZoneCoords && overlay.entryZone
+                const text1 = hasHistoricalStep1
+                  ? `${step1Label} ✓ $${fmtPrice(
+                      typeof preStep?.price === "number"
+                        ? preStep.price
+                        : isBreakFirst
+                          ? entryConfirm.confirmationPrice
+                          : entryConfirm.retestLevel
+                    )}`
+                  : !isBreakFirst && hasRetestZoneCoords && overlay.entryZone
                     ? `1. Retest $${fmtPrice(overlay.entryZone.low)}–$${fmtPrice(overlay.entryZone.high)}`
                     : `${step1Label} $${fmtPrice(
                         isBreakFirst
@@ -2143,16 +2386,23 @@ export const AiPredictionOverlay = memo(function AiPredictionOverlay({
                 const w1 = Math.max(76, Math.round(text1.length * 5.2 + 14));
                 const boxX1 = Math.max(
                   8,
-                  Math.min(labelColX - w1 - 6, step1Point[0] - w1 / 2)
+                  Math.min(
+                    labelColX - w1 - 6,
+                    isBreakFirst ? step1Point[0] - w1 - 8 : step1Point[0] - w1 / 2
+                  )
                 );
-                const boxY1 = step1Point[1] + (isLong ? 11 : -26);
+                const boxY1 = isBreakFirst
+                  ? step1Point[1] + (isLong ? -25 : 11)
+                  : step1Point[1] + (isLong ? 11 : -26);
+                const nodeFill = hasHistoricalStep1 ? "#10b981" : "#f59e0b";
+                const textFill = hasHistoricalStep1 ? "#6ee7b7" : "#fbbf24";
                 return (
                   <g>
                     <circle
                       cx={step1Point[0]}
                       cy={step1Point[1]}
                       r={6.5}
-                      fill="#f59e0b"
+                      fill={nodeFill}
                       stroke="#0b0f17"
                       strokeWidth={1.6}
                     />
@@ -2174,7 +2424,7 @@ export const AiPredictionOverlay = memo(function AiPredictionOverlay({
                       rx={3}
                       fill="#0b0f17"
                       fillOpacity={0.92}
-                      stroke="#f59e0b"
+                      stroke={nodeFill}
                       strokeWidth={0.85}
                     />
                     <text
@@ -2183,7 +2433,7 @@ export const AiPredictionOverlay = memo(function AiPredictionOverlay({
                       textAnchor="middle"
                       fontSize={8.5}
                       fontWeight={800}
-                      fill="#fbbf24"
+                      fill={textFill}
                     >
                       {text1}
                     </text>
@@ -2202,7 +2452,9 @@ export const AiPredictionOverlay = memo(function AiPredictionOverlay({
                   8,
                   Math.min(labelColX - w2 - 6, step2Point[0] - w2 / 2)
                 );
-                const boxY2 = step2Point[1] + (isLong ? -25 : 11);
+                const boxY2 = isBreakFirst
+                  ? step2Point[1] + (isLong ? 11 : -25)
+                  : step2Point[1] + (isLong ? -25 : 11);
                 return (
                   <g>
                     <circle

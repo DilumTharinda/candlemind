@@ -83,10 +83,11 @@ Following Phase 9.5 hardening, all large monolithic files were decomposed into s
 - **`services/ai/screener/`** (`universes.ts`, `scanner.ts`, `whyNot.ts`) — re-exported by `services/ai/screener.ts`.
 - **`services/exchange/marketData/`** (`catalogs.ts`, `cryptoAdapters.ts`, `yahooAdapter.ts`, `candlesService.ts`) — re-exported by `services/exchange/marketData.ts`.
 - **`services/signals/`** (`types.ts`, `scoring.ts`, `mtfAlignment.ts`, `index.ts`) and **`services/news/`** (`classifier.ts`, `fetchers.ts`, `repository.ts`, `index.ts`).
+- **`services/notifications/`** (`dispatcher.ts`) — per-event in-app alert + Resend email notification dispatcher gated by user notification preferences.
 - **`routes/auth/`** (`helpers.ts`, `credentials.ts`, `oauth.ts`, `twoFactor.ts`) mounted by `routes/auth.ts`.
 
 ### Frontend (`frontend/src/`)
 - **`features/ai-prediction/`** — isolated AI prediction domain (`entryConfirmationEvaluator.ts`, `overlay/{helpers.ts,AiPredictionOverlay.tsx}`, `panel/{panelHelpers.ts,PredictionIcons.tsx,PredictionPanel.tsx}`).
 - **`lib/api/`** — split domain API modules (`auth`, `preferences`, `market`, `news`, `predictions`, `screener`, `trackRecord`, `index.ts`).
-- **`pages/{chart,settings,screener,news,dashboard,track-record}/`** — page-scoped folders with lazy-loaded heavy modals/drawers (`ChartSettingsModal`, `DrawingSettingsModal`, `SymbolSearchModal`, `PredictionPanel`, `SignalsDrawer`, `LiquidationHeatmapCanvas`, `SecurityTab` isolating `qrcode.react`) and lazy-loaded public routes (`HomePage`, `LoginPage`, `SignupPage`).
+- **`pages/{chart,settings,screener,news,dashboard,track-record}/`** — page-scoped folders including **`pages/track-record/`** (`TrackRecordPage`, `RealMoneyPerformanceHero`, `AnalysisTrackCard`, `AnalysisDetailSubPage`, `TradeJournalModal`, `NotificationPrefsDrawer`) and **`pages/chart/TrackDrawingSetupModal.tsx`**, with lazy-loaded heavy modals/drawers (`ChartSettingsModal`, `DrawingSettingsModal`, `SymbolSearchModal`, `PredictionPanel`, `SignalsDrawer`, `LiquidationHeatmapCanvas`, `SecurityTab` isolating `qrcode.react`) and lazy-loaded public routes (`HomePage`, `LoginPage`, `SignupPage`).
 - **Rendering Performance:** Heavy chart subtrees (`TradingChart`, `DrawingOverlay`, `AiPredictionOverlay`, `ChartDrawingToolbar`, `PredictionPanel`, `SignalsDrawer`) are wrapped in `React.memo`, while `TradingChart` drives synchronous `renderTick` updates on pan, zoom, and vertical price-scale drags for crisp 60fps overlay alignment.

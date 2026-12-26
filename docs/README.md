@@ -49,7 +49,7 @@ Full requirements are in [`SRS.md`](./SRS.md) (IEEE 830 format) — treat that a
 
 ## Project status
 
-**Sprint 1 (Prototype Web Delivery) — Phases 0 through 9.5 are complete** and deployed on Cloudflare Workers + Static Assets + Supabase (auth, Google Sign-In, TOTP/Email OTP 2FA, Dark/Light UI design system, Cloudflare/multi-exchange data parity, security & rate-limit hardening, user preferences & Storage Management, customizable live Dashboard, TradingView-grade charting with 30 indicators / 30 drawing tools / 20 chart types, crisp Light Mode vectors & 60fps overlay sync, seasonal ambient animations, AI Prediction Engine v2 with 30-indicator scoring + SMC Supply/Demand + Real-Market Confirmation v2 + smart auto-fit zoom, Screener v2 with full parity, persistent chat threads, Track Record & Backtest Lab, Cron outcome evaluator, alerts, full Backend/Frontend modular architecture refactor with lazy-loading & `React.memo`, and mobile UI polish across all pages).
+**Sprint 1 (Prototype Web Delivery) — Phases 0 through 9.5 are complete** and deployed on Cloudflare Workers + Static Assets + Supabase (auth, Google Sign-In, TOTP/Email OTP 2FA, Dark/Light UI design system, Cloudflare/multi-exchange data parity, security & rate-limit hardening, user preferences & Storage Management, customizable live Dashboard, TradingView-grade charting with 30 indicators / 30 drawing tools / 20 chart types, crisp Light Mode vectors & 60fps overlay sync, seasonal ambient animations, AI Prediction Engine v2 with 30-indicator scoring + SMC Supply/Demand + dynamic multi-playbook Confirmation v2 + market-situation-aware historical Step-1 lookback + calibrated confidence & depth-weighted order-flow conflict guards + smart auto-fit zoom, Screener v2 with full parity, persistent chat threads, **Track Record v2** with AI + Drawing Mode tracking, real-money PnL journal, dedicated Analysis Detail sub-page & per-event in-app/email notification matrix, Cron outcome evaluator, alerts, full Backend/Frontend modular architecture refactor with lazy-loading & `React.memo`, 3D brand logo & polished loading states, and mobile UI polish across all pages).
 
 **Next up (Sprint 2):** **Phases 10–13** (Exchange Linking & Open-Trade Monitoring, AI Mode & Automation Permissions, Trading Education / Learn Section, and Launch Readiness — see `DEVELOPMENT_ROADMAP.md`).
 
@@ -65,7 +65,7 @@ candlemind/
 │       └── services/
 │           ├── ai/{prediction,outcome,screener}/
 │           ├── exchange/marketData/
-│           └── {indicators,smc,patterns,fibonacci,signals,news,supporting,alerts,users,auth,market}/
+│           └── {indicators,smc,patterns,fibonacci,signals,news,supporting,alerts,notifications,users,auth,market}/
 └── frontend/               (React via Vite on Cloudflare Pages)
     └── src/
         ├── features/ai-prediction/   (entryConfirmationEvaluator, overlay/, panel/)

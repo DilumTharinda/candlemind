@@ -1,4 +1,5 @@
 import {
+  bigint,
   boolean,
   index,
   integer,
@@ -22,6 +23,8 @@ export const users = pgTable("users", {
   two_factor_enabled: boolean("two_factor_enabled").notNull().default(false),
   two_factor_method: text("two_factor_method"),
   two_factor_secret: text("two_factor_secret"),
+  mfa_methods: text("mfa_methods").array().notNull().default([]),
+  mfa_preferred_method: text("mfa_preferred_method").notNull().default("auto"),
   preferred_ai_model: text("preferred_ai_model")
     .notNull()
     .default("gemini-3.5-flash-lite"),
@@ -55,13 +58,51 @@ export const email_otp_codes = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     code_hash: text("code_hash").notNull(),
-    purpose: text("purpose").notNull(), // "2fa_setup" | "2fa_login" | "2fa_disable"
+    purpose: text("purpose").notNull(), // "2fa_setup" | "2fa_login" | "2fa_disable" | "password_reset" | "password_set"
+    attempts: integer("attempts").notNull().default(0),
     expires_at: timestamp("expires_at", { withTimezone: true }).notNull(),
     created_at: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
   },
   (table) => [index("email_otp_codes_user_id_idx").on(table.user_id)]
+);
+
+export const user_passkeys = pgTable(
+  "user_passkeys",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    user_id: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    credential_id: text("credential_id").notNull().unique(),
+    public_key: text("public_key").notNull(),
+    algorithm: integer("algorithm").notNull().default(-7),
+    counter: bigint("counter", { mode: "number" }).notNull().default(0),
+    transports: text("transports").array().notNull().default([]),
+    device_name: text("device_name").notNull().default("Passkey"),
+    backed_up: boolean("backed_up").notNull().default(false),
+    last_used_at: timestamp("last_used_at", { withTimezone: true }),
+    created_at: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [index("user_passkeys_user_id_idx").on(table.user_id)]
+);
+
+export const mfa_challenges = pgTable(
+  "mfa_challenges",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    user_id: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
+    challenge: text("challenge").notNull().unique(),
+    purpose: text("purpose").notNull(), // "passkey_register" | "passkey_login"
+    expires_at: timestamp("expires_at", { withTimezone: true }).notNull(),
+    created_at: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [index("mfa_challenges_user_id_idx").on(table.user_id)]
 );
 
 export const watchlists = pgTable(

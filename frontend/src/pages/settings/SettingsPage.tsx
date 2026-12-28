@@ -8,13 +8,18 @@ import {
   ApiError,
   DASHBOARD_SECTION_KEYS,
   DEFAULT_AI_MODELS,
+  DEFAULT_NOTIFICATION_MATRIX,
   fetchUserPreferences,
   normalizeDashboardSectionOrder,
+  NOTIFICATION_EVENT_KEYS,
   readLocalDashboardConfig,
   saveUserPreferences,
+  sendTestNotificationEmail,
   triggerOldNewsCleanup,
   writeLocalDashboardConfig,
   type DashboardHeroCategory,
+  type NotificationEventKey,
+  type NotificationMatrixDto,
   type StorageStatsDto,
   type UserPreferencesDto,
 } from "../../lib/api";
@@ -50,19 +55,39 @@ const SecurityTab = lazy(() =>
 export function SettingsPage() {
   const { user, accessToken, setUserProfile } = useAuth();
   const { theme, setTheme } = useTheme();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const initialSectionParam = searchParams.get("section") as SettingsSectionId | null;
   const [activeSection, setActiveSection] = useState<SettingsSectionId>(
     initialSectionParam &&
       SETTINGS_SECTIONS.some((s) => s.id === initialSectionParam)
       ? initialSectionParam
-      : "ai"
+      : "security"
   );
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [timezoneMenuOpen, setTimezoneMenuOpen] = useState(false);
   const mobileMenuRef = useRef<HTMLDivElement | null>(null);
   const timezoneMenuRef = useRef<HTMLDivElement | null>(null);
+
+  // Sync deep-link ?section=<id> (e.g. clicking Settings gear from Notification Center while already on /settings)
+  useEffect(() => {
+    const param = searchParams.get("section") as SettingsSectionId | null;
+    if (param && SETTINGS_SECTIONS.some((s) => s.id === param)) {
+      setActiveSection(param);
+    }
+  }, [searchParams]);
+
+  const selectSection = useCallback(
+    (id: SettingsSectionId) => {
+      setActiveSection(id);
+      setStatusMessage(null);
+      setError(null);
+      setMobileMenuOpen(false);
+      setTimezoneMenuOpen(false);
+      setSearchParams({ section: id }, { replace: true });
+    },
+    [setSearchParams]
+  );
 
   useEffect(() => {
     function handleOutsideClick(e: MouseEvent) {
@@ -100,6 +125,7 @@ export function SettingsPage() {
     SETTINGS_SECTIONS.find((s) => s.id === activeSection) ?? SETTINGS_SECTIONS[0];
   const [prefsLoading, setPrefsLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [sendingTestEmail, setSendingTestEmail] = useState(false);
   const [cleaningNews, setCleaningNews] = useState(false);
   const [clearingCache, setClearingCache] = useState(false);
 
@@ -151,9 +177,12 @@ export function SettingsPage() {
     }, 8000);
   }, []);
 
-  // Feedback banners
+  // Feedback banners & dirty-state tracking
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [savedPrefsSnapshot, setSavedPrefsSnapshot] = useState<string | null>(
+    null
+  );
 
   const availableModels =
     user?.available_models && user.available_models.length > 0
@@ -162,6 +191,14 @@ export function SettingsPage() {
   const selectedModelName =
     availableModels.find((m) => m.id === prefs.preferred_ai_model)?.name ??
     prefs.preferred_ai_model;
+  const activeMfaCount = user?.mfa_methods?.length
+    ? user.mfa_methods.length
+    : user?.two_factor_enabled
+      ? 1
+      : 0;
+  const hasUnsavedChanges =
+    savedPrefsSnapshot !== null &&
+    JSON.stringify(prefs) !== savedPrefsSnapshot;
 
   const loadPreferences = useCallback(async () => {
     if (!accessToken) {
@@ -177,7 +214,9 @@ export function SettingsPage() {
       const effectiveDash = serverDash
         ? { ...localDash, ...serverDash }
         : localDash;
-      setPrefs({ ...res.preferences, dashboard_config: effectiveDash });
+      const merged = { ...res.preferences, dashboard_config: effectiveDash };
+      setPrefs(merged);
+      setSavedPrefsSnapshot(JSON.stringify(merged));
       setStorage(res.storage);
     } catch {
       // keep local defaults
@@ -216,6 +255,7 @@ export function SettingsPage() {
           }
         : res.preferences;
       setPrefs(nextPrefs);
+      setSavedPrefsSnapshot(JSON.stringify(nextPrefs));
       writeLocalDashboardConfig(nextPrefs.dashboard_config);
       setStorage(res.storage);
       if (user) {
@@ -336,10 +376,10 @@ export function SettingsPage() {
           </div>
         )}
 
-        {/* Unified Workspace Settings Shell */}
-        <div className="flex flex-1 flex-col overflow-hidden rounded-2xl border border-subtle bg-surface/95 shadow-[0_1px_3px_rgba(15,23,42,0.05)] dark:shadow-none">
+        {/* Unified Workspace Settings Shell (no overflow-hidden so dropdowns never clip) */}
+        <div className="flex flex-1 flex-col rounded-2xl border border-subtle bg-surface/95 shadow-[0_1px_3px_rgba(15,23,42,0.05)] dark:shadow-none">
           {/* Top Header Bar */}
-          <header className="border-b border-subtle bg-surface px-4 py-4 sm:px-6">
+          <header className="rounded-t-2xl border-b border-subtle bg-surface px-4 py-4 sm:px-6">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="min-w-0">
                 <h1 className="text-lg font-bold tracking-tight text-ink sm:text-xl">
@@ -350,13 +390,17 @@ export function SettingsPage() {
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                <span className="inline-flex max-w-full items-center truncate rounded-full border border-subtle bg-surface-muted/60 px-3 py-1 font-medium text-ink-secondary">
-                  <span className="truncate">
-                    News Retention:{" "}
-                    <span className="font-mono font-semibold text-ink">
-                      {prefs.news_retention_days}d
-                    </span>
-                  </span>
+                <span
+                  className={`inline-flex max-w-full items-center gap-1.5 rounded-full border px-3 py-1 font-semibold ${
+                    activeMfaCount > 0
+                      ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                      : "border-amber-500/35 bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                  }`}
+                >
+                  MFA:{" "}
+                  {activeMfaCount > 0
+                    ? `${activeMfaCount} Active`
+                    : "Off"}
                 </span>
                 <span className="inline-flex max-w-full items-center truncate rounded-full border border-subtle bg-surface-muted/60 px-3 py-1 font-medium text-ink-secondary">
                   <span className="truncate">
@@ -368,7 +412,7 @@ export function SettingsPage() {
                 </span>
                 <span
                   className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-semibold ${
-                    saving
+                    saving || hasUnsavedChanges
                       ? "border-amber-500/35 bg-amber-500/10 text-amber-600 dark:text-amber-400"
                       : "border-emerald-500/35 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
                   }`}
@@ -377,10 +421,16 @@ export function SettingsPage() {
                     className={`h-1.5 w-1.5 rounded-full ${
                       saving
                         ? "animate-pulse bg-amber-500"
-                        : "bg-emerald-500 dark:bg-emerald-400"
+                        : hasUnsavedChanges
+                          ? "bg-amber-500"
+                          : "bg-emerald-500 dark:bg-emerald-400"
                     }`}
                   />
-                  {saving ? "Saving..." : "Saved"}
+                  {saving
+                    ? "Saving..."
+                    : hasUnsavedChanges
+                      ? "Unsaved changes"
+                      : "Saved"}
                 </span>
               </div>
             </div>
@@ -444,10 +494,7 @@ export function SettingsPage() {
                       type="button"
                       role="option"
                       aria-selected={active}
-                      onClick={() => {
-                        setActiveSection(sec.id);
-                        setMobileMenuOpen(false);
-                      }}
+                      onClick={() => selectSection(sec.id)}
                       className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left transition ${
                         active
                           ? "bg-gradient-to-r from-amber-500/15 to-transparent text-brand-text ring-1 ring-amber-500/35"
@@ -478,7 +525,7 @@ export function SettingsPage() {
           {/* Seamless 2-Column Layout: Left Sidebar Rail + Fluid Right Panel */}
           <div className="grid flex-1 grid-cols-1 lg:grid-cols-[252px_minmax(0,1fr)]">
             {/* Desktop Left Rail */}
-            <aside className="hidden border-r border-subtle bg-rail/40 lg:block">
+            <aside className="hidden rounded-bl-2xl border-r border-subtle bg-rail/40 lg:block">
               <nav className="sticky top-16 space-y-1 p-3">
                 {SETTINGS_SECTIONS.map((sec) => {
                   const active = activeSection === sec.id;
@@ -486,7 +533,7 @@ export function SettingsPage() {
                     <button
                       key={sec.id}
                       type="button"
-                      onClick={() => setActiveSection(sec.id)}
+                      onClick={() => selectSection(sec.id)}
                       className={`group flex w-full items-start gap-3 rounded-xl border-l-2 px-3 py-2.5 text-left transition ${
                         active
                           ? "border-amber-400 bg-gradient-to-r from-amber-500/15 via-amber-500/[0.06] to-transparent text-brand-text"
@@ -521,7 +568,7 @@ export function SettingsPage() {
             </aside>
 
             {/* Right Main Settings Content */}
-            <div className="flex min-w-0 flex-1 flex-col bg-surface p-4 sm:p-6 lg:p-7">
+            <div className="flex min-w-0 flex-1 flex-col rounded-b-2xl bg-surface p-4 sm:p-6 lg:rounded-bl-none lg:p-7">
               {prefsLoading ? (
                 <div className="space-y-3">
                   <div className="screener-shimmer h-5 w-48 rounded" />
@@ -530,17 +577,18 @@ export function SettingsPage() {
                 </div>
               ) : (
                 <>
-                {/* 1. STORAGE MANAGEMENT */}
+                {/* 7. STORAGE & DATA */}
                 {activeSection === "data" && (
-                  <section className="space-y-5 rounded-2xl border border-subtle bg-surface p-4 sm:p-6">
+                  <section className="flex flex-1 flex-col justify-between gap-6">
+                    <div className="space-y-5">
                     <div>
-                      <h2 className="text-base font-bold text-ink">
-                        Storage Management
+                      <h2 className="text-base font-bold text-ink sm:text-lg">
+                        Storage &amp; Data
                       </h2>
                       <p className="mt-1 text-xs text-ink-secondary">
                         Automatically remove unused old news archive, stale
                         candle cache, and expired verification/session records.
-                        Active predictions and Track Record data are never
+                        Active predictions and Watcher data are never
                         affected.
                       </p>
                     </div>
@@ -608,7 +656,7 @@ export function SettingsPage() {
                         <span className="font-semibold text-ink">
                           Protected Data (Never Deleted):
                         </span>{" "}
-                        AI predictions, Track Record outcomes, confidence
+                        Vector Engine predictions, Watcher outcomes, confidence
                         calibration history, AI chat threads, starred
                         watchlists, and active price alerts are always
                         preserved.
@@ -686,6 +734,7 @@ export function SettingsPage() {
                         ))}
                       </div>
                     </div>
+                    </div>
 
                     {/* Action Row */}
                     <div className="flex flex-col gap-2.5 border-t border-subtle pt-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
@@ -711,32 +760,43 @@ export function SettingsPage() {
                             : "Clear Browser Chart Cache"}
                         </button>
                       </div>
-                      <button
-                        type="button"
-                        disabled={saving}
-                        onClick={() =>
-                          void handleSavePreferences(
-                            {
-                              news_retention_days: prefs.news_retention_days,
-                              candles_retention_days:
-                                prefs.candles_retention_days,
-                            },
-                            `Retention saved (News: ${prefs.news_retention_days} days · Candles: ${prefs.candles_retention_days === 0 ? "Never" : `${prefs.candles_retention_days} days`}).`
-                          )
-                        }
-                        className="w-full rounded-lg bg-brand px-4 py-2 text-xs font-bold text-brand-fg shadow-sm transition hover:bg-brand-hover disabled:opacity-60 sm:w-auto"
-                      >
-                        {saving ? "Saving..." : "Save Storage Settings"}
-                      </button>
+                      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center">
+                        <button
+                          type="button"
+                          disabled={saving || !hasUnsavedChanges}
+                          onClick={() => void loadPreferences()}
+                          className="w-full rounded-lg border border-subtle bg-surface-muted/40 px-4 py-2 text-xs font-semibold text-ink-secondary transition hover:border-brand/40 hover:text-ink disabled:opacity-50 sm:w-auto"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() =>
+                            void handleSavePreferences(
+                              {
+                                news_retention_days: prefs.news_retention_days,
+                                candles_retention_days:
+                                  prefs.candles_retention_days,
+                              },
+                              `Retention saved (News: ${prefs.news_retention_days} days · Candles: ${prefs.candles_retention_days === 0 ? "Never" : `${prefs.candles_retention_days} days`}).`
+                            )
+                          }
+                          className="cm-gold-btn w-full rounded-lg px-5 py-2 text-xs font-bold disabled:opacity-60 sm:w-auto"
+                        >
+                          {saving ? "Saving..." : "Save Storage Settings"}
+                        </button>
+                      </div>
                     </div>
                   </section>
                 )}
 
-                {/* 1B. DASHBOARD LAYOUT */}
+                {/* 6. DASHBOARD LAYOUT */}
                 {activeSection === "dashboard" && (
-                  <section className="space-y-5 rounded-2xl border border-subtle bg-surface p-4 sm:p-6">
+                  <section className="flex flex-1 flex-col justify-between gap-6">
+                    <div className="space-y-5">
                     <div>
-                      <h2 className="text-base font-bold text-ink">
+                      <h2 className="text-base font-bold text-ink sm:text-lg">
                         Dashboard Layout &amp; Widgets
                       </h2>
                       <p className="mt-1 text-xs text-ink-secondary">
@@ -1047,8 +1107,17 @@ export function SettingsPage() {
                         }
                       />
                     </div>
+                    </div>
 
-                    <div className="flex justify-end border-t border-subtle pt-4">
+                    <div className="flex flex-col-reverse gap-2.5 border-t border-subtle pt-5 sm:flex-row sm:items-center sm:justify-end">
+                      <button
+                        type="button"
+                        disabled={saving || !hasUnsavedChanges}
+                        onClick={() => void loadPreferences()}
+                        className="w-full rounded-lg border border-subtle bg-surface-muted/40 px-4 py-2 text-xs font-semibold text-ink-secondary transition hover:border-brand/40 hover:text-ink disabled:opacity-50 sm:w-auto"
+                      >
+                        Cancel
+                      </button>
                       <button
                         type="button"
                         disabled={saving}
@@ -1058,7 +1127,7 @@ export function SettingsPage() {
                             "Dashboard layout preferences saved."
                           )
                         }
-                        className="w-full rounded-lg bg-brand px-4 py-2 text-xs font-bold text-brand-fg shadow-sm transition hover:bg-brand-hover disabled:opacity-60 sm:w-auto"
+                        className="cm-gold-btn w-full rounded-lg px-5 py-2 text-xs font-bold disabled:opacity-60 sm:w-auto"
                       >
                         {saving ? "Saving..." : "Save Dashboard Layout"}
                       </button>
@@ -1075,8 +1144,9 @@ export function SettingsPage() {
                         AI &amp; Market Analysis Defaults
                       </h2>
                       <p className="mt-1 text-xs text-ink-secondary">
-                        Choose your default Gemini model, risk:reward threshold,
-                        market category, and crypto exchange.
+                        Choose your default Gemini model, market category,
+                        crypto exchange, and analysis timeframe. (Minimum
+                        Risk/Reward lives under Risk Management.)
                       </p>
                     </div>
 
@@ -1138,73 +1208,37 @@ export function SettingsPage() {
                       </div>
                     </div>
 
-                    {/* Min R:R & Timeframe */}
-                    <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-                      <div>
-                        <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
-                          Minimum Risk / Reward
-                        </p>
-                        <div className="mt-2.5 grid grid-cols-4 gap-2 sm:flex sm:flex-wrap">
-                          {RR_DEFAULTS.map((rr) => {
-                            const active = prefs.default_min_rr === rr;
-                            return (
-                              <button
-                                key={rr}
-                                type="button"
-                                onClick={() =>
-                                  setPrefs((p) => ({ ...p, default_min_rr: rr }))
-                                }
-                                className={`inline-flex items-center justify-center gap-1.5 rounded-full border px-3 py-1.5 font-mono text-xs font-semibold transition ${
-                                  active
-                                    ? "border-amber-500/70 bg-amber-500/[0.14] text-brand-text shadow-[0_0_0_1px_rgba(245,158,11,0.18)]"
-                                    : "border-subtle bg-surface-muted/30 text-ink-secondary hover:border-brand/40 hover:text-ink"
-                                }`}
-                              >
-                                <span
-                                  className={`h-2.5 w-2.5 rounded-full border ${
-                                    active
-                                      ? "border-amber-400 bg-amber-400/30 ring-1 ring-inset ring-amber-400"
-                                      : "border-ink-muted/60"
-                                  }`}
-                                />
-                                <span>{rr}:1</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      <div>
-                        <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
-                          Default Timeframe
-                        </p>
-                        <div className="mt-2.5 grid grid-cols-4 gap-2 sm:flex sm:flex-wrap">
-                          {TIMEFRAME_DEFAULTS.map((tf) => {
-                            const active = prefs.default_timeframe === tf;
-                            return (
-                              <button
-                                key={tf}
-                                type="button"
-                                onClick={() =>
-                                  setPrefs((p) => ({
-                                    ...p,
-                                    default_timeframe: tf,
-                                  }))
-                                }
-                                className={`inline-flex items-center justify-center gap-1.5 rounded-full border px-3 py-1.5 font-mono text-xs font-semibold transition ${
-                                  active
-                                    ? "border-amber-500/70 bg-amber-500/[0.14] text-brand-text shadow-[0_0_0_1px_rgba(245,158,11,0.18)]"
-                                    : "border-subtle bg-surface-muted/30 text-ink-secondary hover:border-brand/40 hover:text-ink"
-                                }`}
-                              >
-                                {active && (
-                                  <span className="h-2 w-2 rounded-full bg-amber-400" />
-                                )}
-                                <span>{tf}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
+                    {/* Default Timeframe */}
+                    <div>
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+                        Default Timeframe
+                      </p>
+                      <div className="mt-2.5 grid grid-cols-5 gap-2 sm:flex sm:flex-wrap">
+                        {TIMEFRAME_DEFAULTS.map((tf) => {
+                          const active = prefs.default_timeframe === tf;
+                          return (
+                            <button
+                              key={tf}
+                              type="button"
+                              onClick={() =>
+                                setPrefs((p) => ({
+                                  ...p,
+                                  default_timeframe: tf,
+                                }))
+                              }
+                              className={`inline-flex items-center justify-center gap-1.5 rounded-full border px-3 py-1.5 font-mono text-xs font-semibold transition ${
+                                active
+                                  ? "border-amber-500/70 bg-amber-500/[0.14] text-brand-text shadow-[0_0_0_1px_rgba(245,158,11,0.18)]"
+                                  : "border-subtle bg-surface-muted/30 text-ink-secondary hover:border-brand/40 hover:text-ink"
+                              }`}
+                            >
+                              {active && (
+                                <span className="h-2 w-2 rounded-full bg-amber-400" />
+                              )}
+                              <span>{tf}</span>
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
 
@@ -1275,9 +1309,9 @@ export function SettingsPage() {
                     <div className="flex flex-col-reverse gap-2.5 border-t border-subtle pt-5 sm:flex-row sm:items-center sm:justify-end">
                       <button
                         type="button"
-                        disabled={saving}
+                        disabled={saving || !hasUnsavedChanges}
                         onClick={() => void loadPreferences()}
-                        className="w-full rounded-lg border border-subtle bg-surface-muted/40 px-4 py-2 text-xs font-semibold text-ink-secondary transition hover:border-brand/40 hover:text-ink disabled:opacity-60 sm:w-auto"
+                        className="w-full rounded-lg border border-subtle bg-surface-muted/40 px-4 py-2 text-xs font-semibold text-ink-secondary transition hover:border-brand/40 hover:text-ink disabled:opacity-50 sm:w-auto"
                       >
                         Cancel
                       </button>
@@ -1288,12 +1322,11 @@ export function SettingsPage() {
                           void handleSavePreferences(
                             {
                               preferred_ai_model: prefs.preferred_ai_model,
-                              default_min_rr: prefs.default_min_rr,
                               default_market: prefs.default_market,
                               default_exchange: prefs.default_exchange,
                               default_timeframe: prefs.default_timeframe,
                             },
-                            `AI & analysis defaults saved (${selectedModelName} · ${prefs.default_min_rr}:1 · ${prefs.default_timeframe}).`
+                            `AI & analysis defaults saved (${selectedModelName} · ${prefs.default_timeframe}).`
                           )
                         }
                         className="cm-gold-btn w-full rounded-lg px-5 py-2 text-xs font-bold disabled:opacity-60 sm:w-auto"
@@ -1306,14 +1339,16 @@ export function SettingsPage() {
 
                 {/* 3. RISK MANAGEMENT */}
                 {activeSection === "risk" && (
-                  <section className="space-y-5 rounded-2xl border border-subtle bg-surface p-4 sm:p-6">
+                  <section className="flex flex-1 flex-col justify-between gap-6">
+                    <div className="space-y-6">
                     <div>
-                      <h2 className="text-base font-bold text-ink">
+                      <h2 className="text-base font-bold text-ink sm:text-lg">
                         Position Sizing &amp; Risk Controls
                       </h2>
                       <p className="mt-1 text-xs text-ink-secondary">
-                        Pre-fill your account equity and per-trade risk budget
-                        used by CandleMind&apos;s Position Size Calculator.
+                        Pre-fill your account equity, per-trade risk budget,
+                        daily loss guard, and minimum Risk/Reward threshold used
+                        across CandleMind.
                       </p>
                     </div>
 
@@ -1387,6 +1422,45 @@ export function SettingsPage() {
                       </label>
                     </div>
 
+                    {/* Minimum Risk / Reward Threshold (moved from AI & Analysis) */}
+                    <div>
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+                        Minimum Risk / Reward Threshold
+                      </p>
+                      <p className="mt-0.5 text-xs text-ink-secondary">
+                        Filter out AI trade ideas and screener setups below this
+                        reward-to-risk ratio.
+                      </p>
+                      <div className="mt-2.5 grid grid-cols-4 gap-2 sm:flex sm:flex-wrap">
+                        {RR_DEFAULTS.map((rr) => {
+                          const active = prefs.default_min_rr === rr;
+                          return (
+                            <button
+                              key={rr}
+                              type="button"
+                              onClick={() =>
+                                setPrefs((p) => ({ ...p, default_min_rr: rr }))
+                              }
+                              className={`inline-flex items-center justify-center gap-1.5 rounded-full border px-3 py-1.5 font-mono text-xs font-semibold transition ${
+                                active
+                                  ? "border-amber-500/70 bg-amber-500/[0.14] text-brand-text shadow-[0_0_0_1px_rgba(245,158,11,0.18)]"
+                                  : "border-subtle bg-surface-muted/30 text-ink-secondary hover:border-brand/40 hover:text-ink"
+                              }`}
+                            >
+                              <span
+                                className={`h-2.5 w-2.5 rounded-full border ${
+                                  active
+                                    ? "border-amber-400 bg-amber-400/30 ring-1 ring-inset ring-amber-400"
+                                    : "border-ink-muted/60"
+                                }`}
+                              />
+                              <span>{rr}:1</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
                     {/* Live Risk Preview */}
                     <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
                       <div className="rounded-xl border border-subtle bg-surface-muted/30 p-3 sm:p-3.5">
@@ -1412,8 +1486,17 @@ export function SettingsPage() {
                         </p>
                       </div>
                     </div>
+                    </div>
 
-                    <div className="flex justify-end border-t border-subtle pt-4">
+                    <div className="flex flex-col-reverse gap-2.5 border-t border-subtle pt-5 sm:flex-row sm:items-center sm:justify-end">
+                      <button
+                        type="button"
+                        disabled={saving || !hasUnsavedChanges}
+                        onClick={() => void loadPreferences()}
+                        className="w-full rounded-lg border border-subtle bg-surface-muted/40 px-4 py-2 text-xs font-semibold text-ink-secondary transition hover:border-brand/40 hover:text-ink disabled:opacity-50 sm:w-auto"
+                      >
+                        Cancel
+                      </button>
                       <button
                         type="button"
                         disabled={saving}
@@ -1425,11 +1508,12 @@ export function SettingsPage() {
                                 prefs.risk_per_trade_percent,
                               daily_loss_limit_percent:
                                 prefs.daily_loss_limit_percent,
+                              default_min_rr: prefs.default_min_rr,
                             },
-                            "Risk management defaults saved."
+                            `Risk management defaults saved (${prefs.default_min_rr}:1 min R:R).`
                           )
                         }
-                        className="w-full rounded-lg bg-brand px-4 py-2 text-xs font-bold text-brand-fg shadow-sm transition hover:bg-brand-hover disabled:opacity-60 sm:w-auto"
+                        className="cm-gold-btn w-full rounded-lg px-5 py-2 text-xs font-bold disabled:opacity-60 sm:w-auto"
                       >
                         {saving ? "Saving..." : "Save Risk Defaults"}
                       </button>
@@ -1437,25 +1521,26 @@ export function SettingsPage() {
                   </section>
                 )}
 
-                {/* 4. CHART & DISPLAY */}
+                {/* 5. CHART & APPEARANCE */}
                 {activeSection === "chart" && (
-                  <section className="space-y-5 rounded-2xl border border-subtle bg-surface p-4 sm:p-6">
+                  <section className="flex flex-1 flex-col justify-between gap-6">
+                    <div className="space-y-6">
                     <div>
-                      <h2 className="text-base font-bold text-ink">
-                        Chart &amp; Display Preferences
+                      <h2 className="text-base font-bold text-ink sm:text-lg">
+                        Chart &amp; Appearance
                       </h2>
                       <p className="mt-1 text-xs text-ink-secondary">
-                        Personalize your visual theme, timezone, and AI chart
-                        overlay behavior.
+                        Personalize your workspace theme, ambient holiday
+                        effects, chart timezone, and AI overlay behavior.
                       </p>
                     </div>
 
-                    {/* Theme Selector */}
-                    <div>
-                      <p className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
-                        Color Theme
+                    {/* Sub-section 1: Workspace Appearance */}
+                    <div className="space-y-3">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+                        Workspace Appearance
                       </p>
-                      <div className="mt-2 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+                      <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
                         {(["dark", "light"] as const).map((t) => (
                           <button
                             key={t}
@@ -1466,7 +1551,7 @@ export function SettingsPage() {
                             }}
                             className={`rounded-xl border px-4 py-2 text-center text-xs font-semibold capitalize transition ${
                               theme === t
-                                ? "border-brand bg-brand/15 text-brand-text"
+                                ? "border-amber-500/70 bg-amber-500/[0.14] text-brand-text shadow-[0_0_0_1px_rgba(245,158,11,0.18)]"
                                 : "border-subtle bg-surface-muted/30 text-ink-secondary hover:text-ink"
                             }`}
                           >
@@ -1475,6 +1560,12 @@ export function SettingsPage() {
                         ))}
                       </div>
                     </div>
+
+                    {/* Sub-section 2: Trading Chart Defaults */}
+                    <div className="space-y-4 border-t border-subtle pt-5">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+                        Trading Chart Defaults
+                      </p>
 
                     {/* Timezone Custom Dropdown */}
                     <div ref={timezoneMenuRef} className="relative sm:max-w-xs">
@@ -1559,7 +1650,7 @@ export function SettingsPage() {
                         }
                       />
                       <ToggleRow
-                        title="Show Entry Confirmation Checklist"
+                        title="Show GreenLight Checklist"
                         description="Display the interactive Retest, Confirmation Close, and Volume checklist directly on the chart overlay."
                         checked={prefs.show_entry_checklist}
                         onChange={(v) =>
@@ -1568,38 +1659,24 @@ export function SettingsPage() {
                       />
                     </div>
 
-                    <div className="flex justify-end border-t border-subtle pt-4">
-                      <button
-                        type="button"
-                        disabled={saving}
-                        onClick={() =>
-                          void handleSavePreferences(
-                            {
-                              theme: prefs.theme,
-                              timezone: prefs.timezone,
-                              chart_auto_zoom_ai: prefs.chart_auto_zoom_ai,
-                              show_entry_checklist: prefs.show_entry_checklist,
-                            },
-                            "Chart & display preferences saved."
-                          )
-                        }
-                        className="w-full rounded-lg bg-brand px-4 py-2 text-xs font-bold text-brand-fg shadow-sm transition hover:bg-brand-hover disabled:opacity-60 sm:w-auto"
-                      >
-                        {saving ? "Saving..." : "Save Display Preferences"}
-                      </button>
                     </div>
 
-                    {/* Seasonal & Holiday Ambient Animations */}
+                    {/* Sub-section 3: Seasonal & Holiday Ambient Animations */}
                     <div className="space-y-4 border-t border-subtle pt-5">
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div>
-                          <h3 className="text-sm font-bold text-ink">
-                            Seasonal &amp; Holiday Animations
-                          </h3>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="text-sm font-bold text-ink">
+                              Seasonal &amp; Holiday Animations
+                            </h3>
+                            <span className="rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                              Applies instantly
+                            </span>
+                          </div>
                           <p className="mt-0.5 text-xs text-ink-secondary">
                             Automatically play subtle ambient animations during
                             special dates (such as Christmas snowfall or New
-                            Year sparkles). Changes apply immediately.
+                            Year sparkles).
                           </p>
                         </div>
                         <div className="grid w-full grid-cols-2 rounded-lg border border-subtle bg-surface-muted/60 p-0.5 text-[11px] font-semibold sm:inline-flex sm:w-auto">
@@ -1782,69 +1859,271 @@ export function SettingsPage() {
                         </div>
                       </div>
                     </div>
+                    </div>
+
+                    <div className="flex flex-col-reverse gap-2.5 border-t border-subtle pt-5 sm:flex-row sm:items-center sm:justify-end">
+                      <button
+                        type="button"
+                        disabled={saving || !hasUnsavedChanges}
+                        onClick={() => void loadPreferences()}
+                        className="w-full rounded-lg border border-subtle bg-surface-muted/40 px-4 py-2 text-xs font-semibold text-ink-secondary transition hover:border-brand/40 hover:text-ink disabled:opacity-50 sm:w-auto"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() =>
+                          void handleSavePreferences(
+                            {
+                              theme: prefs.theme,
+                              timezone: prefs.timezone,
+                              chart_auto_zoom_ai: prefs.chart_auto_zoom_ai,
+                              show_entry_checklist: prefs.show_entry_checklist,
+                            },
+                            "Chart & appearance settings saved."
+                          )
+                        }
+                        className="cm-gold-btn w-full rounded-lg px-5 py-2 text-xs font-bold disabled:opacity-60 sm:w-auto"
+                      >
+                        {saving ? "Saving..." : "Save Chart & Appearance Settings"}
+                      </button>
+                    </div>
                   </section>
                 )}
 
-                {/* 5. ALERTS & NOTIFICATIONS */}
+                {/* 4. ALERTS & NOTIFICATIONS */}
                 {activeSection === "alerts" && (
-                  <section className="space-y-5 rounded-2xl border border-subtle bg-surface p-4 sm:p-6">
-                    <div>
-                      <h2 className="text-base font-bold text-ink">
-                        Alerts &amp; Email Notifications
-                      </h2>
-                      <p className="mt-1 text-xs text-ink-secondary">
-                        Configure how CandleMind notifies you when price nears
-                        key levels or tracked predictions resolve.
-                      </p>
-                    </div>
+                  <section className="flex flex-1 flex-col justify-between gap-6">
+                    <div className="space-y-6">
+                      <div>
+                        <h2 className="text-base font-bold text-ink sm:text-lg">
+                          Alert &amp; Email Preferences
+                        </h2>
+                        <p className="mt-1 text-xs text-ink-secondary">
+                          Choose In-App (web) and Email delivery separately for
+                          each event across your workspace.
+                        </p>
+                      </div>
 
-                    <div className="space-y-2.5">
-                      <ToggleRow
-                        title="Email Alerts"
-                        description="Send an email notification when a watched price alert triggers."
-                        checked={prefs.email_alerts_enabled}
-                        onChange={(v) =>
-                          setPrefs((p) => ({ ...p, email_alerts_enabled: v }))
-                        }
-                      />
-                      <ToggleRow
-                        title="TP / Stop-Loss Outcome Alerts"
-                        description="Notify when an active AI prediction hits TP1, TP2, or Stop-Loss in Track Record."
-                        checked={prefs.notify_on_tp_sl_hit}
-                        onChange={(v) =>
-                          setPrefs((p) => ({ ...p, notify_on_tp_sl_hit: v }))
-                        }
-                      />
-                    </div>
+                      {(() => {
+                        const matrix: NotificationMatrixDto = {
+                          ...DEFAULT_NOTIFICATION_MATRIX,
+                          ...(prefs.dashboard_config?.notification_matrix ?? {}),
+                        };
+                        const setMatrix = (next: NotificationMatrixDto) =>
+                          setPrefs((p) => ({
+                            ...p,
+                            dashboard_config: {
+                              ...p.dashboard_config,
+                              notification_matrix: next,
+                            },
+                          }));
+                        const eventMeta: Record<
+                          NotificationEventKey,
+                          { title: string; desc: string }
+                        > = {
+                          entry_confirmed: {
+                            title: "Entry Confirmed",
+                            desc: "When a pending setup triggers its live entry confirmation.",
+                          },
+                          tp1_hit: {
+                            title: "TP1 Target Hit",
+                            desc: "First take-profit reached (scale out / move SL to BE).",
+                          },
+                          tp2_hit: {
+                            title: "TP2 Target Hit",
+                            desc: "Final target achieved and trade completed.",
+                          },
+                          sl_hit: {
+                            title: "Stop-Loss Hit",
+                            desc: "Stop-loss triggered with post-outcome AI review.",
+                          },
+                          invalidated: {
+                            title: "Setup Invalidated",
+                            desc: "Invalidation breached or missed move before entry.",
+                          },
+                          expired: {
+                            title: "Setup Expired",
+                            desc: "Timeframe horizon elapsed without hitting TP or SL.",
+                          },
+                          stagnation_warning: {
+                            title: "Stagnation Warning",
+                            desc: "Active trade stalls sideways after 10+ candles.",
+                          },
+                        };
 
-                    <div>
-                      <p className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
-                        Default Alert Proximity Threshold
-                      </p>
-                      <div className="mt-2 grid grid-cols-4 gap-1.5 sm:flex sm:flex-wrap sm:gap-2">
-                        {PROXIMITY_DEFAULTS.map((pct) => (
-                          <button
-                            key={pct}
-                            type="button"
-                            onClick={() =>
-                              setPrefs((p) => ({
-                                ...p,
-                                alert_default_proximity_pct: pct,
-                              }))
-                            }
-                            className={`rounded-lg border px-2 py-1.5 text-center font-mono text-xs font-semibold transition sm:px-3 ${
-                              prefs.alert_default_proximity_pct === pct
-                                ? "border-brand bg-brand/15 text-brand-text"
-                                : "border-subtle bg-surface-muted/30 text-ink-secondary hover:text-ink"
-                            }`}
-                          >
-                            ±{pct}%
-                          </button>
-                        ))}
+                        return (
+                          <>
+                            <div className="space-y-2.5 rounded-xl border border-subtle bg-surface-muted/30 p-4">
+                              <label className="flex cursor-pointer items-center justify-between gap-3">
+                                <span className="text-xs font-bold text-ink">
+                                  Enable Email Notifications
+                                </span>
+                                <input
+                                  type="checkbox"
+                                  checked={prefs.email_alerts_enabled}
+                                  onChange={(e) =>
+                                    setPrefs((p) => ({
+                                      ...p,
+                                      email_alerts_enabled: e.target.checked,
+                                    }))
+                                  }
+                                  className="h-4 w-4 rounded accent-amber-500"
+                                />
+                              </label>
+                              <label className="flex cursor-pointer items-center justify-between gap-3">
+                                <span className="text-xs text-ink-secondary">
+                                  Email only for Real-Money trades
+                                </span>
+                                <input
+                                  type="checkbox"
+                                  checked={matrix.real_money_email_only}
+                                  disabled={!prefs.email_alerts_enabled}
+                                  onChange={(e) =>
+                                    setMatrix({
+                                      ...matrix,
+                                      real_money_email_only: e.target.checked,
+                                    })
+                                  }
+                                  className="h-4 w-4 rounded accent-amber-500 disabled:opacity-40"
+                                />
+                              </label>
+                            </div>
+
+                            <div className="space-y-2">
+                              <div className="grid grid-cols-[minmax(0,1fr)_64px_64px] items-center px-2 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                                <span>Event</span>
+                                <span className="text-center">In-App</span>
+                                <span className="text-center">Email</span>
+                              </div>
+                              {NOTIFICATION_EVENT_KEYS.map((key) => {
+                                const meta = eventMeta[key];
+                                const row = matrix[key] ?? {
+                                  in_app: true,
+                                  email: false,
+                                };
+                                return (
+                                  <div
+                                    key={key}
+                                    className="grid grid-cols-[minmax(0,1fr)_64px_64px] items-center gap-2 rounded-xl border border-subtle bg-surface-muted/25 px-3.5 py-2.5"
+                                  >
+                                    <div className="min-w-0">
+                                      <p className="text-xs font-bold text-ink">
+                                        {meta.title}
+                                      </p>
+                                      <p className="mt-0.5 text-[11px] text-ink-muted">
+                                        {meta.desc}
+                                      </p>
+                                    </div>
+                                    <div className="flex justify-center">
+                                      <input
+                                        type="checkbox"
+                                        checked={row.in_app}
+                                        onChange={() =>
+                                          setMatrix({
+                                            ...matrix,
+                                            [key]: {
+                                              ...row,
+                                              in_app: !row.in_app,
+                                            },
+                                          })
+                                        }
+                                        aria-label={`${meta.title} in-app`}
+                                        className="h-4 w-4 rounded accent-emerald-500"
+                                      />
+                                    </div>
+                                    <div className="flex justify-center">
+                                      <input
+                                        type="checkbox"
+                                        checked={row.email}
+                                        disabled={!prefs.email_alerts_enabled}
+                                        onChange={() =>
+                                          setMatrix({
+                                            ...matrix,
+                                            [key]: {
+                                              ...row,
+                                              email: !row.email,
+                                            },
+                                          })
+                                        }
+                                        aria-label={`${meta.title} email`}
+                                        className="h-4 w-4 rounded accent-amber-500 disabled:opacity-40"
+                                      />
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </>
+                        );
+                      })()}
+
+                      <div>
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+                          Default Alert Proximity Threshold
+                        </p>
+                        <div className="mt-2.5 grid grid-cols-4 gap-2 sm:flex sm:flex-wrap">
+                          {PROXIMITY_DEFAULTS.map((pct) => (
+                            <button
+                              key={pct}
+                              type="button"
+                              onClick={() =>
+                                setPrefs((p) => ({
+                                  ...p,
+                                  alert_default_proximity_pct: pct,
+                                }))
+                              }
+                              className={`rounded-full border px-3 py-1.5 text-center font-mono text-xs font-semibold transition ${
+                                prefs.alert_default_proximity_pct === pct
+                                  ? "border-amber-500/70 bg-amber-500/[0.14] text-brand-text"
+                                  : "border-subtle bg-surface-muted/30 text-ink-secondary hover:text-ink"
+                              }`}
+                            >
+                              ±{pct}%
+                            </button>
+                          ))}
+                        </div>
                       </div>
                     </div>
 
-                    <div className="flex justify-end border-t border-subtle pt-4">
+                    <div className="flex flex-col-reverse gap-2.5 border-t border-subtle pt-5 sm:flex-row sm:items-center sm:justify-between">
+                      <button
+                        type="button"
+                        disabled={sendingTestEmail || !accessToken}
+                        onClick={async () => {
+                          if (!accessToken) return;
+                          setSendingTestEmail(true);
+                          setError(null);
+                          setStatusMessage(null);
+                          try {
+                            const res = await sendTestNotificationEmail(accessToken);
+                            if (!res.delivered) {
+                              setError(
+                                res.error || "Unable to deliver test email right now."
+                              );
+                            } else {
+                              setStatusMessage(
+                                res.mode === "brevo"
+                                  ? `Test email sent to ${res.email}.`
+                                  : `Test email logged for ${res.email} (dev mode).`
+                              );
+                            }
+                          } catch (err) {
+                            setError(
+                              err instanceof ApiError
+                                ? err.message
+                                : "Could not send test email."
+                            );
+                          } finally {
+                            setSendingTestEmail(false);
+                          }
+                        }}
+                        className="w-full rounded-lg border border-subtle bg-surface-muted/40 px-4 py-2 text-xs font-semibold text-ink-secondary transition hover:border-brand/50 hover:text-ink disabled:opacity-60 sm:w-auto"
+                      >
+                        {sendingTestEmail ? "Sending..." : "Send Test Email"}
+                      </button>
+
                       <button
                         type="button"
                         disabled={saving}
@@ -1855,13 +2134,23 @@ export function SettingsPage() {
                               notify_on_tp_sl_hit: prefs.notify_on_tp_sl_hit,
                               alert_default_proximity_pct:
                                 prefs.alert_default_proximity_pct,
+                              dashboard_config: {
+                                ...prefs.dashboard_config,
+                                notification_matrix: {
+                                  ...DEFAULT_NOTIFICATION_MATRIX,
+                                  ...(prefs.dashboard_config
+                                    ?.notification_matrix ?? {}),
+                                },
+                              },
                             },
                             "Alert & notification settings saved."
                           )
                         }
-                        className="w-full rounded-lg bg-brand px-4 py-2 text-xs font-bold text-brand-fg shadow-sm transition hover:bg-brand-hover disabled:opacity-60 sm:w-auto"
+                        className="cm-gold-btn w-full rounded-lg px-5 py-2 text-xs font-bold disabled:opacity-60 sm:w-auto"
                       >
-                        {saving ? "Saving..." : "Save Alert Settings"}
+                        {saving
+                          ? "Saving..."
+                          : "Save Alert & Notification Settings"}
                       </button>
                     </div>
                   </section>

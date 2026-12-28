@@ -8,7 +8,7 @@ import {
   type OhlcvBar,
 } from "../src/services/indicators";
 import { detectAllPatterns } from "../src/services/patterns";
-import { analyzeTechnicalSignals } from "../src/services/signals";
+import { analyzeTechnicalSignals } from "../src/services/trend-follower";
 import { analyzeSmc } from "../src/services/smc";
 
 function generateUptrendBars(count = 120, startPrice = 100): OhlcvBar[] {

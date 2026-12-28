@@ -5,10 +5,10 @@ import {
   analyzeMacroFundamentals,
   applyRiskRewardGateAndAssemble,
   computeDeterministicVerdict,
-} from "../src/services/ai/predictionEngine";
+} from "../src/services/vector-engine";
 import { signAccessToken } from "../src/services/auth/tokens";
 import type { OhlcvBar } from "../src/services/indicators";
-import { analyzeTechnicalSignals } from "../src/services/signals";
+import { analyzeTechnicalSignals } from "../src/services/trend-follower";
 
 function makeUptrendBars(count = 120): OhlcvBar[] {
   const bars: OhlcvBar[] = [];

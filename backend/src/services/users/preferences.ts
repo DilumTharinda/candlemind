@@ -13,7 +13,7 @@ import {
   DEFAULT_GEMINI_MODEL,
   normalizeGeminiModelId,
   SUPPORTED_AI_MODEL_IDS,
-} from "../ai/gemini";
+} from "../vector-engine/gemini";
 
 export const NEWS_RETENTION_OPTIONS = [7, 14, 30] as const;
 export type NewsRetentionDays = (typeof NEWS_RETENTION_OPTIONS)[number];

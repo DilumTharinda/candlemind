@@ -1,75 +1,42 @@
-import { Hono, type Context } from "hono";
+import { Hono } from "hono";
 
-import { type AuthVariables, requireAuth } from "../../middleware/auth";
-import { createRateLimiter } from "../../middleware/rateLimit";
-import {
-  type AuthTokenResponse,
-  Confirm2FARequestSchema,
-  Disable2FARequestSchema,
-  Enable2FARequestSchema,
-  LoginRequestSchema,
-  LogoutRequestSchema,
-  RefreshRequestSchema,
-  SignupRequestSchema,
-  type TwoFactorChallengeResponse,
-  type UserProfile,
-  Verify2FARequestSchema,
-} from "../../schemas/auth";
-import { decryptSecret, encryptSecret } from "../../services/auth/crypto";
-import {
-  EMAIL_OTP_TTL_SECONDS,
-  generateEmailOtpCode,
-  sendEmailOtp,
-} from "../../services/auth/emailOtp";
+import { type AuthVariables } from "../../middleware/auth";
 import {
   buildGoogleAuthUrl,
   exchangeGoogleCodeForUser,
   resolveGoogleRedirectUri,
 } from "../../services/auth/googleOAuth";
-import { hashPassword, verifyPassword } from "../../services/auth/password";
+import { createAuthRepository } from "../../services/auth/repository";
 import {
-  type AuthRepository,
-  type UserRecord,
-  createAuthRepository,
-} from "../../services/auth/repository";
-import {
-  ACCESS_TOKEN_TTL_SECONDS,
-  REFRESH_TOKEN_TTL_SECONDS,
-  generateRefreshToken,
-  hashToken,
-  signAccessToken,
   signOAuthStateToken,
   signTwoFactorChallengeToken,
   verifyOAuthStateToken,
-  verifyTwoFactorChallengeToken,
 } from "../../services/auth/tokens";
-import { generateTotpSetup, verifyTotpCode } from "../../services/auth/totp";
 import type { Env } from "../../types/env";
-
-
 import {
   createAndSendEmailOtp,
+  getEnabledMfaMethods,
   issueSessionTokens,
   resolveFrontendUrl,
+  selectRequiredMfaMethod,
+  setMfaChallengeCookie,
   setRefreshCookie,
 } from "./helpers";
+
 export const oauthRoutes = new Hono<{
   Bindings: Env;
   Variables: AuthVariables;
 }>();
+
 oauthRoutes.get("/google", async (c) => {
   const clientId = c.env?.GOOGLE_OAUTH_CLIENT_ID;
   const jwtSecret = c.env?.JWT_SECRET;
+  const frontendUrl = resolveFrontendUrl(c.req.url, c.env);
 
-  if (!clientId || !jwtSecret) {
-    return c.json(
-      {
-        error: {
-          code: "OAUTH_NOT_CONFIGURED",
-          message: "Google Sign-In is not configured on this server yet.",
-        },
-      },
-      503
+  if (!clientId || !c.env?.GOOGLE_OAUTH_CLIENT_SECRET || !jwtSecret) {
+    return c.redirect(
+      `${frontendUrl}/login?error=${encodeURIComponent("Google sign-in is not configured on this server.")}`,
+      302
     );
   }
 
@@ -134,36 +101,37 @@ oauthRoutes.get("/google/callback", async (c) => {
       }
     }
 
-    if (
-      user.two_factor_enabled &&
-      (user.two_factor_method === "totp" ||
-        user.two_factor_method === "email_otp")
-    ) {
-      if (user.two_factor_method === "email_otp") {
+    const passkeys = await repo.listUserPasskeys(user.id).catch(() => []);
+    const enabledMethods = getEnabledMfaMethods(user, passkeys.length);
+    const selectedMethod = selectRequiredMfaMethod(
+      enabledMethods,
+      user.mfa_preferred_method
+    );
+
+    if (selectedMethod) {
+      if (selectedMethod === "email_otp") {
         await createAndSendEmailOtp(user, "2fa_login", c.env, repo);
       }
 
       const challengeToken = await signTwoFactorChallengeToken(
-        { sub: user.id, email: user.email, method: user.two_factor_method },
+        {
+          sub: user.id,
+          email: user.email,
+          method: selectedMethod,
+          allowed_methods: enabledMethods,
+        },
         jwtSecret
       );
 
-      const params = new URLSearchParams({
-        two_factor_token: challengeToken,
-        method: user.two_factor_method,
-      });
-      return c.redirect(`${frontendUrl}/login?${params.toString()}`, 302);
+      // Deliver MFA challenge strictly via HttpOnly cookie (never in URL query string)
+      setMfaChallengeCookie(c, challengeToken);
+      return c.redirect(`${frontendUrl}/login?mfa=1`, 302);
     }
 
     const tokens = await issueSessionTokens(user, c.env, repo);
     setRefreshCookie(c, tokens.refresh_token);
-    const hashParams = new URLSearchParams({
-      refresh_token: tokens.refresh_token,
-    });
-    return c.redirect(
-      `${frontendUrl}/auth/callback#${hashParams.toString()}`,
-      302
-    );
+    // Zero tokens in URL hash — AuthCallbackPage exchanges the HttpOnly cookie via POST /auth/refresh
+    return c.redirect(`${frontendUrl}/auth/callback`, 302);
   } catch (err) {
     console.error("Google OAuth callback error:", err);
     return c.redirect(
@@ -172,6 +140,3 @@ oauthRoutes.get("/google/callback", async (c) => {
     );
   }
 });
-
-// --- Two-Factor Authentication (FR-3) ---
-

@@ -3,10 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   evaluateHistoricalExpectancyGate,
   type CalibrationOutcomeSample,
-} from "../src/services/ai/calibration";
-import { evaluatePendingConfirmation } from "../src/services/ai/outcomeEvaluator";
+} from "../src/services/flame-guard/calibration";
+import { evaluatePendingConfirmation } from "../src/services/watcher";
 import type { OhlcvBar } from "../src/services/indicators";
-import { analyzeTechnicalSignals } from "../src/services/signals";
+import { analyzeTechnicalSignals } from "../src/services/trend-follower";
 
 function makeBars(count = 60, startSec = 1_798_000_000): OhlcvBar[] {
   const bars: OhlcvBar[] = [];

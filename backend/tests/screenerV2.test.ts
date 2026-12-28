@@ -9,9 +9,9 @@ import {
   getCrossMarketAllUniverse,
   getDefaultUniverseForMarket,
   toGlobalMacroOnlySupporting,
-} from "../src/services/ai/screener";
+} from "../src/services/candle-radar";
 import type { OhlcvBar } from "../src/services/indicators";
-import type { MultiTimeframeAlignmentReport } from "../src/services/signals";
+import type { MultiTimeframeAlignmentReport } from "../src/services/trend-follower";
 
 function makeBars(closes: number[]): OhlcvBar[] {
   const start = Math.floor(Date.now() / 1000) - closes.length * 3600;

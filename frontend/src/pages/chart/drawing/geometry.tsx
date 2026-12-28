@@ -16,7 +16,9 @@ export interface ChartDrawing {
   tool: CreatableDrawingTool;
   p1: ChartPoint;
   p2?: ChartPoint;
-  points?: ChartPoint[]; // For freehand brush strokes
+  /** Optional explicit Stop-Loss price for long_position / short_position boxes (preserves exact AI/custom R:R). */
+  stopPrice?: number;
+  points?: ChartPoint[]; // For freehand brush strokes / projected paths
   text?: string;
   hidden?: boolean;
   locked?: boolean;

@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { evaluatePendingConfirmation } from "../src/services/ai/outcome/rules";
-import { applyCorrelationDiversification, type ScreenerCandidateDto } from "../src/services/ai/screener";
-import { evaluateBtcLeaderGate } from "../src/services/ai/traderContext";
+import { evaluatePendingConfirmation } from "../src/services/watcher/rules";
+import { applyCorrelationDiversification, type ScreenerCandidateDto } from "../src/services/candle-radar";
+import { evaluateBtcLeaderGate } from "../src/services/vector-engine/traderContext";
 import type { OhlcvBar } from "../src/services/indicators";
-import { analyzeTechnicalSignals } from "../src/services/signals";
+import { analyzeTechnicalSignals } from "../src/services/trend-follower";
 
 function makeBaseBars(count = 60, startSec = 1_798_200_000): OhlcvBar[] {
   const bars: OhlcvBar[] = [];

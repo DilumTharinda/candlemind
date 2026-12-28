@@ -49,29 +49,35 @@ Full requirements are in [`SRS.md`](./SRS.md) (IEEE 830 format) — treat that a
 
 ## Project status
 
-**Sprint 1 (Prototype Web Delivery) — Phases 0 through 9.5 are complete** and deployed on Cloudflare Workers + Static Assets + Supabase (auth, Google Sign-In, TOTP/Email OTP 2FA, Dark/Light UI design system, Cloudflare/multi-exchange data parity, security & rate-limit hardening, user preferences & Storage Management, customizable live Dashboard, TradingView-grade charting with 30 indicators / 30 drawing tools / 20 chart types, crisp Light Mode vectors & 60fps overlay sync, seasonal ambient animations, AI Prediction Engine v2 with 30-indicator scoring + SMC Supply/Demand + dynamic multi-playbook Confirmation v2 + market-situation-aware historical Step-1 lookback + calibrated confidence & depth-weighted order-flow conflict guards + smart auto-fit zoom, Screener v2 with full parity, persistent chat threads, **Track Record v2** with AI + Drawing Mode tracking, real-money PnL journal, dedicated Analysis Detail sub-page & per-event in-app/email notification matrix, Cron outcome evaluator, alerts, full Backend/Frontend modular architecture refactor with lazy-loading & `React.memo`, 3D brand logo & polished loading states, and mobile UI polish across all pages).
+**Sprint 1 (Prototype Web Delivery) — COMPLETED (Phases 0 through 9.5)** and deployed on Cloudflare Workers + Static Assets + Supabase. Highlights include hardened auth (Forgot/Reset/Change Password, `HttpOnly` cookie sessions with zero `localStorage` refresh tokens, Google OAuth, and Multi-Method MFA with WebAuthn Passkeys + TOTP + Email OTP), Brevo transactional email delivery with sanitized client errors, global Notification Center panel, public view-only Live Chart (`/live-chart`), Dark/Light theme system, TradingView-grade charting (30 indicators / 30 drawing tools / 20 chart types, Copy AI Analysis → Editable Drawing Mode with 3rd SL handle, and fixed Y-axis auto-zoom), **6 modular named core systems** (**CandleRadar**, **TrendFollower**, **Vector Engine**, **FlameGuard**, **GreenLight**, **Watcher**), the plain-English **`/about`** 6-Step Prediction Roadmap page, 7-section reorganized Settings shell, 3D candle-flame brand logo & animated favicon, and mobile UI polish across all pages (**18/18 backend test files, 114/114 tests passed**).
 
 **Next up (Sprint 2):** **Phases 10–13** (Exchange Linking & Open-Trade Monitoring, AI Mode & Automation Permissions, Trading Education / Learn Section, and Launch Readiness — see `DEVELOPMENT_ROADMAP.md`).
 
-## Folder structure (see `ARCHITECTURE.md` Appendix D in SRS for full detail)
+## Folder structure (see `SRS Document.md` Appendix D for full detail)
 
 ```
 candlemind/
 ├── package.json            (npm workspaces root — single shared node_modules/, `npm run dev`)
 ├── docs/                   <- this folder
 ├── backend/                (TypeScript + Hono on Cloudflare Workers)
+│   ├── drizzle/            (migrations 0000–0010)
 │   └── src/
-│       ├── routes/auth/    (credentials, oauth, twoFactor)
+│       ├── routes/auth/    (credentials, oauth, twoFactor, passkeys, helpers)
 │       └── services/
-│           ├── ai/{prediction,outcome,screener}/
+│           ├── candle-radar/    (universes, scanner, whyNot, index)
+│           ├── trend-follower/  (types, scoring, mtfAlignment, index)
+│           ├── vector-engine/   (orchestrator, multiAgentPipeline, deterministicVerdict, prompts, repository, types, traderContext, macroFundamentals, gemini, chatAnalyst, index)
+│           ├── flame-guard/     (calibration, precheck, riskGate, index)
+│           ├── green-light/     (types, playbook, index)
+│           ├── watcher/         (rules, evaluator, backtest, index)
 │           ├── exchange/marketData/
-│           └── {indicators,smc,patterns,fibonacci,signals,news,supporting,alerts,notifications,users,auth,market}/
+│           └── {indicators,smc,patterns,fibonacci,news,supporting,alerts,notifications,users,auth,market}/
 └── frontend/               (React via Vite on Cloudflare Pages)
     └── src/
-        ├── features/ai-prediction/   (entryConfirmationEvaluator, overlay/, panel/)
-        ├── lib/api/                  (domain API modules + barrel index.ts)
-        ├── components/               (AppShell, Chart/, Dashboard/, SeasonalEffectsLayer)
-        └── pages/{chart,dashboard,news,screener,settings,track-record}/
+        ├── features/               (vector-engine/, green-light/, trend-follower/)
+        ├── lib/api/                (auth, preferences, market, news, predictions, candleRadar, watcher, index)
+        ├── components/             (AppShell, NotificationCenterPanel, Chart/, Dashboard/, SeasonalEffectsLayer)
+        └── pages/                  (about/, candle-radar/, watcher/, chart/, dashboard/, news/, settings/, ForgotPasswordPage, PublicLiveChartPage)
 ```
 
 ## Local development

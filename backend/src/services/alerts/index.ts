@@ -2,6 +2,7 @@ import { createSupabaseAdminClient } from "../../db/supabase";
 import type { MarketCategory } from "../../schemas/market";
 import type { Env } from "../../types/env";
 import { fetchCandlesFromExchange } from "../exchange/marketData";
+import { dispatchPriceAlertEmail } from "../notifications/dispatcher";
 
 export type AlertCondition =
   | "price_near_sl"
@@ -356,6 +357,21 @@ export async function checkAndTriggerAlerts(options: {
           message,
         })
         .eq("id", row.id);
+
+      try {
+        await dispatchPriceAlertEmail({
+          userId: row.user_id,
+          symbol: row.symbol,
+          market: (row.market as MarketCategory) || "spot",
+          condition: row.condition,
+          targetPrice,
+          livePrice,
+          message,
+          env,
+        });
+      } catch (err) {
+        console.warn("Price alert email dispatch error:", err);
+      }
 
       triggeredIds.push(row.id);
     }

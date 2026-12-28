@@ -22,6 +22,11 @@ const PublicLiveChartPage = lazy(() =>
 const LoginPage = lazy(() =>
   import("./pages/LoginPage").then((m) => ({ default: m.LoginPage }))
 );
+const ForgotPasswordPage = lazy(() =>
+  import("./pages/ForgotPasswordPage").then((m) => ({
+    default: m.ForgotPasswordPage,
+  }))
+);
 const SignupPage = lazy(() =>
   import("./pages/SignupPage").then((m) => ({ default: m.SignupPage }))
 );
@@ -41,9 +46,9 @@ const DashboardPage = lazy(() =>
 const NewsPage = lazy(() =>
   import("./pages/news/NewsPage").then((m) => ({ default: m.NewsPage }))
 );
-const ScreenerPage = lazy(() =>
-  import("./pages/screener/ScreenerPage").then((m) => ({
-    default: m.ScreenerPage,
+const CandleRadarPage = lazy(() =>
+  import("./pages/candle-radar/CandleRadarPage").then((m) => ({
+    default: m.CandleRadarPage,
   }))
 );
 const SettingsPage = lazy(() =>
@@ -51,9 +56,14 @@ const SettingsPage = lazy(() =>
     default: m.SettingsPage,
   }))
 );
-const TrackRecordPage = lazy(() =>
-  import("./pages/track-record/TrackRecordPage").then((m) => ({
-    default: m.TrackRecordPage,
+const WatcherPage = lazy(() =>
+  import("./pages/watcher/WatcherPage").then((m) => ({
+    default: m.WatcherPage,
+  }))
+);
+const AboutPage = lazy(() =>
+  import("./pages/about/AboutPage").then((m) => ({
+    default: m.AboutPage,
   }))
 );
 
@@ -82,6 +92,7 @@ function AppRoutes() {
         <Route path="/" element={<HomePage />} />
         <Route path="/live-chart" element={<PublicLiveChartPage />} />
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         <Route path="/signup" element={<SignupPage />} />
         <Route path="/auth/callback" element={<AuthCallbackPage />} />
         <Route
@@ -117,18 +128,28 @@ function AppRoutes() {
           }
         />
         <Route
-          path="/screener"
+          path="/candle-radar"
           element={
             <ProtectedRoute>
-              <ScreenerPage />
+              <CandleRadarPage />
             </ProtectedRoute>
           }
         />
+        <Route path="/screener" element={<Navigate to="/candle-radar" replace />} />
         <Route
-          path="/track-record"
+          path="/watcher"
           element={
             <ProtectedRoute>
-              <TrackRecordPage />
+              <WatcherPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route path="/track-record" element={<Navigate to="/watcher" replace />} />
+        <Route
+          path="/about"
+          element={
+            <ProtectedRoute>
+              <AboutPage />
             </ProtectedRoute>
           }
         />

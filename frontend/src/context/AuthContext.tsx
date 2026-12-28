@@ -9,6 +9,7 @@ import {
 
 import {
   type AuthTokenResponse,
+  type MfaMethod,
   type TwoFactorChallengeResponse,
   type UserProfile,
   loginUser,
@@ -16,10 +17,13 @@ import {
   refreshSession,
   registerAuthRefreshHandler,
   signupUser,
+  verifyPasskeyMfa,
   verifyTwoFactorLogin,
 } from "../lib/api";
+import type { AssertionResult } from "../lib/webauthn";
 
-const REFRESH_TOKEN_STORAGE_KEY = "candlemind_refresh_token";
+// Legacy key — purged on boot so zero refresh tokens or user details ever remain in browser storage
+const LEGACY_REFRESH_STORAGE_KEY = "candlemind_refresh_token";
 
 export type LoginResult =
   | { requires_2fa: false }
@@ -30,16 +34,27 @@ interface AuthContextValue {
   accessToken: string | null;
   isLoading: boolean;
   login: (email: string, password: string) => Promise<LoginResult>;
-  verify2FA: (twoFactorToken: string, code: string) => Promise<void>;
+  verify2FA: (
+    twoFactorToken: string,
+    code: string,
+    method?: "totp" | "email_otp"
+  ) => Promise<void>;
+  verifyPasskey2FA: (
+    twoFactorToken: string,
+    assertion: AssertionResult
+  ) => Promise<void>;
   signup: (email: string, password: string) => Promise<void>;
-  completeOAuthWithRefreshToken: (refreshToken: string) => Promise<void>;
+  applySession: (session: AuthTokenResponse) => void;
+  completeOAuthSession: () => Promise<void>;
   setUserProfile: (profile: UserProfile) => void;
   logout: () => Promise<void>;
+  getMethodLabel: (method: MfaMethod) => string;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  // Both accessToken and user live strictly in React memory — never in localStorage/sessionStorage/JS cookies
   const [user, setUser] = useState<UserProfile | null>(null);
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -47,24 +62,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const applySession = useCallback((session: AuthTokenResponse) => {
     setUser(session.user);
     setAccessToken(session.access_token);
-    localStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, session.refresh_token);
   }, []);
 
   const clearSession = useCallback(() => {
     setUser(null);
     setAccessToken(null);
-    localStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY);
+    try {
+      localStorage.removeItem(LEGACY_REFRESH_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  useEffect(() => {
+    // Purge any legacy refresh token from earlier versions immediately
+    try {
+      localStorage.removeItem(LEGACY_REFRESH_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
   }, []);
 
   useEffect(() => {
     registerAuthRefreshHandler(async () => {
-      const storedRefresh = localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY);
-      if (!storedRefresh) {
-        clearSession();
-        return null;
-      }
       try {
-        const session = await refreshSession(storedRefresh);
+        const session = await refreshSession();
         applySession(session);
         return session.access_token;
       } catch {
@@ -81,12 +103,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!accessToken) return;
     const interval = window.setInterval(() => {
-      const storedRefresh = localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY);
-      if (!storedRefresh) return;
-      void refreshSession(storedRefresh)
+      void refreshSession()
         .then((session) => applySession(session))
         .catch(() => {
-          // 401 retry handler will clear session if refresh token is no longer valid
+          // 401 retry handler will clear session if HttpOnly refresh cookie is no longer valid
         });
     }, 12 * 60_000);
     return () => window.clearInterval(interval);
@@ -94,14 +114,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let active = true;
-    const storedRefresh = localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY);
-
-    if (!storedRefresh) {
-      setIsLoading(false);
-      return;
-    }
-
-    refreshSession(storedRefresh)
+    refreshSession()
       .then((session) => {
         if (active) applySession(session);
       })
@@ -130,8 +143,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const verify2FA = useCallback(
-    async (twoFactorToken: string, code: string) => {
-      const session = await verifyTwoFactorLogin(twoFactorToken, code);
+    async (
+      twoFactorToken: string,
+      code: string,
+      method?: "totp" | "email_otp"
+    ) => {
+      const session = await verifyTwoFactorLogin(twoFactorToken, code, method);
+      applySession(session);
+    },
+    [applySession]
+  );
+
+  const verifyPasskey2FA = useCallback(
+    async (twoFactorToken: string, assertion: AssertionResult) => {
+      const session = await verifyPasskeyMfa(twoFactorToken, assertion);
       applySession(session);
     },
     [applySession]
@@ -145,25 +170,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [applySession]
   );
 
-  const completeOAuthWithRefreshToken = useCallback(
-    async (refreshToken: string) => {
-      const session = await refreshSession(refreshToken);
-      applySession(session);
-    },
-    [applySession]
-  );
+  const completeOAuthSession = useCallback(async () => {
+    const session = await refreshSession();
+    applySession(session);
+  }, [applySession]);
 
   const logout = useCallback(async () => {
-    const storedRefresh = localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY);
-    if (accessToken && storedRefresh) {
+    if (accessToken) {
       try {
-        await logoutUser(accessToken, storedRefresh);
+        await logoutUser(accessToken);
       } catch {
-        // Clear local session even if token already expired
+        // Clear in-memory session even if token already expired
       }
     }
     clearSession();
   }, [accessToken, clearSession]);
+
+  const getMethodLabel = useCallback((method: MfaMethod) => {
+    if (method === "passkey") return "Passkey";
+    if (method === "totp") return "Authenticator App";
+    return "Email OTP";
+  }, []);
 
   return (
     <AuthContext.Provider
@@ -173,10 +200,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isLoading,
         login,
         verify2FA,
+        verifyPasskey2FA,
         signup,
-        completeOAuthWithRefreshToken,
+        applySession,
+        completeOAuthSession,
         setUserProfile: setUser,
         logout,
+        getMethodLabel,
       }}
     >
       {children}

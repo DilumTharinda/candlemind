@@ -6,12 +6,12 @@ import {
   UNIFIED_ASSET_NEWS_LIMIT,
   UNIFIED_CANDLE_LIMIT,
   UNIFIED_MACRO_NEWS_LIMIT,
-} from "../src/services/ai/predictionEngine";
+} from "../src/services/vector-engine";
 import type { OhlcvBar } from "../src/services/indicators";
 import {
   analyzeTechnicalSignals,
   type MultiTimeframeAlignmentReport,
-} from "../src/services/signals";
+} from "../src/services/trend-follower";
 
 function makeUptrendBars(count = 250): OhlcvBar[] {
   const bars: OhlcvBar[] = [];

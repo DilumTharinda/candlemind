@@ -5,15 +5,15 @@ import {
   appendWriterAgentStep,
   buildMultiAgentBriefs,
   evaluateMtfAgreement,
-} from "../src/services/ai/multiAgentPipeline";
-import { buildInputFingerprint } from "../src/services/ai/precheck";
+} from "../src/services/vector-engine/multiAgentPipeline";
+import { buildInputFingerprint } from "../src/services/flame-guard/precheck";
 import {
   analyzeMacroFundamentals,
   computeDeterministicVerdict,
-} from "../src/services/ai/predictionEngine";
+} from "../src/services/vector-engine";
 import { signAccessToken } from "../src/services/auth/tokens";
 import type { OhlcvBar } from "../src/services/indicators";
-import { analyzeTechnicalSignals } from "../src/services/signals";
+import { analyzeTechnicalSignals } from "../src/services/trend-follower";
 
 function makeTrendBars(count = 120, step = 65): OhlcvBar[] {
   const bars: OhlcvBar[] = [];

@@ -6,7 +6,7 @@ import { FullScreenSessionSkeleton } from "../components/LoadingSkeletons";
 import { useAuth } from "../context/AuthContext";
 
 export function AuthCallbackPage() {
-  const { completeOAuthWithRefreshToken } = useAuth();
+  const { completeOAuthSession } = useAuth();
   const navigate = useNavigate();
   const handledRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
@@ -15,23 +15,15 @@ export function AuthCallbackPage() {
     if (handledRef.current) return;
     handledRef.current = true;
 
-    const hash = window.location.hash.replace(/^#/, "");
-    const params = new URLSearchParams(hash);
-    const refreshToken = params.get("refresh_token");
-
+    // Strip any accidental URL query/hash and exchange the HttpOnly cookie set by the backend
     window.history.replaceState(null, "", window.location.pathname);
 
-    if (!refreshToken) {
-      setError("Google sign-in did not return a valid session.");
-      return;
-    }
-
-    completeOAuthWithRefreshToken(refreshToken)
+    completeOAuthSession()
       .then(() => navigate("/dashboard", { replace: true }))
       .catch(() =>
         setError("Could not complete Google sign-in. Please try again.")
       );
-  }, [completeOAuthWithRefreshToken, navigate]);
+  }, [completeOAuthSession, navigate]);
 
   if (!error) {
     return <FullScreenSessionSkeleton label="Completing Google sign-in..." />;

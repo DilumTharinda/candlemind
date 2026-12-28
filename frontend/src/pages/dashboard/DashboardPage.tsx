@@ -282,7 +282,7 @@ export function DashboardPage() {
 
         {/* KPI 2: 30D Hit Rate */}
         <Link
-          to="/track-record"
+          to="/watcher"
           className="group relative overflow-hidden rounded-xl border border-subtle bg-surface p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition hover:border-brand/40 sm:p-5 dark:shadow-none"
         >
           <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-ink-muted sm:text-[11px]">
@@ -308,8 +308,8 @@ export function DashboardPage() {
           </div>
           <p className="mt-2 truncate text-[11px] text-ink-muted transition group-hover:text-brand-text sm:text-xs">
             {decidedCount > 0
-              ? `${trackRecord?.stats.wins ?? 0}W / ${trackRecord?.stats.losses ?? 0}L · View Track Record`
-              : "View full history in Track Record"}
+              ? `${trackRecord?.stats.wins ?? 0}W / ${trackRecord?.stats.losses ?? 0}L · View Watcher`
+              : "View full history in Watcher"}
           </p>
         </Link>
 
@@ -326,7 +326,7 @@ export function DashboardPage() {
                   : "text-amber-600 dark:text-amber-400"
               }`}
             >
-              {user?.two_factor_enabled ? "2FA Active" : "2FA Off"}
+              {user?.two_factor_enabled ? "MFA Active" : "MFA Off"}
             </p>
             <span
               className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border ${
@@ -355,12 +355,25 @@ export function DashboardPage() {
           </div>
           <p className="mt-2 truncate text-[11px] text-ink-muted sm:text-xs">
             <Link
-              to="/settings"
+              to="/settings?section=security"
               className="font-medium text-brand-text hover:underline"
             >
-              {user?.two_factor_enabled
-                ? `${user.two_factor_method === "totp" ? "Authenticator App" : "Email OTP"} · Manage →`
-                : "Enable 2FA in Settings →"}
+              {(() => {
+                const methods = user?.mfa_methods?.length
+                  ? user.mfa_methods
+                  : user?.two_factor_enabled && user.two_factor_method
+                    ? [user.two_factor_method]
+                    : [];
+                if (methods.length === 0) return "Enable MFA in Settings →";
+                const labels = methods.map((m) =>
+                  m === "passkey"
+                    ? "Passkey"
+                    : m === "totp"
+                      ? "Authenticator"
+                      : "Email OTP"
+                );
+                return `${labels.join(", ")} · Manage →`;
+              })()}
             </Link>
           </p>
         </div>
@@ -412,10 +425,10 @@ export function DashboardPage() {
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <Link
-                  to="/track-record"
+                  to="/watcher"
                   className="shrink-0 rounded-lg border border-subtle bg-surface-muted/70 px-3 py-1.5 text-xs font-semibold text-ink-secondary transition hover:border-brand/40 hover:text-ink"
                 >
-                  Track Record →
+                  Watcher →
                 </Link>
                 <Link
                   to="/chart/BTC-USDT?mode=ai"
@@ -657,10 +670,10 @@ export function DashboardPage() {
             <div className="mt-4 flex items-center justify-between border-t border-subtle/60 pt-3 text-[11px] text-ink-muted">
               <span>{activeWatchlist.length} tracked assets</span>
               <Link
-                to="/screener"
+                to="/candle-radar"
                 className="font-semibold text-brand-text hover:underline"
               >
-                Screen Watchlist →
+                Open CandleRadar →
               </Link>
             </div>
           </div>

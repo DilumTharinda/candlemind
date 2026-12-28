@@ -74,7 +74,7 @@ export function TrackDrawingSetupModal({
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!accessToken) {
-      setError("Please sign in to save setups to Track Record.");
+      setError("Please sign in to save setups to Watcher.");
       return;
     }
     if (
@@ -307,7 +307,7 @@ export function TrackDrawingSetupModal({
               disabled={submitting}
               className="rounded-lg bg-brand px-4 py-1.5 text-xs font-bold text-brand-fg hover:bg-brand-hover disabled:opacity-60"
             >
-              {submitting ? "Saving..." : "Save to Track Record"}
+              {submitting ? "Saving..." : "Save to Watcher"}
             </button>
           </div>
         </form>

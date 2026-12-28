@@ -1,20 +1,29 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import app from "../src/index";
 import {
+  buildDefaultPredictionNotificationSettings,
   buildDefaultTradeJournal,
   computeRealMoneyPeriodStats,
   computeRealMoneyTradePnl,
+  normalizePredictionNotificationSettings,
   type TrackRecordEntryDto,
-} from "../src/services/ai/outcomeEvaluator";
+} from "../src/services/watcher";
+import {
+  EmailDeliveryError,
+  sendEmailOtp,
+} from "../src/services/auth/emailOtp";
 import { signAccessToken } from "../src/services/auth/tokens";
 import {
+  dispatchTradeEventNotification,
+  sendTestNotificationEmail,
   shouldSendEmailForEvent,
   shouldSendInAppForEvent,
 } from "../src/services/notifications/dispatcher";
 import {
   DEFAULT_DASHBOARD_CONFIG,
   DEFAULT_NOTIFICATION_MATRIX,
+  NOTIFICATION_EVENT_KEYS,
   NotificationMatrixSchema,
 } from "../src/services/users/preferences";
 
@@ -300,7 +309,7 @@ describe("Track Record V2 — Real-Money PnL, Period Stats & Notification Gating
     );
     expect(badJournal.status).toBe(400);
 
-    // 5. POST /alerts/test-email falls back to console cleanly without RESEND_API_KEY
+    // 5. POST /alerts/test-email falls back to console cleanly without BREVO_API_KEY
     const testEmailRes = await app.request(
       "/api/v1/alerts/test-email",
       {
@@ -318,5 +327,265 @@ describe("Track Record V2 — Real-Money PnL, Period Stats & Notification Gating
     expect(emailJson.delivered).toBe(true);
     expect(emailJson.mode).toBe("console");
     expect(emailJson.email).toBe("trader@example.com");
+  });
+
+  it("defaults per-prediction notification settings to web ON and email OFF, and merges overrides", () => {
+    const defaults = buildDefaultPredictionNotificationSettings();
+    expect(defaults.in_app_enabled).toBe(true);
+    expect(defaults.email_enabled).toBe(false);
+    expect(NOTIFICATION_EVENT_KEYS).toHaveLength(7);
+    for (const key of NOTIFICATION_EVENT_KEYS) {
+      expect(defaults.events[key]).toEqual({ in_app: true, email: false });
+    }
+
+    const merged = normalizePredictionNotificationSettings({
+      email_enabled: true,
+      events: {
+        tp1_hit: { email: true },
+        sl_hit: { in_app: false },
+      },
+    });
+    expect(merged.in_app_enabled).toBe(true);
+    expect(merged.email_enabled).toBe(true);
+    expect(merged.events.tp1_hit).toEqual({ in_app: true, email: true });
+    expect(merged.events.sl_hit).toEqual({ in_app: false, email: false });
+    expect(merged.events.entry_confirmed).toEqual({ in_app: true, email: false });
+    expect(merged.events.expired).toEqual({ in_app: true, email: false });
+  });
+
+  it("respects per-prediction notification overrides in dispatchTradeEventNotification", async () => {
+    const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
+    try {
+      const defaults = buildDefaultPredictionNotificationSettings();
+      const baseInput = {
+        userId: "user-test-notify",
+        predictionId: "11111111-1111-1111-1111-111111111111",
+        symbol: "ETH/USDT",
+        market: "spot" as const,
+        direction: "long" as const,
+        event: "tp1_hit" as const,
+        price: 3500,
+        headline: "TP1 Hit",
+        details: "Target reached",
+        isRealMoney: true,
+      };
+
+      // Default per-prediction settings: email OFF even though global defaults enable email for tp1_hit
+      const resDefault = await dispatchTradeEventNotification({
+        ...baseInput,
+        predictionNotificationSettings: defaults,
+      });
+      expect(resDefault.deduped).toBe(false);
+      expect(resDefault.notifiedEmail).toBe(false);
+      expect(infoSpy).not.toHaveBeenCalled();
+
+      // Explicit per-prediction email ON triggers dry-run email dispatch log
+      const enabled = normalizePredictionNotificationSettings({
+        email_enabled: true,
+        events: { tp1_hit: { in_app: true, email: true } },
+      });
+      const resEnabled = await dispatchTradeEventNotification({
+        ...baseInput,
+        predictionNotificationSettings: enabled,
+      });
+      expect(resEnabled.deduped).toBe(false);
+      expect(infoSpy).toHaveBeenCalledTimes(1);
+      expect(infoSpy.mock.calls[0]?.[0]).toContain("TP1 Target Hit");
+    } finally {
+      infoSpy.mockRestore();
+    }
+  });
+
+  it("enforces auth and validation on PATCH /api/v1/predictions/:id/notifications", async () => {
+    const secret = "test-jwt-secret-must-be-long-enough-123456";
+    const token = await signAccessToken(
+      { sub: "user-test-notify-route", email: "trader@example.com" },
+      secret
+    );
+    const env = { JWT_SECRET: secret };
+    const id = "11111111-1111-1111-1111-111111111111";
+
+    const unauth = await app.request(
+      `/api/v1/predictions/${id}/notifications`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email_enabled: true }),
+      },
+      env
+    );
+    expect(unauth.status).toBe(401);
+
+    const invalid = await app.request(
+      `/api/v1/predictions/${id}/notifications`,
+      {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ email_enabled: "yes" }),
+      },
+      env
+    );
+    expect(invalid.status).toBe(400);
+
+    const invalidEvent = await app.request(
+      `/api/v1/predictions/${id}/notifications`,
+      {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ events: { tp1_hit: { in_app: "nope" } } }),
+      },
+      env
+    );
+    expect(invalidEvent.status).toBe(400);
+  });
+
+  it("sanitizes Brevo 400 sender errors so personal email and config secrets never leak to the client", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            message:
+              "Sender owner@example.com is not valid. Please verify it first.",
+          }),
+          { status: 400, headers: { "Content-Type": "application/json" } }
+        )
+      );
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const res = await sendTestNotificationEmail("other@example.com", {
+        BREVO_API_KEY: "xkeysib-test-key-123",
+        EMAIL_FROM: "CandleMind <owner@example.com>",
+      });
+      expect(res.mode).toBe("brevo");
+      expect(res.delivered).toBe(false);
+      expect(res.error).toBe(
+        "Unable to deliver email right now. Please try again later or contact support."
+      );
+      expect(res.error).not.toContain("owner@example.com");
+      expect(res.error).not.toContain(".env");
+      expect(res.error).not.toContain("BREVO_API_KEY");
+      expect(warnSpy).toHaveBeenCalled();
+      expect(String(warnSpy.mock.calls[0]?.[0] ?? "")).toContain("owner@example.com");
+    } finally {
+      fetchSpy.mockRestore();
+      warnSpy.mockRestore();
+    }
+  });
+
+  it("throws sanitized EmailDeliveryError when sendEmailOtp gets Brevo 401 (logs details server-side only)", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            message: "Key not found for account owner@example.com",
+          }),
+          { status: 401, headers: { "Content-Type": "application/json" } }
+        )
+      );
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await expect(
+        sendEmailOtp("other@example.com", "123456", "2fa_setup", {
+          BREVO_API_KEY: "xkeysib-invalid-key",
+          EMAIL_FROM: "CandleMind <owner@example.com>",
+        })
+      ).rejects.toSatisfy((err: unknown) => {
+        return (
+          err instanceof EmailDeliveryError &&
+          err.code === "EMAIL_DELIVERY_FAILED" &&
+          err.statusCode === 502 &&
+          !err.message.includes("owner@example.com") &&
+          !err.message.includes(".env") &&
+          !err.message.includes("BREVO_API_KEY")
+        );
+      });
+      expect(warnSpy).toHaveBeenCalled();
+      expect(String(warnSpy.mock.calls[0]?.[0] ?? "")).toContain("owner@example.com");
+    } finally {
+      fetchSpy.mockRestore();
+      warnSpy.mockRestore();
+    }
+  });
+
+  it("sends test and OTP emails via Brevo to any recipient when BREVO_API_KEY is configured", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ messageId: "<brevo-msg-1>" }), {
+          status: 201,
+          headers: { "Content-Type": "application/json" },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ messageId: "<brevo-msg-2>" }), {
+          status: 201,
+          headers: { "Content-Type": "application/json" },
+        })
+      );
+    try {
+      const env = {
+        BREVO_API_KEY: "xkeysib-test-key-123",
+        EMAIL_FROM: "CandleMind <owner@gmail.com>",
+      };
+
+      const testRes = await sendTestNotificationEmail("anyuser@example.com", env);
+      expect(testRes.mode).toBe("brevo");
+      expect(testRes.delivered).toBe(true);
+      expect(testRes.messageId).toBe("<brevo-msg-1>");
+
+      const firstCall = fetchSpy.mock.calls[0];
+      expect(firstCall?.[0]).toBe("https://api.brevo.com/v3/smtp/email");
+      const firstInit = firstCall?.[1] as RequestInit;
+      expect((firstInit.headers as Record<string, string>)["api-key"]).toBe(
+        "xkeysib-test-key-123"
+      );
+      const firstBody = JSON.parse(String(firstInit.body)) as {
+        sender: { name: string; email: string };
+        to: Array<{ email: string }>;
+      };
+      expect(firstBody.sender).toEqual({
+        name: "CandleMind",
+        email: "owner@gmail.com",
+      });
+      expect(firstBody.to).toEqual([{ email: "anyuser@example.com" }]);
+
+      const otpRes = await sendEmailOtp(
+        "anotheruser@outlook.com",
+        "654321",
+        "2fa_setup",
+        env
+      );
+      expect(otpRes.delivered).toBe(true);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("rejects missing or invalid EMAIL_FROM sender when using Brevo without leaking config details", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const res = await sendTestNotificationEmail("anyuser@example.com", {
+        BREVO_API_KEY: "xkeysib-test-key-123",
+        EMAIL_FROM: "",
+      });
+      expect(res.mode).toBe("brevo");
+      expect(res.delivered).toBe(false);
+      expect(res.error).toBe(
+        "Email service is not configured yet. Please try again later."
+      );
+      expect(res.error).not.toContain(".env");
+      expect(res.error).not.toContain("BREVO_API_KEY");
+      expect(warnSpy).toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 });

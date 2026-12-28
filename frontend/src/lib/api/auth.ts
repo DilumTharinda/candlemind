@@ -1,4 +1,13 @@
 import { API_BASE_URL, request } from "../apiClient";
+import type {
+  AssertionResult,
+  RegistrationResult,
+  ServerAuthenticationOptions,
+  ServerRegistrationOptions,
+} from "../webauthn";
+
+export type MfaMethod = "passkey" | "totp" | "email_otp";
+export type MfaPreference = "auto" | "passkey" | "totp" | "email_otp";
 
 export interface HealthStatus {
   status: string;
@@ -24,11 +33,22 @@ export interface UserProfile {
   email: string;
   auth_provider: string;
   is_verified: boolean;
+  has_password?: boolean;
   two_factor_enabled: boolean;
-  two_factor_method: "totp" | "email_otp" | null;
+  two_factor_method: MfaMethod | null;
+  mfa_methods?: MfaMethod[];
+  mfa_preferred_method?: MfaPreference;
   preferred_ai_model?: string;
   default_min_rr?: number;
   available_models?: AiModelOption[];
+  created_at: string;
+}
+
+export interface PasskeyItem {
+  id: string;
+  device_name: string;
+  backed_up: boolean;
+  last_used_at: string | null;
   created_at: string;
 }
 
@@ -43,7 +63,6 @@ export function updateUserPreferences(
   });
 }
 
-
 export interface AuthTokenResponse {
   access_token: string;
   refresh_token: string;
@@ -54,7 +73,9 @@ export interface AuthTokenResponse {
 
 export interface TwoFactorChallengeResponse {
   requires_2fa: true;
-  two_factor_method: "totp" | "email_otp";
+  two_factor_method: MfaMethod;
+  selected_method?: MfaMethod;
+  available_methods?: MfaMethod[];
   two_factor_token: string;
   message: string;
 }
@@ -104,13 +125,90 @@ export function loginUser(
   });
 }
 
+export function forgotPasswordRequest(
+  email: string
+): Promise<{ message: string }> {
+  return request<{ message: string }>("/api/v1/auth/forgot-password", {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
+}
+
+export function resetPasswordRequest(payload: {
+  email: string;
+  code: string;
+  new_password: string;
+}): Promise<{ message: string }> {
+  return request<{ message: string }>("/api/v1/auth/reset-password", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function sendChangePasswordCode(
+  accessToken: string
+): Promise<{ code_sent: boolean; email_delivered: boolean; message: string }> {
+  return request("/api/v1/auth/change-password/send-code", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+}
+
+export function changePasswordRequest(
+  accessToken: string,
+  payload: {
+    current_password?: string;
+    email_code?: string;
+    new_password: string;
+  }
+): Promise<AuthTokenResponse & { message: string }> {
+  return request("/api/v1/auth/change-password", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchPendingMfaChallenge(): Promise<{
+  two_factor_token: string;
+  two_factor_method: MfaMethod;
+  selected_method: MfaMethod;
+  available_methods: MfaMethod[];
+}> {
+  return request("/api/v1/auth/mfa/challenge", {
+    method: "GET",
+    cache: "no-store",
+  });
+}
+
+export function sendMfaLoginEmailOtp(
+  twoFactorToken: string
+): Promise<{ email_delivered: boolean; message: string }> {
+  return request("/api/v1/auth/mfa/send-email-otp", {
+    method: "POST",
+    body: JSON.stringify({ two_factor_token: twoFactorToken }),
+  });
+}
+
 export function verifyTwoFactorLogin(
   twoFactorToken: string,
-  code: string
+  code: string,
+  method?: "totp" | "email_otp"
 ): Promise<AuthTokenResponse> {
   return request<AuthTokenResponse>("/api/v1/auth/2fa/verify", {
     method: "POST",
-    body: JSON.stringify({ two_factor_token: twoFactorToken, code }),
+    body: JSON.stringify({ two_factor_token: twoFactorToken, code, method }),
+  });
+}
+
+export function updateMfaPreference(
+  accessToken: string,
+  preferred_method: MfaPreference
+): Promise<{ message: string; user: UserProfile }> {
+  return request("/api/v1/auth/mfa/preference", {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ preferred_method }),
   });
 }
 
@@ -142,7 +240,11 @@ export function confirmTwoFactor(
 
 export function disableTwoFactor(
   accessToken: string,
-  payload: { code?: string; send_email_code?: boolean }
+  payload: {
+    method?: "totp" | "email_otp";
+    code?: string;
+    send_email_code?: boolean;
+  }
 ): Promise<{
   message: string;
   user?: UserProfile;
@@ -158,23 +260,85 @@ export function disableTwoFactor(
   );
 }
 
-export function refreshSession(
-  refreshToken: string
+export function listPasskeys(
+  accessToken: string
+): Promise<{ passkeys: PasskeyItem[] }> {
+  return request("/api/v1/auth/passkeys", {
+    method: "GET",
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+}
+
+export function fetchPasskeyRegisterOptions(
+  accessToken: string
+): Promise<ServerRegistrationOptions> {
+  return request("/api/v1/auth/passkeys/register/options", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+}
+
+export function verifyPasskeyRegister(
+  accessToken: string,
+  payload: RegistrationResult & { device_name?: string }
+): Promise<{ message: string; passkey: PasskeyItem; user: UserProfile }> {
+  return request("/api/v1/auth/passkeys/register/verify", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deletePasskey(
+  accessToken: string,
+  passkeyId: string
+): Promise<{ message: string; user: UserProfile }> {
+  return request(`/api/v1/auth/passkeys/${encodeURIComponent(passkeyId)}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+}
+
+export function fetchPasskeyMfaOptions(
+  twoFactorToken: string
+): Promise<ServerAuthenticationOptions> {
+  return request("/api/v1/auth/mfa/passkey/options", {
+    method: "POST",
+    body: JSON.stringify({ two_factor_token: twoFactorToken }),
+  });
+}
+
+export function verifyPasskeyMfa(
+  twoFactorToken: string,
+  payload: AssertionResult
 ): Promise<AuthTokenResponse> {
+  return request("/api/v1/auth/mfa/passkey/verify", {
+    method: "POST",
+    body: JSON.stringify({
+      two_factor_token: twoFactorToken,
+      ...payload,
+    }),
+  });
+}
+
+/**
+ * Uses the server-set HttpOnly refresh cookie automatically via credentials: "include".
+ * Never reads or persists refresh tokens in localStorage or JS-accessible cookies.
+ */
+export function refreshSession(): Promise<AuthTokenResponse> {
   return request<AuthTokenResponse>("/api/v1/auth/refresh", {
     method: "POST",
-    body: JSON.stringify({ refresh_token: refreshToken }),
+    body: JSON.stringify({}),
   });
 }
 
 export function logoutUser(
-  accessToken: string,
-  refreshToken: string
+  accessToken: string
 ): Promise<{ message: string }> {
   return request<{ message: string }>("/api/v1/auth/logout", {
     method: "POST",
     headers: { Authorization: `Bearer ${accessToken}` },
-    body: JSON.stringify({ refresh_token: refreshToken }),
+    body: JSON.stringify({}),
   });
 }
 
@@ -184,4 +348,3 @@ export function fetchCurrentUser(accessToken: string): Promise<UserProfile> {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
 }
-

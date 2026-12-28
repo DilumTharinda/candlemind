@@ -33,7 +33,7 @@ import type {
   SmcOrderBlockDto,
 } from "../../../lib/api";
 import type { LiveCandleTick } from "../../../lib/exchangeWs";
-import { AiPredictionOverlay } from "../../../features/ai-prediction/overlay/AiPredictionOverlay";
+import { VectorOverlay as AiPredictionOverlay } from "../../../features/vector-engine/overlay/VectorOverlay";
 import {
   findPredictionAnchorIndex,
   resolveEffectiveTargets,
@@ -833,6 +833,8 @@ export const TradingChart = memo(function TradingChart({
         lineStyle,
         priceLineVisible: false,
         lastValueVisible: false,
+        // Keep distant overlay lines (e.g. cumulative VWAP/MA) from stretching the main Y-axis
+        ...(scaleId !== "left" ? { autoscaleInfoProvider: () => null } : {}),
       });
       series.setData(
         points.map((p) => ({ time: p.time as UTCTimestamp, value: p.value }))
@@ -1184,28 +1186,43 @@ export const TradingChart = memo(function TradingChart({
       return;
     }
 
-    // Anchor index computed once so BOTH vertical bounds AND horizontal zoom target the exact prediction footprint
+    // Anchor index & canonical entry computed once so BOTH vertical bounds AND horizontal zoom target the exact prediction footprint
     const anchorIdx =
       candles.length > 0
         ? findPredictionAnchorIndex(candles, predictionOverlay.createdAt)
         : 0;
-
-    // Invisible 2-point bounds series anchored at anchorIdx so Lightweight Charts autoScale tightly frames Entry, SL, TP1, TP2 & Entry Zone for BOTH live and historical predictions
     const effectiveTargets = resolveEffectiveTargets(predictionOverlay);
+    const ecPlan = predictionOverlay.executionPlan?.entryConfirmation;
+    const isBreakFirstLine =
+      ecPlan?.setupStyle === "trendline_break" ||
+      ecPlan?.setupStyle === "break_and_retest";
+    const canonicalEntryPrice =
+      ecPlan?.postConfirmationEntryPrice ??
+      (ecPlan
+        ? isBreakFirstLine
+          ? ecPlan.retestLevel
+          : ecPlan.confirmationPrice
+        : predictionOverlay.entry);
+
+    // Invisible 2-point bounds series anchored at anchorIdx so Lightweight Charts autoScale tightly frames Entry, Retest, SL, TP1, TP2 & Entry Zone for BOTH live and historical predictions
     if (chart && candles.length >= 2) {
+      const anchorCandle = candles[Math.max(0, Math.min(candles.length - 1, anchorIdx))];
       const prices = [
         predictionOverlay.entry,
+        canonicalEntryPrice,
+        ...(typeof ecPlan?.retestLevel === "number" ? [ecPlan.retestLevel] : []),
         ...(predictionOverlay.stopLoss !== null ? [predictionOverlay.stopLoss] : []),
         ...(predictionOverlay.entryZone
           ? [predictionOverlay.entryZone.low, predictionOverlay.entryZone.high]
           : []),
+        ...(anchorCandle ? [anchorCandle.high, anchorCandle.low] : []),
         ...effectiveTargets.map((t) => t.price),
       ].filter((p) => Number.isFinite(p) && p > 0);
       const minP = Math.min(...prices);
       const maxP = Math.max(...prices);
-      const span = Math.max(maxP - minP, predictionOverlay.entry * 0.015);
-      const paddedHigh = maxP + span * 0.12;
-      const paddedLow = Math.max(0.000001, minP - span * 0.1);
+      const span = Math.max(maxP - minP, canonicalEntryPrice * 0.015);
+      const paddedHigh = maxP + span * 0.14;
+      const paddedLow = Math.max(0.000001, minP - span * 0.12);
       const i1 = Math.max(0, Math.min(candles.length - 2, anchorIdx - 1));
       const i2 = Math.max(i1 + 1, Math.min(candles.length - 1, i1 + 1));
       const tLow = candles[i1].time;
@@ -1238,18 +1255,6 @@ export const TradingChart = memo(function TradingChart({
       boundsSeries.setData(boundsPoints);
       predictionBoundsSeriesRef.current = boundsSeries;
     }
-
-    const ecPlan = predictionOverlay.executionPlan?.entryConfirmation;
-    const isBreakFirstLine =
-      ecPlan?.setupStyle === "trendline_break" ||
-      ecPlan?.setupStyle === "break_and_retest";
-    const canonicalEntryPrice =
-      ecPlan?.postConfirmationEntryPrice ??
-      (ecPlan
-        ? isBreakFirstLine
-          ? ecPlan.retestLevel
-          : ecPlan.confirmationPrice
-        : predictionOverlay.entry);
 
     predictionLinesRef.current.push(
       series.createPriceLine({
@@ -1325,7 +1330,7 @@ export const TradingChart = memo(function TradingChart({
           const to = anchorIdx + horizonBars + rightExtraBars;
           chart.priceScale(appearance.priceScalePosition).applyOptions({
             autoScale: true,
-            scaleMargins: { top: 0.12, bottom: 0.16 },
+            scaleMargins: { top: 0.1, bottom: 0.14 },
           });
           chart.timeScale().setVisibleLogicalRange({ from, to });
         } catch {

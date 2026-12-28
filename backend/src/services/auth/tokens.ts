@@ -1,4 +1,5 @@
 import { SignJWT, jwtVerify } from "jose";
+import type { MfaMethod } from "../../schemas/auth";
 
 export const ACCESS_TOKEN_TTL_SECONDS = 15 * 60; // 15 minutes
 export const REFRESH_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days
@@ -6,6 +7,7 @@ export const TWO_FACTOR_CHALLENGE_TTL_SECONDS = 5 * 60; // 5 minutes
 export const OAUTH_STATE_TTL_SECONDS = 10 * 60; // 10 minutes
 
 const JWT_ISSUER = "candlemind";
+const VALID_MFA_METHODS = new Set<string>(["passkey", "totp", "email_otp"]);
 
 export interface AccessTokenPayload {
   sub: string;
@@ -15,7 +17,8 @@ export interface AccessTokenPayload {
 export interface TwoFactorChallengePayload {
   sub: string;
   email: string;
-  method: "totp" | "email_otp";
+  method: MfaMethod;
+  allowed_methods: MfaMethod[];
 }
 
 function getSecretKey(secret: string): Uint8Array {
@@ -59,13 +62,23 @@ export async function verifyAccessToken(
 }
 
 export async function signTwoFactorChallengeToken(
-  payload: TwoFactorChallengePayload,
+  payload: {
+    sub: string;
+    email: string;
+    method: MfaMethod;
+    allowed_methods?: MfaMethod[];
+  },
   secret: string,
   ttlSeconds: number = TWO_FACTOR_CHALLENGE_TTL_SECONDS
 ): Promise<string> {
+  const allowed =
+    payload.allowed_methods && payload.allowed_methods.length > 0
+      ? payload.allowed_methods
+      : [payload.method];
   return new SignJWT({
     email: payload.email,
     method: payload.method,
+    allowed_methods: allowed,
     purpose: "2fa_challenge",
   })
     .setProtectedHeader({ alg: "HS256" })
@@ -84,16 +97,31 @@ export async function verifyTwoFactorChallengeToken(
     issuer: JWT_ISSUER,
   });
 
+  const method = payload.method;
   if (
     payload.purpose !== "2fa_challenge" ||
     typeof payload.sub !== "string" ||
     typeof payload.email !== "string" ||
-    (payload.method !== "totp" && payload.method !== "email_otp")
+    typeof method !== "string" ||
+    !VALID_MFA_METHODS.has(method)
   ) {
     throw new Error("Invalid two-factor challenge token");
   }
 
-  return { sub: payload.sub, email: payload.email, method: payload.method };
+  const rawAllowed = Array.isArray(payload.allowed_methods)
+    ? payload.allowed_methods.filter(
+        (m): m is MfaMethod =>
+          typeof m === "string" && VALID_MFA_METHODS.has(m)
+      )
+    : [];
+
+  return {
+    sub: payload.sub,
+    email: payload.email,
+    method: method as MfaMethod,
+    allowed_methods:
+      rawAllowed.length > 0 ? rawAllowed : [method as MfaMethod],
+  };
 }
 
 export async function signOAuthStateToken(

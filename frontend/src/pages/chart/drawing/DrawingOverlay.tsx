@@ -498,7 +498,7 @@ export const DrawingOverlay = memo(function DrawingOverlay({
   function startTouchDrag(
     e: ReactTouchEvent,
     drawing: ChartDrawing,
-    mode: "move" | "p1" | "p2"
+    mode: "move" | "p1" | "p2" | "sl"
   ) {
     if (
       activeTool !== "cursor" ||
@@ -520,6 +520,10 @@ export const DrawingOverlay = memo(function DrawingOverlay({
     const origPtsPx = drawing.points
       ? drawing.points.map((pt) => converter.toPixel(pt))
       : null;
+    const origStopPrice =
+      typeof drawing.stopPrice === "number" && Number.isFinite(drawing.stopPrice)
+        ? drawing.stopPrice
+        : undefined;
 
     draggedRef.current = false;
     let latestDraft: ChartDrawing | null = null;
@@ -535,7 +539,17 @@ export const DrawingOverlay = memo(function DrawingOverlay({
       const svgRect = svgRef.current?.getBoundingClientRect();
       if (!svgRect) return;
 
-      if (mode === "p1") {
+      if (mode === "sl") {
+        const raw = converter.toPoint(t.clientX - svgRect.left, t.clientY - svgRect.top);
+        if (!raw) return;
+        const isLongPos = drawing.tool === "long_position";
+        const minGap = Math.max(0.000001, Math.abs(drawing.p1.price) * 0.0005);
+        const clampedStop = isLongPos
+          ? Math.min(drawing.p1.price - minGap, raw.price)
+          : Math.max(drawing.p1.price + minGap, raw.price);
+        latestDraft = { ...drawing, stopPrice: clampedStop };
+        setDragPreview(latestDraft);
+      } else if (mode === "p1") {
         const raw = converter.toPoint(t.clientX - svgRect.left, t.clientY - svgRect.top);
         if (!raw) return;
         latestDraft = { ...drawing, p1: snapToOhlc(raw, candles, magnetMode) };
@@ -548,6 +562,7 @@ export const DrawingOverlay = memo(function DrawingOverlay({
       } else if (mode === "move" && origP1Px) {
         const nextP1 = converter.toPoint(origP1Px.x + dx, origP1Px.y + dy);
         if (!nextP1) return;
+        const dPrice = nextP1.price - drawing.p1.price;
         const nextP2 =
           origP2Px && drawing.p2
             ? converter.toPoint(origP2Px.x + dx, origP2Px.y + dy) ?? drawing.p2
@@ -560,7 +575,15 @@ export const DrawingOverlay = memo(function DrawingOverlay({
                   : drawing.points![i]
               )
             : drawing.points;
-        latestDraft = { ...drawing, p1: nextP1, p2: nextP2, points: nextPoints };
+        const nextStopPrice =
+          origStopPrice !== undefined ? origStopPrice + dPrice : undefined;
+        latestDraft = {
+          ...drawing,
+          p1: nextP1,
+          p2: nextP2,
+          points: nextPoints,
+          ...(nextStopPrice !== undefined ? { stopPrice: nextStopPrice } : {}),
+        };
         setDragPreview(latestDraft);
       }
     };
@@ -579,7 +602,7 @@ export const DrawingOverlay = memo(function DrawingOverlay({
   function startDrag(
     e: MouseEvent,
     drawing: ChartDrawing,
-    mode: "move" | "p1" | "p2"
+    mode: "move" | "p1" | "p2" | "sl"
   ) {
     if (
       activeTool !== "cursor" ||
@@ -601,6 +624,10 @@ export const DrawingOverlay = memo(function DrawingOverlay({
     const origPtsPx = drawing.points
       ? drawing.points.map((pt) => converter.toPixel(pt))
       : null;
+    const origStopPrice =
+      typeof drawing.stopPrice === "number" && Number.isFinite(drawing.stopPrice)
+        ? drawing.stopPrice
+        : undefined;
 
     draggedRef.current = false;
     let latestDraft: ChartDrawing | null = null;
@@ -614,7 +641,23 @@ export const DrawingOverlay = memo(function DrawingOverlay({
       const svgRect = svgRef.current?.getBoundingClientRect();
       if (!svgRect) return;
 
-      if (mode === "p1") {
+      if (mode === "sl") {
+        const raw = converter.toPoint(
+          ev.clientX - svgRect.left,
+          ev.clientY - svgRect.top
+        );
+        if (!raw) return;
+        const isLongPos = drawing.tool === "long_position";
+        const minGap = Math.max(0.000001, Math.abs(drawing.p1.price) * 0.0005);
+        const clampedStop = isLongPos
+          ? Math.min(drawing.p1.price - minGap, raw.price)
+          : Math.max(drawing.p1.price + minGap, raw.price);
+        latestDraft = {
+          ...drawing,
+          stopPrice: clampedStop,
+        };
+        setDragPreview(latestDraft);
+      } else if (mode === "p1") {
         const raw = converter.toPoint(
           ev.clientX - svgRect.left,
           ev.clientY - svgRect.top
@@ -639,6 +682,7 @@ export const DrawingOverlay = memo(function DrawingOverlay({
       } else if (mode === "move" && origP1Px) {
         const nextP1 = converter.toPoint(origP1Px.x + dx, origP1Px.y + dy);
         if (!nextP1) return;
+        const dPrice = nextP1.price - drawing.p1.price;
         const nextP2 =
           origP2Px && drawing.p2
             ? converter.toPoint(origP2Px.x + dx, origP2Px.y + dy) ?? drawing.p2
@@ -652,12 +696,15 @@ export const DrawingOverlay = memo(function DrawingOverlay({
                   : drawing.points![i]
               )
             : drawing.points;
+        const nextStopPrice =
+          origStopPrice !== undefined ? origStopPrice + dPrice : undefined;
 
         latestDraft = {
           ...drawing,
           p1: nextP1,
           p2: nextP2,
           points: nextPoints,
+          ...(nextStopPrice !== undefined ? { stopPrice: nextStopPrice } : {}),
         };
         setDragPreview(latestDraft);
       }
@@ -673,7 +720,8 @@ export const DrawingOverlay = memo(function DrawingOverlay({
       setDragPreview(null);
     };
 
-    document.body.style.cursor = mode === "move" ? "grabbing" : "move";
+    document.body.style.cursor =
+      mode === "move" ? "grabbing" : mode === "sl" ? "ns-resize" : "move";
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
   }
@@ -794,6 +842,29 @@ export const DrawingOverlay = memo(function DrawingOverlay({
           />
           {style.showLabel !== false && (
             <>
+              {d.text && (
+                <>
+                  <rect
+                    x={Math.max(4, width - 86 - Math.max(48, d.text.length * 6.2 + 12) - 4)}
+                    y={a.y - 10}
+                    width={Math.max(48, d.text.length * 6.2 + 12)}
+                    height={18}
+                    rx={3}
+                    fill={panelBgAlphaStrong}
+                    stroke={stroke}
+                    strokeWidth={0.9}
+                  />
+                  <text
+                    x={Math.max(10, width - 86 - Math.max(48, d.text.length * 6.2 + 12) + 2)}
+                    y={a.y + 2.5}
+                    fontSize={9.5}
+                    fontWeight={700}
+                    fill={stroke}
+                  >
+                    {d.text}
+                  </text>
+                </>
+              )}
               <rect
                 x={Math.max(4, width - 86)}
                 y={a.y - 10}
@@ -1067,6 +1138,29 @@ export const DrawingOverlay = memo(function DrawingOverlay({
             strokeWidth={strokeWidth}
             strokeDasharray={dash}
           />
+          {d.text && style.showLabel !== false && (
+            <>
+              <rect
+                x={rx + 4}
+                y={Math.max(2, ry - 15)}
+                width={Math.max(46, d.text.length * 5.9 + 12)}
+                height={14}
+                rx={3}
+                fill={panelBgAlphaStrong}
+                stroke={stroke}
+                strokeWidth={0.85}
+              />
+              <text
+                x={rx + 10}
+                y={Math.max(12, ry - 5)}
+                fontSize={9}
+                fontWeight={700}
+                fill={stroke}
+              >
+                {d.text}
+              </text>
+            </>
+          )}
         </g>
       );
     }
@@ -1312,7 +1406,7 @@ export const DrawingOverlay = memo(function DrawingOverlay({
               fontWeight={700}
               fill={stroke}
             >
-              {fmtPrice(d.p1.price)}
+              {d.text ? `${d.text} · ${fmtPrice(d.p1.price)}` : fmtPrice(d.p1.price)}
             </text>
           )}
         </g>
@@ -2116,8 +2210,13 @@ export const DrawingOverlay = memo(function DrawingOverlay({
       const entry = d.p1.price;
       const target = d.p2.price;
       const reward = Math.abs(target - entry);
-      const risk = reward * 0.5;
-      const stopPrice = isLong ? entry - risk : entry + risk;
+      const stopPrice =
+        typeof d.stopPrice === "number" && Number.isFinite(d.stopPrice)
+          ? d.stopPrice
+          : isLong
+            ? entry - reward * 0.5
+            : entry + reward * 0.5;
+      const risk = Math.abs(entry - stopPrice);
       const stopPixel = converter.toPixel({ time: d.p1.time, price: stopPrice });
       const stopY = stopPixel ? stopPixel.y : a.y + (isLong ? 40 : -40);
       const boxLeft = Math.min(a.x, b.x);
@@ -2128,7 +2227,7 @@ export const DrawingOverlay = memo(function DrawingOverlay({
       const riskH = Math.max(8, Math.abs(stopY - a.y));
       const rewardPct = entry > 0 ? (reward / entry) * 100 : 0;
       const riskPct = entry > 0 ? (risk / entry) * 100 : 0;
-      const rr = risk > 0 ? reward / risk : 2;
+      const rr = risk > 0 ? reward / risk : 0;
       const midX = boxLeft + boxWidth / 2;
 
       return (
@@ -2223,6 +2322,7 @@ export const DrawingOverlay = memo(function DrawingOverlay({
           </text>
           {drawHandle(a.x, a.y, neutralLine, "lp0")}
           {drawHandle(b.x, b.y, "#089981", "lp1")}
+          {drawHandle(midX, stopY, "#f23645", "lpsl")}
         </g>
       );
     }
@@ -2288,6 +2388,32 @@ export const DrawingOverlay = memo(function DrawingOverlay({
   const selectedP1 = selectedObj ? converter.toPixel(selectedObj.p1) : null;
   const selectedP2 =
     selectedObj && selectedObj.p2 ? converter.toPixel(selectedObj.p2) : null;
+  const selectedSlHandle = (() => {
+    if (
+      !selectedObj ||
+      (selectedObj.tool !== "long_position" &&
+        selectedObj.tool !== "short_position") ||
+      !selectedObj.p2 ||
+      !selectedP1 ||
+      !selectedP2
+    ) {
+      return null;
+    }
+    const isLongPos = selectedObj.tool === "long_position";
+    const reward = Math.abs(selectedObj.p2.price - selectedObj.p1.price);
+    const slPrice =
+      typeof selectedObj.stopPrice === "number" &&
+      Number.isFinite(selectedObj.stopPrice)
+        ? selectedObj.stopPrice
+        : isLongPos
+          ? selectedObj.p1.price - reward * 0.5
+          : selectedObj.p1.price + reward * 0.5;
+    const slPx = converter.toPixel({ time: selectedObj.p1.time, price: slPrice });
+    if (!slPx) return null;
+    const boxLeft = Math.min(selectedP1.x, selectedP2.x);
+    const boxWidth = Math.max(120, Math.abs(selectedP2.x - selectedP1.x));
+    return { x: boxLeft + boxWidth / 2, y: slPx.y };
+  })();
 
   return (
     <div className="pointer-events-none absolute left-0 top-0 z-10 h-full w-full">
@@ -2402,6 +2528,28 @@ export const DrawingOverlay = memo(function DrawingOverlay({
                     r={6.5}
                     fill="#38bdf8"
                     stroke={isDark ? "#ffffff" : "#0369a1"}
+                    strokeWidth={2}
+                  />
+                </g>
+              )}
+              {selectedSlHandle && (
+                <g
+                  className="pointer-events-auto cursor-ns-resize touch-none"
+                  onMouseDown={(e) => startDrag(e, selectedObj, "sl")}
+                  onTouchStart={(e) => startTouchDrag(e, selectedObj, "sl")}
+                >
+                  <circle
+                    cx={selectedSlHandle.x}
+                    cy={selectedSlHandle.y}
+                    r={16}
+                    fill="transparent"
+                  />
+                  <circle
+                    cx={selectedSlHandle.x}
+                    cy={selectedSlHandle.y}
+                    r={6.5}
+                    fill="#f23645"
+                    stroke={isDark ? "#ffffff" : "#991b1b"}
                     strokeWidth={2}
                   />
                 </g>

@@ -9,16 +9,18 @@ import {
   type MarketCategory,
   type Timeframe,
 } from "../schemas/market";
-import { SUPPORTED_AI_MODEL_IDS } from "../services/ai/gemini";
-import { runLiveBacktestForSymbol } from "../services/ai/backtest";
+import { SUPPORTED_AI_MODEL_IDS } from "../services/vector-engine/gemini";
+import { runLiveBacktestForSymbol } from "../services/watcher/backtest";
 import {
   createDrawingModeTrackEntry,
   evaluateOpenPredictions,
   generateReviewForPrediction,
   getTrackRecordHistory,
   setPredictionTrackingEnabled,
+  updatePredictionNotificationSettings,
   updatePredictionTradeJournal,
-} from "../services/ai/outcomeEvaluator";
+} from "../services/watcher";
+import { recordInAppNotification } from "../services/notifications/dispatcher";
 import {
   chatOnSavedPrediction,
   chatWithChartAnalyst,
@@ -29,8 +31,8 @@ import {
   listPredictionChatMessages,
   listUserPredictions,
   type PredictionDto,
-} from "../services/ai/predictionEngine";
-import { explainWhyNotCoin, screenBestCoins } from "../services/ai/screener";
+} from "../services/vector-engine";
+import { explainWhyNotCoin, screenBestCoins } from "../services/candle-radar";
 import { createAuthRepository } from "../services/auth/repository";
 import type { Env } from "../types/env";
 
@@ -105,6 +107,27 @@ const TradeJournalUpdateSchema = z.object({
   actual_exit_price: z.coerce.number().positive().optional(),
   notes: z.string().trim().max(800).nullable().optional(),
   mistake_tag: z.string().trim().max(64).nullable().optional(),
+});
+
+const ChannelToggleSchema = z.object({
+  in_app: z.boolean().optional(),
+  email: z.boolean().optional(),
+});
+
+const PredictionNotificationUpdateSchema = z.object({
+  in_app_enabled: z.boolean().optional(),
+  email_enabled: z.boolean().optional(),
+  events: z
+    .object({
+      entry_confirmed: ChannelToggleSchema.optional(),
+      tp1_hit: ChannelToggleSchema.optional(),
+      tp2_hit: ChannelToggleSchema.optional(),
+      sl_hit: ChannelToggleSchema.optional(),
+      invalidated: ChannelToggleSchema.optional(),
+      expired: ChannelToggleSchema.optional(),
+      stagnation_warning: ChannelToggleSchema.optional(),
+    })
+    .optional(),
 });
 
 async function loadUserAiPrefs(
@@ -195,6 +218,30 @@ predictionsRoute.post("/analyze", async (c) => {
       forceRefresh: parsed.data.forceRefresh ?? false,
       env: c.env,
     });
+
+    // Record a real in-app notification when a fresh actionable AI prediction is generated
+    if (
+      !prediction.cached &&
+      (prediction.direction === "long" || prediction.direction === "short")
+    ) {
+      const tp1 = prediction.targets?.[0]?.price;
+      const dirLabel = prediction.direction === "long" ? "Long" : "Short";
+      const summaryParts = [
+        `${dirLabel} Setup at $${prediction.entry_price} (${prediction.confidence}% confidence).`,
+      ];
+      if (tp1) summaryParts.push(`TP1 $${tp1}`);
+      if (prediction.stop_loss) summaryParts.push(`SL $${prediction.stop_loss}`);
+      await recordInAppNotification({
+        userId: user.id,
+        predictionId: prediction.id,
+        symbol: prediction.symbol,
+        market: prediction.market,
+        condition: "event:ai_prediction",
+        price: prediction.entry_price,
+        message: `${prediction.symbol} (${dirLabel}): AI Prediction Triggered — ${summaryParts.join(" · ")}`,
+        env: c.env,
+      });
+    }
 
     return c.json({ prediction }, 200);
   } catch (err) {
@@ -796,6 +843,71 @@ predictionsRoute.patch("/:id/trade-journal", async (c) => {
             err instanceof Error
               ? err.message
               : "Unable to update trade journal.",
+        },
+      },
+      500
+    );
+  }
+});
+
+predictionsRoute.patch("/:id/notifications", async (c) => {
+  let rawBody: unknown;
+  try {
+    rawBody = await c.req.json();
+  } catch {
+    return c.json(
+      {
+        error: {
+          code: "INVALID_JSON",
+          message: "Request body must be valid JSON.",
+        },
+      },
+      400
+    );
+  }
+
+  const parsed = PredictionNotificationUpdateSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return c.json(
+      {
+        error: {
+          code: "VALIDATION_ERROR",
+          message:
+            parsed.error.issues[0]?.message ??
+            "Invalid prediction notification settings.",
+        },
+      },
+      400
+    );
+  }
+
+  const user = c.get("authUser");
+  const id = c.req.param("id");
+  try {
+    const entry = await updatePredictionNotificationSettings({
+      userId: user.id,
+      predictionId: id,
+      settings: parsed.data as Parameters<
+        typeof updatePredictionNotificationSettings
+      >[0]["settings"],
+      env: c.env,
+    });
+    if (!entry) {
+      return c.json(
+        { error: { code: "NOT_FOUND", message: "Prediction not found." } },
+        404
+      );
+    }
+    return c.json({ entry }, 200);
+  } catch (err) {
+    return c.json(
+      {
+        error: {
+          code: "NOTIFICATION_SETTINGS_UPDATE_FAILED",
+          message:
+            err instanceof Error
+              ? err.message
+              : "Unable to update prediction notification settings.",
         },
       },
       500

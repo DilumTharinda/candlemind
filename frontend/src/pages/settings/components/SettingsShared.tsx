@@ -6,12 +6,12 @@ import type {
 } from "../../../lib/api";
 
 export type SettingsSectionId =
-  | "ai"
-  | "chart"
-  | "risk"
-  | "dashboard"
-  | "alerts"
   | "security"
+  | "ai"
+  | "risk"
+  | "alerts"
+  | "chart"
+  | "dashboard"
   | "data";
 
 export const SETTINGS_SECTIONS: Array<{
@@ -21,46 +21,46 @@ export const SETTINGS_SECTIONS: Array<{
   description: string;
 }> = [
   {
+    id: "security",
+    label: "Account & Security",
+    shortLabel: "Security",
+    description: "Profile, password & multi-factor auth",
+  },
+  {
     id: "ai",
     label: "AI & Analysis",
     shortLabel: "AI Engine",
-    description: "Gemini model, R:R, market & exchange defaults",
-  },
-  {
-    id: "chart",
-    label: "Chart & Display",
-    shortLabel: "Chart",
-    description: "Theme, timezone & AI overlay defaults",
+    description: "Gemini model, market, exchange & timeframe",
   },
   {
     id: "risk",
     label: "Risk Management",
     shortLabel: "Risk",
-    description: "Account equity, risk % & daily loss guard",
+    description: "Equity, risk %, daily loss cap & min R:R",
+  },
+  {
+    id: "alerts",
+    label: "Alerts & Notifications",
+    shortLabel: "Alerts",
+    description: "In-app & email alerts, proximity & test mail",
+  },
+  {
+    id: "chart",
+    label: "Chart & Appearance",
+    shortLabel: "Appearance",
+    description: "Theme, seasonal effects, timezone & overlays",
   },
   {
     id: "dashboard",
     label: "Dashboard Layout",
     shortLabel: "Dashboard",
-    description: "Choose visible widgets, live chart & news slider",
-  },
-  {
-    id: "alerts",
-    label: "Alerts & Email",
-    shortLabel: "Alerts",
-    description: "Price proximity & outcome notifications",
-  },
-  {
-    id: "security",
-    label: "Account & Security",
-    shortLabel: "Security",
-    description: "Profile & two-factor authentication",
+    description: "Visible widgets, live chart & news slider",
   },
   {
     id: "data",
-    label: "Storage Management",
+    label: "Storage & Data",
     shortLabel: "Storage",
-    description: "Clean unused old news, cache & expired tokens",
+    description: "News & candle retention, cleanup & cache",
   },
 ];
 
@@ -96,6 +96,7 @@ export const MARKET_DEFAULTS: Array<{ value: MarketCategory; label: string }> = 
   { value: "spot", label: "Crypto Spot" },
   { value: "futures", label: "Crypto Futures" },
   { value: "stocks", label: "Stocks" },
+  { value: "indices", label: "Indices" },
   { value: "etfs", label: "ETFs" },
   { value: "forex", label: "Forex" },
   { value: "commodities", label: "Commodities" },
@@ -110,7 +111,7 @@ export const EXCHANGE_DEFAULTS = [
   { value: "kraken", label: "Kraken" },
 ] as const;
 
-export const TIMEFRAME_DEFAULTS = ["15m", "1h", "4h", "1d"] as const;
+export const TIMEFRAME_DEFAULTS = ["5m", "15m", "1h", "4h", "1d"] as const;
 export const RR_DEFAULTS = [1.5, 2.0, 2.5, 3.0] as const;
 export const PROXIMITY_DEFAULTS = [0.5, 1.0, 1.5, 2.0] as const;
 

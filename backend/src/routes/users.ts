@@ -5,11 +5,12 @@ import { UpdateUserSettingsSchema, type UserProfile } from "../schemas/auth";
 import {
   AI_MODEL_CATALOG,
   normalizeGeminiModelId,
-} from "../services/ai/gemini";
+} from "../services/vector-engine/gemini";
 import {
   createAuthRepository,
   type UserRecord,
 } from "../services/auth/repository";
+import { toUserProfile as toBaseUserProfile } from "./auth/helpers";
 import {
   getUserPreferencesWithStats,
   purgeOldNewsData,
@@ -23,20 +24,15 @@ export const usersRoute = new Hono<{
   Variables: AuthVariables;
 }>();
 
-function toUserProfile(user: UserRecord): UserProfile {
+function toUserProfile(user: UserRecord, passkeyCount?: number): UserProfile {
+  const base = toBaseUserProfile(user, passkeyCount);
   const parsedMinRr = Number(user.default_min_rr);
   return {
-    id: user.id,
-    email: user.email,
-    auth_provider: user.auth_provider,
-    is_verified: user.is_verified,
-    two_factor_enabled: user.two_factor_enabled,
-    two_factor_method: user.two_factor_method,
+    ...base,
     preferred_ai_model: normalizeGeminiModelId(user.preferred_ai_model),
     default_min_rr:
       Number.isFinite(parsedMinRr) && parsedMinRr >= 1 ? parsedMinRr : 1.5,
     available_models: AI_MODEL_CATALOG,
-    created_at: user.created_at,
   };
 }
 
@@ -57,7 +53,8 @@ usersRoute.get("/me", requireAuth, async (c) => {
     );
   }
 
-  return c.json(toUserProfile(user), 200);
+  const passkeys = await repo.listUserPasskeys(user.id).catch(() => []);
+  return c.json(toUserProfile(user, passkeys.length), 200);
 });
 
 usersRoute.patch("/me", requireAuth, async (c) => {

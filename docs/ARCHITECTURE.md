@@ -78,16 +78,20 @@ The built React (Vite) frontend is hosted on **Cloudflare Pages** (free tier, un
 Following Phase 9.5 hardening, all large monolithic files were decomposed into small, focused domain modules with zero runtime or API regressions:
 
 ### Backend (`backend/src/`)
-- **`services/ai/prediction/`** (`types.ts`, `prompts.ts`, `deterministicVerdict.ts`, `riskGateAndAssembly.ts`, `orchestrator.ts`, `repository.ts`, `chatAnalyst.ts`) — re-exported by thin `services/ai/predictionEngine.ts` barrel.
-- **`services/ai/outcome/`** (`rules.ts` with Real-Market Confirmation v2 dual-path rules, `evaluator.ts`) — re-exported by `services/ai/outcomeEvaluator.ts`.
-- **`services/ai/screener/`** (`universes.ts`, `scanner.ts`, `whyNot.ts`) — re-exported by `services/ai/screener.ts`.
+- **`services/candle-radar/`** (`index.ts`, `universes.ts`, `scanner.ts`, `whyNot.ts`) — **CandleRadar** multi-market screener & why-not diagnostics.
+- **`services/trend-follower/`** (`index.ts`, `types.ts`, `scoring.ts`, `mtfAlignment.ts`) — **TrendFollower** closed-candle indicators, patterns, SMC, regime & MTF alignment.
+- **`services/vector-engine/`** (`index.ts`, `orchestrator.ts`, `multiAgentPipeline.ts`, `deterministicVerdict.ts`, `prompts.ts`, `repository.ts`, `types.ts`, `traderContext.ts`, `macroFundamentals.ts`, `gemini.ts`, `chatAnalyst.ts`) — **Vector Engine** AI thesis synthesis & chat analyst.
+- **`services/flame-guard/`** (`index.ts`, `calibration.ts`, `precheck.ts`, `riskGate.ts`) — **FlameGuard** asymmetric risk gate, Brier calibration, FR-25 cache precheck & position sizing.
+- **`services/green-light/`** (`index.ts`, `types.ts`, `playbook.ts`) — **GreenLight** live 4- to 5-point entry confirmation playbooks & historical Step-1 lookback.
+- **`services/watcher/`** (`index.ts`, `rules.ts`, `evaluator.ts`, `backtest.ts`) — **Watcher** outcome evaluation, real-money journal stats & historical backtesting.
 - **`services/exchange/marketData/`** (`catalogs.ts`, `cryptoAdapters.ts`, `yahooAdapter.ts`, `candlesService.ts`) — re-exported by `services/exchange/marketData.ts`.
-- **`services/signals/`** (`types.ts`, `scoring.ts`, `mtfAlignment.ts`, `index.ts`) and **`services/news/`** (`classifier.ts`, `fetchers.ts`, `repository.ts`, `index.ts`).
-- **`services/notifications/`** (`dispatcher.ts`) — per-event in-app alert + Resend email notification dispatcher gated by user notification preferences.
-- **`routes/auth/`** (`helpers.ts`, `credentials.ts`, `oauth.ts`, `twoFactor.ts`) mounted by `routes/auth.ts`.
+- **`services/news/`** (`classifier.ts`, `fetchers.ts`, `repository.ts`, `index.ts`) and **`services/notifications/`** (`emailProvider.ts`, `dispatcher.ts` — Brevo transactional email provider & per-event alert dispatcher).
+- **`services/auth/`** (`crypto.ts`, `emailOtp.ts`, `googleOAuth.ts`, `password.ts`, `repository.ts`, `tokens.ts`, `totp.ts`, `webauthn.ts`) and **`routes/auth/`** (`helpers.ts`, `credentials.ts`, `oauth.ts`, `twoFactor.ts`, `passkeys.ts`) mounted by `routes/auth.ts`.
 
 ### Frontend (`frontend/src/`)
-- **`features/ai-prediction/`** — isolated AI prediction domain (`entryConfirmationEvaluator.ts`, `overlay/{helpers.ts,AiPredictionOverlay.tsx}`, `panel/{panelHelpers.ts,PredictionIcons.tsx,PredictionPanel.tsx}`).
-- **`lib/api/`** — split domain API modules (`auth`, `preferences`, `market`, `news`, `predictions`, `screener`, `trackRecord`, `index.ts`).
-- **`pages/{chart,settings,screener,news,dashboard,track-record}/`** — page-scoped folders including **`pages/track-record/`** (`TrackRecordPage`, `RealMoneyPerformanceHero`, `AnalysisTrackCard`, `AnalysisDetailSubPage`, `TradeJournalModal`, `NotificationPrefsDrawer`) and **`pages/chart/TrackDrawingSetupModal.tsx`**, with lazy-loaded heavy modals/drawers (`ChartSettingsModal`, `DrawingSettingsModal`, `SymbolSearchModal`, `PredictionPanel`, `SignalsDrawer`, `LiquidationHeatmapCanvas`, `SecurityTab` isolating `qrcode.react`) and lazy-loaded public routes (`HomePage`, `LoginPage`, `SignupPage`).
-- **Rendering Performance:** Heavy chart subtrees (`TradingChart`, `DrawingOverlay`, `AiPredictionOverlay`, `ChartDrawingToolbar`, `PredictionPanel`, `SignalsDrawer`) are wrapped in `React.memo`, while `TradingChart` drives synchronous `renderTick` updates on pan, zoom, and vertical price-scale drags for crisp 60fps overlay alignment.
+- **`features/vector-engine/`** — `convertAiToDrawings.ts`, `overlay/{helpers.ts,VectorOverlay.tsx}`, `panel/{panelHelpers.ts,VectorIcons.tsx,VectorPanel.tsx}`.
+- **`features/green-light/`** — `index.ts`, `greenLightEvaluator.ts`.
+- **`features/trend-follower/`** — `index.ts`, `TrendFollowerDrawer.tsx`.
+- **`lib/api/`** — split domain API modules (`auth`, `preferences`, `market`, `news`, `predictions`, `candleRadar`, `watcher`, `index.ts`) plus **`lib/webauthn.ts`** for native Passkey ceremonies.
+- **`pages/{about,candle-radar,watcher,chart,dashboard,news,settings}/`** — page-scoped folders including **`pages/about/AboutPage.tsx`** (static full-width 6-Step Prediction Roadmap), **`pages/watcher/`** (`WatcherPage`, `RealMoneyPerformanceHero`, `WatcherCard`, `WatcherDetailSubPage`, `TradeJournalModal`, `WatcherNotificationDrawer`, `WatcherHelpers`), **`pages/candle-radar/`** (`CandleRadarPage`, `CandleRadarDropdown`, `CandleRadarVisuals`), **`pages/ForgotPasswordPage.tsx`**, **`pages/PublicLiveChartPage.tsx`**, and **`components/NotificationCenterPanel.tsx`**. Legacy routes `/screener` and `/track-record` redirect to `/candle-radar` and `/watcher`.
+- **Rendering Performance:** Heavy chart subtrees (`TradingChart`, `DrawingOverlay`, `VectorOverlay`, `ChartDrawingToolbar`, `VectorPanel`, `TrendFollowerDrawer`) are wrapped in `React.memo`, with lazy-loaded routes/modals and synchronous `renderTick` pan/zoom/price-scale overlay sync.

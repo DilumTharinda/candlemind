@@ -74,9 +74,12 @@ describe("Phase 2 — Google Sign-In & Two-Factor Authentication (FR-2, FR-3, FR
       TEST_ENV
     );
     expect(linkRes.status).toBe(302);
-    expect(linkRes.headers.get("Location")).toContain(
-      "http://localhost:5173/auth/callback#refresh_token="
+    // Hardened: OAuth redirect contains NO tokens in URL hash; refresh token is in HttpOnly cookie
+    expect(linkRes.headers.get("Location")).toBe(
+      "http://localhost:5173/auth/callback"
     );
+    expect(linkRes.headers.get("Set-Cookie")).toContain("cm_refresh_token=");
+    expect(linkRes.headers.get("Set-Cookie")).toContain("HttpOnly");
     const linkedUser = await store.repo.findUserByEmail("existing@example.com");
     expect(linkedUser?.google_id).toBe("google-sub-123");
     expect(linkedUser?.is_verified).toBe(true);

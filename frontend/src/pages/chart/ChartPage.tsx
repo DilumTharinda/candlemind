@@ -43,13 +43,13 @@ const DrawingSettingsModal = lazy(() =>
   }))
 );
 const PredictionPanel = lazy(() =>
-  import("../../features/ai-prediction/panel/PredictionPanel").then((m) => ({
-    default: m.PredictionPanel,
+  import("../../features/vector-engine/panel/VectorPanel").then((m) => ({
+    default: m.VectorPanel,
   }))
 );
 const SignalsDrawer = lazy(() =>
-  import("../../components/Chart/SignalsDrawer").then((m) => ({
-    default: m.SignalsDrawer,
+  import("../../features/trend-follower").then((m) => ({
+    default: m.TrendFollowerDrawer,
   }))
 );
 const SymbolSearchModal = lazy(() =>
@@ -134,6 +134,7 @@ import {
   writeStored,
 } from "./chartPageHelpers";
 import { TrackDrawingSetupModal } from "./TrackDrawingSetupModal";
+import { convertAiOverlayToDrawings } from "../../features/vector-engine/convertAiToDrawings";
 
 export function ChartPage() {
   const { symbol: symbolParam } = useParams();
@@ -1724,7 +1725,7 @@ export function ChartPage() {
               setChartMode("manual");
               setSignalsOpen((o) => !o);
             }}
-            title="Open Technical Signals, Patterns, MTF & SMC Engine"
+            title="Open TrendFollower (Technical Signals, Patterns, MTF & SMC Engine)"
             className={`shrink-0 rounded-lg border px-2 py-1 text-xs font-semibold transition ${
               signalsOpen
                 ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-500"
@@ -2287,7 +2288,7 @@ export function ChartPage() {
                     <button
                       type="button"
                       onClick={() => setTrackSetupOpen(true)}
-                      title="Save drawing setup to Prediction Track Record"
+                      title="Save drawing setup to Watcher"
                       className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-[11px] font-semibold text-emerald-500 shadow-md backdrop-blur-sm transition hover:bg-emerald-500/25 sm:px-2.5 sm:text-xs"
                     >
                       + <span className="hidden sm:inline">Track Setup</span>
@@ -2301,7 +2302,7 @@ export function ChartPage() {
                   <span>{trackToast}</span>
                   <button
                     type="button"
-                    onClick={() => navigate("/track-record")}
+                    onClick={() => navigate("/watcher")}
                     className="font-bold underline hover:text-emerald-400"
                   >
                     View →
@@ -2348,7 +2349,7 @@ export function ChartPage() {
                   perToolStyles={perToolDrawingStyles}
                   magnetMode={magnetMode}
                   drawings={drawings}
-                  hideDrawings={hideDrawings}
+                  hideDrawings={hideDrawings || chartMode === "ai"}
                   lockDrawings={lockDrawings}
                   selectedDrawingId={selectedDrawingId}
                   mainHeight={
@@ -2792,6 +2793,39 @@ export function ChartPage() {
               } catch {
                 // non-fatal
               }
+            }}
+            onCopyToDrawing={() => {
+              if (!activePrediction || activePrediction.direction === "no_trade") {
+                return;
+              }
+              const overlayObj = {
+                id: activePrediction.id,
+                direction: activePrediction.direction,
+                entry: activePrediction.entry_price,
+                stopLoss: activePrediction.stop_loss,
+                targets: activePrediction.targets,
+                createdAt: activePrediction.created_at,
+                timeframe: activePrediction.timeframe,
+                timeHorizonHours: activePrediction.time_horizon_hours ?? null,
+                entryZone: activePrediction.entry_zone ?? null,
+                executionPlan: activePrediction.execution_plan ?? null,
+                chartTools: activePrediction.chart_tools ?? null,
+              };
+              const { drawings: copied, primaryPositionId } =
+                convertAiOverlayToDrawings({
+                  overlay: overlayObj,
+                  candles,
+                  timeframe,
+                });
+              if (copied.length === 0) return;
+              saveDrawings([...drawings, ...copied]);
+              setChartMode("manual");
+              setActiveTool("cursor");
+              if (primaryPositionId) setSelectedDrawingId(primaryPositionId);
+              setTrackToast(
+                `Copied ${copied.length} AI drawings to Drawing Mode — drag handles to edit (Ctrl+Z to undo).`
+              );
+              window.setTimeout(() => setTrackToast(null), 5000);
             }}
             onToggleOverlay={() => setShowPredictionOverlay((v) => !v)}
             onClose={() => setChartMode("manual")}
@@ -3311,9 +3345,12 @@ export function ChartPage() {
           const reward = Math.abs(defaultTarget1 - defaultEntry);
           const risk = reward * 0.5;
           defaultStopLoss =
-            defaultDirection === "long"
-              ? defaultEntry - risk
-              : defaultEntry + risk;
+            typeof posDrawing.stopPrice === "number" &&
+            Number.isFinite(posDrawing.stopPrice)
+              ? posDrawing.stopPrice
+              : defaultDirection === "long"
+                ? defaultEntry - risk
+                : defaultEntry + risk;
         }
 
         return (
@@ -3329,7 +3366,7 @@ export function ChartPage() {
             defaultTarget1={defaultTarget1}
             onClose={() => setTrackSetupOpen(false)}
             onSaved={(sym) => {
-              setTrackToast(`Saved ${sym} setup to Track Record.`);
+              setTrackToast(`Saved ${sym} setup to Watcher.`);
               window.setTimeout(() => setTrackToast(null), 6000);
             }}
           />

@@ -1,13 +1,22 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 
 import { CandleFlameIcon, CandleMindLogo } from "../components/CandleMindLogo";
 import { useAuth } from "../context/AuthContext";
-import { ApiError, getGoogleAuthUrl } from "../lib/api";
+import {
+  ApiError,
+  fetchPasskeyMfaOptions,
+  fetchPendingMfaChallenge,
+  getGoogleAuthUrl,
+  sendMfaLoginEmailOtp,
+  type MfaMethod,
+} from "../lib/api";
+import { getPasskeyAssertion, isPasskeySupported } from "../lib/webauthn";
 
 interface PendingTwoFactor {
   token: string;
-  method: "totp" | "email_otp";
+  activeMethod: MfaMethod;
+  availableMethods: MfaMethod[];
   message: string;
 }
 
@@ -33,37 +42,62 @@ const LOGIN_CANDLES = [
 const LOGIN_TRACE =
   "M 18 148 C 72 132, 128 84, 198 112 C 250 132, 278 168, 342 130 C 402 92, 462 72, 540 28";
 
+function methodMessage(method: MfaMethod): string {
+  if (method === "passkey") {
+    return "Verify with your passkey (fingerprint, Face ID, or security key).";
+  }
+  if (method === "totp") {
+    return "Enter the 6-digit code from your authenticator app.";
+  }
+  return "Enter the 6-digit verification code sent to your email.";
+}
+
 export function LoginPage() {
-  const { user, login, verify2FA } = useAuth();
+  const { user, login, verify2FA, verifyPasskey2FA, getMethodLabel } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
-  const initialTwoFactorToken = searchParams.get("two_factor_token");
-  const initialMethod = searchParams.get("method");
+  const initialMfaFlag = searchParams.get("mfa") === "1";
   const initialOAuthError = searchParams.get("error");
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [otpCode, setOtpCode] = useState("");
-  const [pending2FA, setPending2FA] = useState<PendingTwoFactor | null>(() => {
-    if (
-      initialTwoFactorToken &&
-      (initialMethod === "totp" || initialMethod === "email_otp")
-    ) {
-      return {
-        token: initialTwoFactorToken,
-        method: initialMethod,
-        message:
-          initialMethod === "totp"
-            ? "Enter the 6-digit code from your authenticator app."
-            : "We sent a 6-digit verification code to your email.",
-      };
-    }
-    return null;
-  });
+  const [pending2FA, setPending2FA] = useState<PendingTwoFactor | null>(null);
+  const [emailOtpSent, setEmailOtpSent] = useState(false);
+  const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(initialOAuthError);
   const [submitting, setSubmitting] = useState(false);
+
+  // Load Google OAuth -> MFA challenge strictly from HttpOnly cookie (zero tokens in URL)
+  useEffect(() => {
+    if (!initialMfaFlag) return;
+    let active = true;
+    fetchPendingMfaChallenge()
+      .then((res) => {
+        if (!active) return;
+        const selected = res.selected_method ?? res.two_factor_method;
+        setPending2FA({
+          token: res.two_factor_token,
+          activeMethod: selected,
+          availableMethods:
+            res.available_methods && res.available_methods.length > 0
+              ? res.available_methods
+              : [selected],
+          message: methodMessage(selected),
+        });
+        if (selected === "email_otp") setEmailOtpSent(true);
+        window.history.replaceState(null, "", "/login");
+      })
+      .catch(() => {
+        if (!active) return;
+        setError("Your verification session expired. Please sign in again.");
+      });
+    return () => {
+      active = false;
+    };
+  }, [initialMfaFlag]);
 
   if (user) {
     return <Navigate to="/dashboard" replace />;
@@ -72,16 +106,23 @@ export function LoginPage() {
   async function handleLoginSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
+    setInfoMsg(null);
     setSubmitting(true);
 
     try {
       const result = await login(email, password);
       if (result.requires_2fa) {
+        const selected = result.selected_method ?? result.two_factor_method;
         setPending2FA({
           token: result.two_factor_token,
-          method: result.two_factor_method,
-          message: result.message,
+          activeMethod: selected,
+          availableMethods:
+            result.available_methods && result.available_methods.length > 0
+              ? result.available_methods
+              : [selected],
+          message: result.message || methodMessage(selected),
         });
+        setEmailOtpSent(selected === "email_otp");
       } else {
         navigate("/dashboard", { replace: true });
       }
@@ -98,12 +139,13 @@ export function LoginPage() {
 
   async function handle2FASubmit(e: FormEvent) {
     e.preventDefault();
-    if (!pending2FA) return;
+    if (!pending2FA || pending2FA.activeMethod === "passkey") return;
     setError(null);
+    setInfoMsg(null);
     setSubmitting(true);
 
     try {
-      await verify2FA(pending2FA.token, otpCode);
+      await verify2FA(pending2FA.token, otpCode, pending2FA.activeMethod);
       navigate("/dashboard", { replace: true });
     } catch (err) {
       setError(
@@ -115,6 +157,80 @@ export function LoginPage() {
       setSubmitting(false);
     }
   }
+
+  async function handlePasskeyVerify() {
+    if (!pending2FA) return;
+    setError(null);
+    setInfoMsg(null);
+    setSubmitting(true);
+    try {
+      const options = await fetchPasskeyMfaOptions(pending2FA.token);
+      const assertion = await getPasskeyAssertion(options);
+      await verifyPasskey2FA(pending2FA.token, assertion);
+      navigate("/dashboard", { replace: true });
+    } catch (err) {
+      setError(
+        err instanceof ApiError || err instanceof Error
+          ? err.message
+          : "Passkey verification failed. Please try again."
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleSwitchMethod(nextMethod: MfaMethod) {
+    if (!pending2FA || nextMethod === pending2FA.activeMethod) return;
+    setError(null);
+    setInfoMsg(null);
+    setOtpCode("");
+    setPending2FA({
+      ...pending2FA,
+      activeMethod: nextMethod,
+      message: methodMessage(nextMethod),
+    });
+
+    if (nextMethod === "email_otp" && !emailOtpSent) {
+      setSubmitting(true);
+      try {
+        const res = await sendMfaLoginEmailOtp(pending2FA.token);
+        setEmailOtpSent(true);
+        setInfoMsg(res.message);
+      } catch (err) {
+        setError(
+          err instanceof ApiError
+            ? err.message
+            : "Could not send verification code right now."
+        );
+      } finally {
+        setSubmitting(false);
+      }
+    }
+  }
+
+  async function handleResendEmailOtp() {
+    if (!pending2FA) return;
+    setError(null);
+    setInfoMsg(null);
+    setSubmitting(true);
+    try {
+      const res = await sendMfaLoginEmailOtp(pending2FA.token);
+      setEmailOtpSent(true);
+      setInfoMsg(res.message);
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : "Could not resend verification code right now."
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  const alternateMethods = pending2FA
+    ? pending2FA.availableMethods.filter((m) => m !== pending2FA.activeMethod)
+    : [];
 
   return (
     <div className="relative grid min-h-screen grid-cols-1 overflow-x-clip bg-auth-form text-ink lg:grid-cols-12">
@@ -194,7 +310,6 @@ export function LoginPage() {
                 </filter>
               </defs>
 
-              {/* Soft volume silhouettes along bottom */}
               {LOGIN_CANDLES.map((c) => (
                 <rect
                   key={`vol-${c.x}`}
@@ -207,7 +322,6 @@ export function LoginPage() {
                 />
               ))}
 
-              {/* Flowing dotted trajectory */}
               <path
                 d={LOGIN_TRACE}
                 stroke="url(#cmLoginTrace)"
@@ -217,7 +331,6 @@ export function LoginPage() {
                 className="cm-trace-dash"
               />
 
-              {/* Breathing glowing candlesticks */}
               {LOGIN_CANDLES.map((c, idx) => (
                 <g
                   key={c.x}
@@ -250,7 +363,6 @@ export function LoginPage() {
                 </g>
               ))}
 
-              {/* Subtle golden sparkle dots */}
               <circle cx="156" cy="52" r="2" fill="#FDE68A" opacity="0.7" />
               <circle cx="308" cy="60" r="1.5" fill="#FCD34D" opacity="0.65" />
               <circle cx="468" cy="40" r="1.8" fill="#FDE68A" opacity="0.55" />
@@ -304,14 +416,25 @@ export function LoginPage() {
               <CandleFlameIcon width={28} height={34} />
             </div>
             <h1 className="text-2xl font-bold tracking-tight text-ink">
-              {pending2FA ? "Two-Factor Verification" : "Welcome back"}
+              {pending2FA ? "Multi-Factor Verification" : "Welcome back"}
             </h1>
             <p className="mt-1.5 text-sm text-ink-secondary">
               {pending2FA
                 ? pending2FA.message
                 : "Log in to continue to CandleMind"}
             </p>
+            {pending2FA && (
+              <span className="mt-2 inline-flex items-center rounded-full border border-brand/40 bg-brand/10 px-2.5 py-0.5 text-[11px] font-semibold text-brand-text">
+                {getMethodLabel(pending2FA.activeMethod)}
+              </span>
+            )}
           </div>
+
+          {infoMsg && (
+            <div className="mb-4 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-700 dark:text-emerald-300">
+              {infoMsg}
+            </div>
+          )}
 
           {error && (
             <div className="mb-5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-sm text-rose-500 dark:text-rose-200">
@@ -320,37 +443,92 @@ export function LoginPage() {
           )}
 
           {pending2FA ? (
-            <form onSubmit={handle2FASubmit} className="space-y-4">
-              <div>
-                <label
-                  htmlFor="otp-code"
-                  className="block text-xs font-medium text-ink-secondary"
-                >
-                  6-digit verification code
-                </label>
-                <input
-                  id="otp-code"
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={6}
-                  required
-                  autoFocus
-                  value={otpCode}
-                  onChange={(e) =>
-                    setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))
-                  }
-                  placeholder="123456"
-                  className="mt-1.5 w-full rounded-xl border border-subtle bg-surface-muted/45 px-3.5 py-2.5 text-center text-lg tracking-widest text-ink placeholder-ink-muted transition focus:border-brand focus:outline-none"
-                />
-              </div>
+            <div className="space-y-4">
+              {pending2FA.activeMethod === "passkey" ? (
+                <div className="space-y-3">
+                  <button
+                    type="button"
+                    disabled={submitting || !isPasskeySupported()}
+                    onClick={() => void handlePasskeyVerify()}
+                    className="cm-gold-btn w-full rounded-xl py-2.5 text-sm font-bold disabled:opacity-60"
+                  >
+                    {submitting
+                      ? "Waiting for passkey..."
+                      : "Verify with Passkey"}
+                  </button>
+                  {!isPasskeySupported() && (
+                    <p className="text-center text-xs text-amber-500">
+                      Passkeys are not supported in this browser. Choose another
+                      method below.
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <form onSubmit={handle2FASubmit} className="space-y-4">
+                  <div>
+                    <label
+                      htmlFor="otp-code"
+                      className="block text-xs font-medium text-ink-secondary"
+                    >
+                      6-digit verification code
+                    </label>
+                    <input
+                      id="otp-code"
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      required
+                      autoFocus
+                      value={otpCode}
+                      onChange={(e) =>
+                        setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))
+                      }
+                      placeholder="123456"
+                      className="mt-1.5 w-full rounded-xl border border-subtle bg-surface-muted/45 px-3.5 py-2.5 text-center text-lg tracking-widest text-ink placeholder-ink-muted transition focus:border-brand focus:outline-none"
+                    />
+                  </div>
 
-              <button
-                type="submit"
-                disabled={submitting || otpCode.length !== 6}
-                className="cm-gold-btn w-full rounded-xl py-2.5 text-sm font-bold disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {submitting ? "Verifying..." : "Verify & Log in"}
-              </button>
+                  <button
+                    type="submit"
+                    disabled={submitting || otpCode.length !== 6}
+                    className="cm-gold-btn w-full rounded-xl py-2.5 text-sm font-bold disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {submitting ? "Verifying..." : "Verify & Log in"}
+                  </button>
+
+                  {pending2FA.activeMethod === "email_otp" && (
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => void handleResendEmailOtp()}
+                      className="w-full text-center text-xs font-medium text-brand-text hover:underline"
+                    >
+                      Resend email code
+                    </button>
+                  )}
+                </form>
+              )}
+
+              {alternateMethods.length > 0 && (
+                <div className="space-y-2 border-t border-subtle pt-3">
+                  <p className="text-center text-[11px] font-medium text-ink-muted">
+                    Use another verification method
+                  </p>
+                  <div className="flex flex-wrap justify-center gap-2">
+                    {alternateMethods.map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        disabled={submitting}
+                        onClick={() => void handleSwitchMethod(m)}
+                        className="rounded-lg border border-subtle bg-surface-muted/40 px-3 py-1.5 text-xs font-semibold text-ink-secondary transition hover:border-brand/60 hover:text-ink"
+                      >
+                        {getMethodLabel(m)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <button
                 type="button"
@@ -358,12 +536,13 @@ export function LoginPage() {
                   setPending2FA(null);
                   setOtpCode("");
                   setError(null);
+                  setInfoMsg(null);
                 }}
                 className="w-full text-center text-xs text-ink-secondary hover:text-ink"
               >
                 Back to log in
               </button>
-            </form>
+            </div>
           ) : (
             <>
               <form onSubmit={handleLoginSubmit} className="space-y-4">
@@ -387,12 +566,20 @@ export function LoginPage() {
                 </div>
 
                 <div>
-                  <label
-                    htmlFor="password"
-                    className="block text-xs font-medium text-ink-secondary"
-                  >
-                    Password
-                  </label>
+                  <div className="flex items-center justify-between">
+                    <label
+                      htmlFor="password"
+                      className="block text-xs font-medium text-ink-secondary"
+                    >
+                      Password
+                    </label>
+                    <Link
+                      to="/forgot-password"
+                      className="text-xs font-medium text-brand-text hover:underline"
+                    >
+                      Forgot password?
+                    </Link>
+                  </div>
                   <div className="relative mt-1.5">
                     <input
                       id="password"
@@ -498,7 +685,7 @@ export function LoginPage() {
               </p>
 
               <p className="mt-2.5 text-center text-[11px] text-ink-muted">
-                Two-factor authentication may be requested after signing in.
+                Protected with HttpOnly sessions &amp; multi-factor authentication.
               </p>
             </>
           )}

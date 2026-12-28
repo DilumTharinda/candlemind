@@ -10,8 +10,9 @@ import { predictionsRoute } from "./routes/predictions";
 import { usersRoute } from "./routes/users";
 import { watchlistRoute } from "./routes/watchlist";
 import type { RootResponse } from "./schemas/health";
-import { evaluateOpenPredictions } from "./services/ai/outcomeEvaluator";
+import { evaluateOpenPredictions } from "./services/watcher";
 import { checkAndTriggerAlerts } from "./services/alerts";
+import { EmailDeliveryError } from "./services/auth/emailOtp";
 import { purgeOldNewsData } from "./services/users/preferences";
 import type { Env } from "./types/env";
 
@@ -49,6 +50,17 @@ app.use("*", async (c, next) => {
 });
 
 app.onError((err, c) => {
+  if (err instanceof EmailDeliveryError) {
+    return c.json(
+      {
+        error: {
+          code: err.code,
+          message: err.message,
+        },
+      },
+      502
+    );
+  }
   console.error("Unhandled API error:", err);
   return c.json(
     {

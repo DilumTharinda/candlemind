@@ -2,8 +2,9 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import { useAuth } from "../context/AuthContext";
-import { fetchAlerts } from "../lib/api";
+import { deleteAlert, fetchAlerts, type AlertDto } from "../lib/api";
 import { CandleMindLogo } from "./CandleMindLogo";
+import { NotificationCenterPanel } from "./NotificationCenterPanel";
 
 interface AppShellProps {
   title: string;
@@ -61,8 +62,8 @@ const NAV_ITEMS: NavItem[] = [
     ),
   },
   {
-    label: "Screener",
-    to: "/screener",
+    label: "CandleRadar",
+    to: "/candle-radar",
     icon: (
       <svg
         width="18"
@@ -101,8 +102,8 @@ const NAV_ITEMS: NavItem[] = [
     ),
   },
   {
-    label: "Track Record",
-    to: "/track-record",
+    label: "Watcher",
+    to: "/watcher",
     icon: (
       <svg
         width="18"
@@ -142,6 +143,26 @@ const NAV_ITEMS: NavItem[] = [
     ),
   },
   {
+    label: "About",
+    to: "/about",
+    icon: (
+      <svg
+        width="18"
+        height="18"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <circle cx="12" cy="12" r="10" />
+        <path d="M12 16v-4" />
+        <path d="M12 8h.01" />
+      </svg>
+    ),
+  },
+  {
     label: "Settings",
     to: "/settings",
     icon: (
@@ -176,23 +197,50 @@ export function AppShell({
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [triggeredAlertsCount, setTriggeredAlertsCount] = useState(0);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [alertsList, setAlertsList] = useState<AlertDto[]>([]);
+  const [alertsLoading, setAlertsLoading] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
 
   useEffect(() => {
     if (!accessToken) {
-      setTriggeredAlertsCount(0);
+      setAlertsList([]);
+      setUnreadCount(0);
       return;
     }
     let cancelled = false;
+    setAlertsLoading(true);
     fetchAlerts(accessToken)
       .then((res) => {
-        if (!cancelled) setTriggeredAlertsCount(res.triggered_count || 0);
+        if (cancelled) return;
+        const list = res.alerts ?? [];
+        setAlertsList(list);
+        try {
+          const raw = localStorage.getItem("candlemind_read_notifications_v1");
+          const readSet = new Set<string>(raw ? JSON.parse(raw) : []);
+          setUnreadCount(list.filter((a) => !readSet.has(a.id)).length);
+        } catch {
+          setUnreadCount(res.triggered_count || list.length);
+        }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setAlertsLoading(false);
+      });
     return () => {
       cancelled = true;
     };
-  }, [accessToken, location.pathname]);
+  }, [accessToken, location.pathname, notifOpen]);
+
+  async function handleDismissAlert(id: string) {
+    if (!accessToken) return;
+    setAlertsList((prev) => prev.filter((a) => a.id !== id));
+    try {
+      await deleteAlert(accessToken, id);
+    } catch {
+      // ignore
+    }
+  }
 
   useEffect(() => {
     if (!mobileNavOpen) return;
@@ -262,15 +310,23 @@ export function AppShell({
         </div>
 
         <div className="relative flex shrink-0 items-center gap-1.5 sm:gap-2">
-          <Link
-            to="/track-record#alerts"
-            aria-label="SL/TP Proximity Alerts"
+          <button
+            type="button"
+            onClick={() => {
+              setMenuOpen(false);
+              setNotifOpen((prev) => !prev);
+            }}
+            aria-label="Notifications"
             title={
-              triggeredAlertsCount > 0
-                ? `${triggeredAlertsCount} triggered alert(s)`
-                : "View & manage SL/TP proximity alerts"
+              unreadCount > 0
+                ? `${unreadCount} unread notification(s)`
+                : "Open notifications"
             }
-            className="relative inline-flex h-8 w-8 items-center justify-center rounded-full border border-subtle bg-surface-muted text-ink-secondary transition hover:border-brand/70 hover:text-ink sm:h-9 sm:w-9"
+            className={`relative inline-flex h-8 w-8 items-center justify-center rounded-full border transition sm:h-9 sm:w-9 ${
+              notifOpen
+                ? "border-amber-500/70 bg-amber-500/15 text-amber-500 dark:text-amber-400"
+                : "border-subtle bg-surface-muted text-ink-secondary hover:border-brand/70 hover:text-ink"
+            }`}
           >
             <svg
               width="15"
@@ -285,12 +341,12 @@ export function AppShell({
               <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
               <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
             </svg>
-            {triggeredAlertsCount > 0 && (
+            {unreadCount > 0 && (
               <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white">
-                {triggeredAlertsCount > 9 ? "9+" : triggeredAlertsCount}
+                {unreadCount > 9 ? "9+" : unreadCount}
               </span>
             )}
-          </Link>
+          </button>
 
           <button
             type="button"
@@ -469,6 +525,15 @@ export function AppShell({
           </div>
         </main>
       </div>
+
+      <NotificationCenterPanel
+        open={notifOpen}
+        alerts={alertsList}
+        loading={alertsLoading}
+        onClose={() => setNotifOpen(false)}
+        onDismiss={(id) => void handleDismissAlert(id)}
+        onUnreadChange={setUnreadCount}
+      />
     </div>
   );
 }

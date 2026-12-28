@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { runHistoricalBacktest } from "../src/services/ai/backtest";
+import { runHistoricalBacktest } from "../src/services/watcher/backtest";
 import {
   assessModelHealth,
   calibrateConfidence,
   ENGINE_VERSION,
-} from "../src/services/ai/calibration";
+} from "../src/services/flame-guard/calibration";
 import type { OhlcvBar } from "../src/services/indicators";
-import { analyzeTechnicalSignals, dropFormingCandle } from "../src/services/signals";
+import { analyzeTechnicalSignals, dropFormingCandle } from "../src/services/trend-follower";
 
 function makeBars(count = 200, drift = 45): OhlcvBar[] {
   const bars: OhlcvBar[] = [];

@@ -19,7 +19,7 @@ import {
   analyzeMultiTimeframeAlignment,
   analyzeTechnicalSignals,
   dtoToBars,
-} from "../services/signals";
+} from "../services/trend-follower";
 import {
   fetchCommunityOpinion,
   fetchLiquidationHeatmap,

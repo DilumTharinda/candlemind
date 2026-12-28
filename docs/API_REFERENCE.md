@@ -11,15 +11,28 @@ Backend REST endpoints, grouped to match `backend/src/routes/`. All REST endpoin
 | Method & Path | Purpose | Auth required |
 |---|---|---|
 | POST `/auth/signup` | Create an account (email + password) | No |
-| POST `/auth/login` | Log in, returns access + refresh tokens | No |
-| POST `/auth/refresh` | Exchange a refresh token for a new access token | No (refresh token) |
-| POST `/auth/logout` | Invalidate the current refresh token | Yes |
+| POST `/auth/login` | Log in, returns in-memory access token + `HttpOnly` `cm_refresh_token` cookie (or sets `HttpOnly` `cm_mfa_challenge` cookie when MFA is required) | No |
+| POST `/auth/forgot-password` | Request a password-reset OTP email (anti-enumeration, strict rate limit) | No |
+| POST `/auth/reset-password` | Reset password with emailed OTP code (5-attempt lockout, revokes all refresh tokens) | No |
+| POST `/auth/change-password/send-code` | Send OTP verification code to change/set account password | Yes |
+| POST `/auth/change-password` | Change existing password or set a password for OAuth accounts | Yes |
+| POST `/auth/refresh` | Exchange `HttpOnly` refresh cookie for a new access token | No (`HttpOnly` cookie) |
+| POST `/auth/logout` | Invalidate the current refresh token and clear cookies | Yes |
 | GET `/auth/google` | Start Google OAuth sign-in | No |
-| GET `/auth/google/callback` | Google OAuth callback | No |
-| POST `/auth/2fa/enable` | Start 2FA setup (TOTP QR/secret or Email OTP code) | Yes |
-| POST `/auth/2fa/confirm` | Confirm initial 6-digit code to activate 2FA | Yes |
-| POST `/auth/2fa/verify` | Verify a 2FA code at login | No (login flow) |
-| POST `/auth/2fa/disable` | Disable 2FA after verifying a current 6-digit code | Yes |
+| GET `/auth/google/callback` | Google OAuth callback (uses `HttpOnly` cookies; no tokens in URL) | No |
+| GET `/auth/mfa/challenge` | Inspect active `cm_mfa_challenge` cookie (available methods + selected strongest method) | No (`HttpOnly` cookie) |
+| POST `/auth/mfa/send-email-otp` | Send Email OTP during MFA login challenge | No (`HttpOnly` cookie) |
+| PATCH `/auth/mfa/preference` | Update preferred MFA method (`auto`, `passkey`, `totp`, `email_otp`) | Yes |
+| POST `/auth/2fa/enable` | Start TOTP or Email OTP MFA setup | Yes |
+| POST `/auth/2fa/confirm` | Confirm initial 6-digit code to activate TOTP or Email OTP | Yes |
+| POST `/auth/2fa/verify` | Verify a TOTP or Email OTP code during MFA login | No (`HttpOnly` cookie) |
+| POST `/auth/2fa/disable` | Disable a specific MFA method after verifying a current 6-digit code | Yes |
+| GET `/auth/passkeys` | List registered WebAuthn passkeys for the current user | Yes |
+| POST `/auth/passkeys/register/options` | Generate WebAuthn passkey registration challenge (stored in `mfa_challenges`) | Yes |
+| POST `/auth/passkeys/register/verify` | Verify attestation and persist new passkey in `user_passkeys` | Yes |
+| DELETE `/auth/passkeys/:id` | Remove a registered passkey | Yes |
+| POST `/auth/mfa/passkey/options` | Generate WebAuthn assertion challenge for MFA login | No (`HttpOnly` cookie) |
+| POST `/auth/mfa/passkey/verify` | Verify passkey assertion, check clone counter, and issue session | No (`HttpOnly` cookie) |
 
 ## Users (`/api/v1/users`)
 | Method & Path | Purpose |
@@ -68,9 +81,10 @@ Backend REST endpoints, grouped to match `backend/src/routes/`. All REST endpoin
 | POST `/predictions/evaluate` | Evaluate the user's open predictions against live candles, mark hit targets, close outcomes, and trigger FR-24 reviews on misses (FR-42, Phase 9) |
 | POST `/predictions/{id}/review` | Generate or refresh the plain-English FR-24 AI post-outcome review for a missed prediction (Phase 9) |
 | GET `/predictions/backtest?symbol=&market=&timeframe=&minRiskReward=` | Zero-look-ahead historical replay and confidence calibration report (Win Rate, Avg R, Expectancy, Profit Factor, Max Drawdown, regime breakdown, calibration bands) vs. EMA20/50 trend baseline |
-| POST `/predictions/drawing` | Save a manual Drawing Mode trade setup into Track Record for live tracking & real-money journaling (authenticated) |
+| POST `/predictions/drawing` | Save a manual Drawing Mode trade setup into **Watcher** for live tracking & real-money journaling (authenticated) |
 | PATCH `/predictions/{id}/tracking` | Toggle live outcome tracking (`tracking_enabled`) on a prediction or drawing setup (authenticated) |
 | PATCH `/predictions/{id}/trade-journal` | Mark real-money trade entry/exit (`entered_real_money`, `trade_state`, `actual_entry_price`, `actual_exit_price`, `position_size_usd`, `notes`) for daily/weekly/monthly real-money PnL stats (authenticated) |
+| PATCH `/predictions/{id}/notifications` | Update per-prediction **Watcher** web/email notification settings stored in `signals_snapshot.notification_settings` (authenticated) |
 | GET `/predictions/{id}` | Fetch a single saved AI prediction and its targets (authenticated, Phase 7) |
 | DELETE `/predictions/{id}` | Delete a saved AI prediction owned by the authenticated user (Phase 7) |
 
@@ -86,7 +100,7 @@ Backend REST endpoints, grouped to match `backend/src/routes/`. All REST endpoin
 | GET `/alerts` | List the user's active and triggered SL/target proximity alerts + `triggered_count` (FR-44, Phase 9; uses an in-memory fallback when migration `0007` is pending) |
 | POST `/alerts` | Create an alert (`price_near_sl`, `price_near_target`, `price_above`, `price_below` with `proximity_percent`, FR-44, Phase 9) |
 | POST `/alerts/check` | Check the user's active alerts against live market prices and trigger matching ones (FR-44, Phase 9) |
-| POST `/alerts/test-email` | Send a test notification email via Resend (or log preview in local dev) to verify notification preferences (authenticated) |
+| POST `/alerts/test-email` | Send a test notification email via Brevo (or log preview in local dev) to verify notification preferences (authenticated) |
 | DELETE `/alerts/{id}` | Remove an alert (Phase 9) |
 
 ## Learn (`/api/v1/learn`)

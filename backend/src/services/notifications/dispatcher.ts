@@ -1,5 +1,4 @@
 import { createSupabaseAdminClient } from "../../db/supabase";
-import { fetchWithTimeout } from "../../lib/http";
 import type { MarketCategory } from "../../schemas/market";
 import type { Env } from "../../types/env";
 import {
@@ -9,6 +8,12 @@ import {
   type NotificationMatrixDto,
   type UserPreferencesDto,
 } from "../users/preferences";
+import type { PredictionNotificationSettingsDto } from "../watcher/rules";
+import {
+  hasEmailProviderConfigured,
+  sendTransactionalEmail,
+  type EmailProviderMode,
+} from "./emailProvider";
 
 export interface DispatchTradeEventInput {
   userId: string;
@@ -22,6 +27,7 @@ export interface DispatchTradeEventInput {
   details: string;
   isRealMoney: boolean;
   existingNotifiedEvents?: string[];
+  predictionNotificationSettings?: PredictionNotificationSettingsDto | null;
   env?: Env;
 }
 
@@ -142,60 +148,12 @@ function buildTradeEventEmailHtml(params: {
         </div>
         <p style="font-size:13px;line-height:1.55;color:#cbd5e1;margin:0 0 18px 0;">${params.details}</p>
         <div style="font-size:11px;color:#64748b;border-top:1px solid #1e293b;padding-top:12px;">
-          Not financial advice — educational trade tracking only. You can customize email and in-app alert rules inside Track Record → Notifications.
+          Not financial advice — educational trade tracking only. You can customize email and in-app alert rules inside Watcher → Notifications.
         </div>
       </div>
     </div>
   </body>
 </html>`;
-}
-
-async function sendEmailViaResend(params: {
-  to: string;
-  subject: string;
-  text: string;
-  html: string;
-  env?: Env;
-}): Promise<boolean> {
-  const apiKey = params.env?.RESEND_API_KEY;
-  const from = params.env?.EMAIL_FROM ?? "CandleMind <onboarding@resend.dev>";
-
-  if (!apiKey) {
-    console.info(
-      `[CandleMind Notification Email] To: ${params.to} | Subject: ${params.subject} | ${params.text}`
-    );
-    return false;
-  }
-
-  try {
-    const res = await fetchWithTimeout(
-      "https://api.resend.com/emails",
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          from,
-          to: [params.to],
-          subject: params.subject,
-          text: params.text,
-          html: params.html,
-        }),
-      },
-      10_000
-    );
-    if (!res.ok) {
-      const details = await res.text().catch(() => "");
-      console.warn(`Resend notification email failed (${res.status}): ${details}`);
-      return false;
-    }
-    return true;
-  } catch (err) {
-    console.warn("Resend notification email error:", err);
-    return false;
-  }
 }
 
 export async function dispatchTradeEventNotification(
@@ -213,6 +171,7 @@ export async function dispatchTradeEventNotification(
     details,
     isRealMoney,
     existingNotifiedEvents = [],
+    predictionNotificationSettings,
     env,
   } = input;
 
@@ -226,8 +185,14 @@ export async function dispatchTradeEventNotification(
   };
   const { preferences } = await getUserPreferencesWithStats(userId, env);
 
-  const sendInApp = shouldSendInAppForEvent(preferences, event);
-  const sendEmail = shouldSendEmailForEvent(preferences, event, isRealMoney);
+  const sendInApp = predictionNotificationSettings
+    ? predictionNotificationSettings.in_app_enabled &&
+      Boolean(predictionNotificationSettings.events[event]?.in_app)
+    : shouldSendInAppForEvent(preferences, event);
+  const sendEmail = predictionNotificationSettings
+    ? predictionNotificationSettings.email_enabled &&
+      Boolean(predictionNotificationSettings.events[event]?.email)
+    : shouldSendEmailForEvent(preferences, event, isRealMoney);
 
   let notifiedInApp = false;
   let notifiedEmail = false;
@@ -282,13 +247,14 @@ export async function dispatchTradeEventNotification(
           details,
           isRealMoney,
         });
-        notifiedEmail = await sendEmailViaResend({
+        const sendResult = await sendTransactionalEmail({
           to: email,
           subject,
           text: `${subject}\n\n${message}\n\nNot financial advice.`,
           html,
           env,
         });
+        notifiedEmail = sendResult.delivered;
       }
     }
   } else if (sendEmail) {
@@ -300,14 +266,78 @@ export async function dispatchTradeEventNotification(
   return { notifiedInApp, notifiedEmail, deduped: false };
 }
 
+export async function dispatchPriceAlertEmail(params: {
+  userId: string;
+  symbol: string;
+  market: MarketCategory;
+  condition: string;
+  targetPrice: number;
+  livePrice: number;
+  message: string;
+  env?: Env;
+}): Promise<boolean> {
+  const { userId, symbol, market, condition, targetPrice, livePrice, message, env } =
+    params;
+  const { preferences } = await getUserPreferencesWithStats(userId, env);
+  if (preferences && preferences.email_alerts_enabled === false) {
+    return false;
+  }
+  if (!env?.SUPABASE_URL || !env?.SUPABASE_SECRET_KEY) {
+    return false;
+  }
+  const supabase = createSupabaseAdminClient(env);
+  const { data: userRow } = await supabase
+    .from("users")
+    .select("email")
+    .eq("id", userId)
+    .maybeSingle();
+  const email = typeof userRow?.email === "string" ? userRow.email.trim() : "";
+  if (!email) return false;
+
+  const eventLabel =
+    condition === "price_near_sl"
+      ? "Stop-Loss Alert"
+      : condition === "price_near_target"
+        ? "Target Alert"
+        : condition === "price_above"
+          ? "Price Above"
+          : "Price Below";
+  const accentColor = condition === "price_near_sl" ? "#ef4444" : "#f59e0b";
+  const subject = `[CandleMind] ${symbol} · ${eventLabel} ($${livePrice})`;
+  const html = buildTradeEventEmailHtml({
+    symbol,
+    market,
+    direction: "no_trade",
+    eventLabel,
+    accentColor,
+    price: livePrice,
+    headline: `Price alert triggered near $${targetPrice}`,
+    details: message,
+    isRealMoney: false,
+  });
+  const res = await sendTransactionalEmail({
+    to: email,
+    subject,
+    text: `${subject}\n\n${message}\n\nNot financial advice.`,
+    html,
+    env,
+  });
+  return res.delivered;
+}
+
 export async function sendTestNotificationEmail(
   email: string,
   env?: Env
-): Promise<{ delivered: boolean; mode: "resend" | "console" }> {
-  const apiKey = env?.RESEND_API_KEY;
+): Promise<{
+  delivered: boolean;
+  mode: EmailProviderMode;
+  error?: string;
+  messageId?: string;
+}> {
+  const providerMode = hasEmailProviderConfigured(env);
   const subject = "[CandleMind] Test Notification Email";
   const text =
-    "Your CandleMind Track Record email alerts are configured correctly. You will receive updates for the events you enabled in your notification preferences.";
+    "Your CandleMind Watcher email alerts are configured correctly. You will receive updates for the events you enabled in your notification preferences.";
   const html = buildTradeEventEmailHtml({
     symbol: "BTC/USDT",
     market: "spot",
@@ -320,11 +350,66 @@ export async function sendTestNotificationEmail(
     isRealMoney: true,
   });
 
-  if (!apiKey) {
-    await sendEmailViaResend({ to: email, subject, text, html, env });
+  if (providerMode === "console") {
+    await sendTransactionalEmail({ to: email, subject, text, html, env });
     return { delivered: true, mode: "console" };
   }
 
-  const delivered = await sendEmailViaResend({ to: email, subject, text, html, env });
-  return { delivered, mode: "resend" };
+  const res = await sendTransactionalEmail({ to: email, subject, text, html, env });
+  return {
+    delivered: res.delivered,
+    mode: res.mode,
+    error: res.error,
+    messageId: res.messageId,
+  };
+}
+
+/**
+ * Records a general triggered in-app notification row into the existing `alerts` table
+ * (e.g., when a new actionable AI prediction is generated). Safe no-op on error.
+ */
+export async function recordInAppNotification(params: {
+  userId: string;
+  predictionId?: string | null;
+  symbol: string;
+  market: MarketCategory;
+  condition: string;
+  price?: number;
+  message: string;
+  env?: Env;
+}): Promise<boolean> {
+  const {
+    userId,
+    predictionId = null,
+    symbol,
+    market,
+    condition,
+    price = 0,
+    message,
+    env,
+  } = params;
+  if (!env?.SUPABASE_URL || !env?.SUPABASE_SECRET_KEY) return false;
+  try {
+    const supabase = createSupabaseAdminClient(env);
+    const { error } = await supabase.from("alerts").insert({
+      user_id: userId,
+      prediction_id: predictionId,
+      symbol: symbol.toUpperCase(),
+      market,
+      condition,
+      target_price: String(Number.isFinite(price) && price > 0 ? price : 0),
+      proximity_percent: "0",
+      is_triggered: true,
+      triggered_at: new Date().toISOString(),
+      message,
+    });
+    if (error) {
+      console.warn("recordInAppNotification warning:", error.message);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn("recordInAppNotification error:", err);
+    return false;
+  }
 }

@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { runHistoricalBacktest } from "../src/services/ai/backtest";
+import { runHistoricalBacktest } from "../src/services/watcher/backtest";
 import {
   callGeminiStructuredPrediction,
   extractGeminiResponseText,
   parseJsonObjectLenient,
-} from "../src/services/ai/gemini";
+} from "../src/services/vector-engine/gemini";
 import {
   fetchSupportedSymbolsWithTickers,
   normalizeCryptoExchangeId,
@@ -20,19 +20,19 @@ import {
   assessModelHealth,
   calibrateConfidence,
   computePositionSizingPlan,
-} from "../src/services/ai/calibration";
-import { evaluateCandlesAgainstPrediction } from "../src/services/ai/outcomeEvaluator";
+} from "../src/services/flame-guard/calibration";
+import { evaluateCandlesAgainstPrediction } from "../src/services/watcher";
 import {
   applyAsymmetricAiRiskReview,
   applyRiskRewardGateAndAssemble,
   computeDeterministicVerdict,
-} from "../src/services/ai/predictionEngine";
+} from "../src/services/vector-engine";
 import {
   applyCorrelationDiversification,
   computeSetupQuality,
   estimateCandidateExpectancyR,
   type ScreenerCandidateDto,
-} from "../src/services/ai/screener";
+} from "../src/services/candle-radar";
 import {
   computeReturnCorrelation,
   evaluateBtcLeaderGate,
@@ -40,9 +40,9 @@ import {
   evaluateHtfBiasGate,
   evaluateMacroEventBlackout,
   evaluateTradingSessionContext,
-} from "../src/services/ai/traderContext";
+} from "../src/services/vector-engine/traderContext";
 import type { OhlcvBar } from "../src/services/indicators";
-import { analyzeTechnicalSignals } from "../src/services/signals";
+import { analyzeTechnicalSignals } from "../src/services/trend-follower";
 import {
   classifyFundingExtreme,
   classifyOiPriceRegime,

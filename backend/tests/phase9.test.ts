@@ -4,7 +4,7 @@ import app from "../src/index";
 import {
   evaluateCandlesAgainstPrediction,
   generatePostOutcomeAiReview,
-} from "../src/services/ai/outcomeEvaluator";
+} from "../src/services/watcher";
 import { isAlertConditionMet } from "../src/services/alerts";
 import { signAccessToken } from "../src/services/auth/tokens";
 

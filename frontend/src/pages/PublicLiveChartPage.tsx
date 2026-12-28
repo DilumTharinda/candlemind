@@ -429,7 +429,7 @@ export function PublicLiveChartPage() {
           to="/signup"
           className="font-semibold text-brand-text underline decoration-brand/40 underline-offset-4 hover:text-brand"
         >
-          Sign in for 30 drawing tools, AI predictions, and Track Record
+          Sign in for 30 drawing tools, Vector Engine, and Watcher
         </Link>
       </footer>
 

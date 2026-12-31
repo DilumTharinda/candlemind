@@ -4,23 +4,38 @@ import {
   DEFAULT_CHART_APPEARANCE,
   DEFAULT_DRAWING_STYLE,
   DEFAULT_INDICATOR_SETTINGS,
-  DRAWING_COLOR_PRESETS,
   DRAWING_TOOL_GROUPS,
   getDrawingToolMeta,
   type ChartAppearance,
+  type ChartTemplate,
   type CreatableDrawingTool,
   type DrawingLineStyle,
   type DrawingStyle,
   type IndicatorSettings,
   type PerToolDrawingStyles,
 } from "./chartConstants";
+import { ChartColorPicker } from "./ChartColorPicker";
+import {
+  AlertsTab,
+  CanvasTab,
+  EventsTab,
+  ScalesAndLinesTab,
+  StatusLineTab,
+  SymbolTab,
+  TradeFramingTab,
+} from "./ChartSettingsAppearanceTabs";
 import { INDICATOR_CATEGORIES, type IndicatorCategoryKey } from "./indicators";
 
 export type SettingsSection =
+  | "symbol"
+  | "status_line"
+  | "scales"
+  | "canvas"
+  | "trade_framing"
+  | "alerts"
+  | "events"
   | "indicators"
   | "drawing"
-  | "symbol"
-  | "canvas"
   | "heights";
 
 interface ChartSettingsModalProps {
@@ -32,6 +47,11 @@ interface ChartSettingsModalProps {
   perToolStyles?: PerToolDrawingStyles;
   appearance: ChartAppearance;
   mainHeight: number;
+  templates?: ChartTemplate[];
+  publicViewOnly?: boolean;
+  onSaveTemplate?: (name: string) => void;
+  onApplyTemplate?: (tpl: ChartTemplate) => void;
+  onDeleteTemplate?: (id: string) => void;
   onChangeIndicatorSettings: (next: IndicatorSettings) => void;
   onChangeDrawingStyle: (next: DrawingStyle) => void;
   onChangePerToolStyles?: (next: PerToolDrawingStyles) => void;
@@ -42,17 +62,108 @@ interface ChartSettingsModalProps {
   onClose: () => void;
 }
 
-const SIDEBAR_SECTIONS: Array<{
+const PRIMARY_SIDEBAR_SECTIONS: Array<{
+  id: SettingsSection;
+  label: string;
+  mobileLabel: string;
+  publicAllowed?: boolean;
+}> = [
+  { id: "symbol", label: "Symbol", mobileLabel: "Symbol", publicAllowed: true },
+  {
+    id: "status_line",
+    label: "Status line",
+    mobileLabel: "Status",
+    publicAllowed: true,
+  },
+  {
+    id: "scales",
+    label: "Scales and lines",
+    mobileLabel: "Scales",
+    publicAllowed: true,
+  },
+  { id: "canvas", label: "Canvas", mobileLabel: "Canvas", publicAllowed: true },
+  { id: "trade_framing", label: "Trade Framing", mobileLabel: "Framing" },
+  { id: "alerts", label: "Alerts", mobileLabel: "Alerts" },
+  { id: "events", label: "Events", mobileLabel: "Events" },
+];
+
+const EXTRA_SIDEBAR_SECTIONS: Array<{
   id: SettingsSection;
   label: string;
   mobileLabel: string;
 }> = [
   { id: "indicators", label: "Indicators (30)", mobileLabel: "Indicators" },
   { id: "drawing", label: "Drawing Tools (30)", mobileLabel: "Tools" },
-  { id: "symbol", label: "Symbol & Candles", mobileLabel: "Candles" },
-  { id: "canvas", label: "Scales & Canvas", mobileLabel: "Canvas" },
   { id: "heights", label: "Frame Heights", mobileLabel: "Heights" },
 ];
+
+function SectionIcon({ id }: { id: SettingsSection }) {
+  const cls = "h-3.5 w-3.5 shrink-0";
+  switch (id) {
+    case "symbol":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className={cls}>
+          <path d="M9 4v16M9 7h0M15 4v16M7 7h4v8H7zM13 10h4v6h-4z" />
+        </svg>
+      );
+    case "status_line":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className={cls}>
+          <path d="M4 6h16M4 11h10M4 16h14M4 20h7" />
+        </svg>
+      );
+    case "scales":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className={cls}>
+          <path d="M6 4v16M4 6l2-2 2 2M4 18h16M18 16l2 2-2 2" />
+        </svg>
+      );
+    case "canvas":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className={cls}>
+          <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+        </svg>
+      );
+    case "trade_framing":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className={cls}>
+          <path d="M3 17l6-6 4 4 8-8M16 7h5v5" />
+        </svg>
+      );
+    case "alerts":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className={cls}>
+          <circle cx="12" cy="13" r="8" />
+          <path d="M12 9v4l2.5 2.5M5 3L2 6M22 6l-3-3" />
+        </svg>
+      );
+    case "events":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className={cls}>
+          <rect x="3" y="5" width="18" height="16" rx="2" />
+          <path d="M16 3v4M8 3v4M3 10h18" />
+        </svg>
+      );
+    case "indicators":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className={cls}>
+          <path d="M4 19h16M6 15l4-5 4 3 4-6" />
+        </svg>
+      );
+    case "drawing":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className={cls}>
+          <path d="M4 20L20 4M6 4h0M18 20h0" />
+        </svg>
+      );
+    case "heights":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className={cls}>
+          <path d="M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4" />
+        </svg>
+      );
+  }
+}
 
 type IndField =
   | {
@@ -372,13 +483,18 @@ const CREATABLE_TOOL_GROUPS = DRAWING_TOOL_GROUPS.filter(
 
 export function ChartSettingsModal({
   open,
-  initialTab = "indicators",
+  initialTab = "symbol",
   focusIndicator = null,
   indicatorSettings,
   drawingStyle,
   perToolStyles = {},
   appearance,
   mainHeight,
+  templates = [],
+  publicViewOnly = false,
+  onSaveTemplate,
+  onApplyTemplate,
+  onDeleteTemplate,
   onChangeIndicatorSettings,
   onChangeDrawingStyle,
   onChangePerToolStyles,
@@ -396,20 +512,45 @@ export function ChartSettingsModal({
   >("global");
   const [toolDropdownOpen, setToolDropdownOpen] = useState(false);
   const [toolSearch, setToolSearch] = useState("");
+  const [templateMenuOpen, setTemplateMenuOpen] = useState(false);
+  const [savingTemplate, setSavingTemplate] = useState(false);
+  const [templateName, setTemplateName] = useState("");
   const toolDropdownRef = useRef<HTMLDivElement | null>(null);
+  const templateMenuRef = useRef<HTMLDivElement | null>(null);
+  const snapshotRef = useRef<{
+    appearance: ChartAppearance;
+    indicatorSettings: IndicatorSettings;
+    drawingStyle: DrawingStyle;
+    perToolStyles: PerToolDrawingStyles;
+    mainHeight: number;
+  } | null>(null);
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
-    if (!toolDropdownOpen) return;
+    if (!toolDropdownOpen && !templateMenuOpen) return;
     const onDown = (e: MouseEvent) => {
       if (
+        toolDropdownOpen &&
         toolDropdownRef.current &&
         !toolDropdownRef.current.contains(e.target as Node)
       ) {
         setToolDropdownOpen(false);
       }
+      if (
+        templateMenuOpen &&
+        templateMenuRef.current &&
+        !templateMenuRef.current.contains(e.target as Node)
+      ) {
+        setTemplateMenuOpen(false);
+        setSavingTemplate(false);
+      }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setToolDropdownOpen(false);
+      if (e.key === "Escape") {
+        setToolDropdownOpen(false);
+        setTemplateMenuOpen(false);
+        setSavingTemplate(false);
+      }
     };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
@@ -417,18 +558,55 @@ export function ChartSettingsModal({
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [toolDropdownOpen]);
+  }, [toolDropdownOpen, templateMenuOpen]);
 
   useEffect(() => {
-    if (open) {
-      setSection(initialTab);
+    if (open && !wasOpenRef.current) {
+      snapshotRef.current = {
+        appearance: { ...appearance },
+        indicatorSettings: { ...indicatorSettings },
+        drawingStyle: { ...drawingStyle },
+        perToolStyles: { ...perToolStyles },
+        mainHeight,
+      };
+      setSection(publicViewOnly ? "symbol" : initialTab);
       setToolDropdownOpen(false);
+      setTemplateMenuOpen(false);
+      setSavingTemplate(false);
+      setTemplateName("");
       if (focusIndicator) {
         setIndCat("all");
         setIndSearch("");
       }
     }
-  }, [open, initialTab, focusIndicator]);
+    wasOpenRef.current = open;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initialTab, focusIndicator, publicViewOnly]);
+
+  const handleCancel = () => {
+    const snap = snapshotRef.current;
+    if (snap) {
+      onChangeAppearance(snap.appearance);
+      onChangeIndicatorSettings(snap.indicatorSettings);
+      onChangeDrawingStyle(snap.drawingStyle);
+      onChangePerToolStyles?.(snap.perToolStyles);
+      onChangeMainHeight(snap.mainHeight);
+    }
+    onClose();
+  };
+
+  const handleOk = () => {
+    snapshotRef.current = null;
+    onClose();
+  };
+
+  const patchAppearance = (patch: Partial<ChartAppearance>) => {
+    onChangeAppearance({ ...appearance, ...patch });
+  };
+
+  const visiblePrimarySections = publicViewOnly
+    ? PRIMARY_SIDEBAR_SECTIONS.filter((s) => s.publicAllowed)
+    : PRIMARY_SIDEBAR_SECTIONS;
 
   const filteredIndicators = useMemo(() => {
     const q = indSearch.trim().toLowerCase();
@@ -499,50 +677,90 @@ export function ChartSettingsModal({
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-2 backdrop-blur-sm sm:p-4"
-      onClick={onClose}
+      onClick={handleCancel}
     >
       <div
-        className="flex h-[92vh] max-h-[720px] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-subtle bg-surface shadow-2xl sm:h-[85vh]"
+        className="flex h-[92vh] max-h-[700px] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-subtle bg-surface shadow-2xl sm:h-[85vh]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between gap-2 border-b border-subtle px-3.5 py-2.5 sm:px-5 sm:py-3.5">
-          <div className="min-w-0">
-            <h2 className="text-sm font-bold text-ink">Chart Settings</h2>
-            <p className="truncate text-[11px] text-ink-muted">
-              Individual settings for all 30 indicators &amp; 30 drawing tools
-            </p>
-          </div>
+        <div className="flex items-center justify-between gap-2 border-b border-subtle px-4 py-3 sm:px-5">
+          <h2 className="text-base font-bold text-ink">Settings</h2>
           <button
             type="button"
-            onClick={onClose}
-            className="shrink-0 rounded-lg px-2 py-1 text-xs font-semibold text-ink-muted hover:bg-surface-muted hover:text-ink"
+            onClick={handleCancel}
+            aria-label="Close settings"
+            className="shrink-0 rounded-lg p-1 text-sm font-semibold text-ink-muted hover:bg-surface-muted hover:text-ink"
           >
             ✕
           </button>
         </div>
 
-        {/* Left Sidebar (desktop) / Clean Wrapped Tabs (mobile) + Content */}
+        {/* Left Sidebar (desktop) / Scrollable Tabs (mobile) + Content */}
         <div className="flex flex-1 flex-col overflow-hidden sm:flex-row">
-          <nav className="no-scrollbar flex shrink-0 flex-wrap gap-1 border-b border-subtle bg-surface-muted/30 p-2 sm:w-52 sm:flex-col sm:flex-nowrap sm:overflow-y-auto sm:border-b-0 sm:border-r">
-            {SIDEBAR_SECTIONS.map((s) => (
+          <nav className="no-scrollbar flex shrink-0 flex-nowrap gap-1 overflow-x-auto border-b border-subtle bg-surface-muted/25 p-2 sm:w-52 sm:flex-col sm:overflow-y-auto sm:overflow-x-hidden sm:border-b-0 sm:border-r">
+            {visiblePrimarySections.map((s) => (
               <button
                 key={s.id}
                 type="button"
                 onClick={() => setSection(s.id)}
-                className={`whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left text-[11px] font-semibold transition sm:px-3 sm:py-2 sm:text-xs ${
+                className={`flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-lg px-2.5 py-2 text-left text-[11px] font-semibold transition sm:w-full sm:px-3 sm:text-xs ${
                   section === s.id
-                    ? "bg-brand/15 text-brand-text"
-                    : "text-ink-secondary hover:bg-surface-muted hover:text-ink"
+                    ? "bg-surface-muted text-ink shadow-sm ring-1 ring-subtle"
+                    : "text-ink-secondary hover:bg-surface-muted/70 hover:text-ink"
                 }`}
               >
+                <SectionIcon id={s.id} />
                 <span className="sm:hidden">{s.mobileLabel}</span>
                 <span className="hidden sm:inline">{s.label}</span>
               </button>
             ))}
+
+            {!publicViewOnly && (
+              <>
+                <div className="mx-1 hidden border-t border-subtle/80 sm:my-1.5 sm:block" />
+                {EXTRA_SIDEBAR_SECTIONS.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => setSection(s.id)}
+                    className={`flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-lg px-2.5 py-2 text-left text-[11px] font-semibold transition sm:w-full sm:px-3 sm:text-xs ${
+                      section === s.id
+                        ? "bg-brand/15 text-brand-text"
+                        : "text-ink-secondary hover:bg-surface-muted/70 hover:text-ink"
+                    }`}
+                  >
+                    <SectionIcon id={s.id} />
+                    <span className="sm:hidden">{s.mobileLabel}</span>
+                    <span className="hidden sm:inline">{s.label}</span>
+                  </button>
+                ))}
+              </>
+            )}
           </nav>
 
-          <div className="flex-1 space-y-4 overflow-y-auto p-3 text-xs sm:p-5">
+          <div className="flex-1 space-y-4 overflow-y-auto p-3.5 text-xs sm:p-5">
+            {section === "symbol" && (
+              <SymbolTab appearance={appearance} onPatch={patchAppearance} />
+            )}
+            {section === "status_line" && (
+              <StatusLineTab appearance={appearance} onPatch={patchAppearance} />
+            )}
+            {section === "scales" && (
+              <ScalesAndLinesTab appearance={appearance} onPatch={patchAppearance} />
+            )}
+            {section === "canvas" && (
+              <CanvasTab appearance={appearance} onPatch={patchAppearance} />
+            )}
+            {section === "trade_framing" && !publicViewOnly && (
+              <TradeFramingTab appearance={appearance} onPatch={patchAppearance} />
+            )}
+            {section === "alerts" && !publicViewOnly && (
+              <AlertsTab appearance={appearance} onPatch={patchAppearance} />
+            )}
+            {section === "events" && !publicViewOnly && (
+              <EventsTab appearance={appearance} onPatch={patchAppearance} />
+            )}
             {/* ─── All 30 Indicators ─── */}
             {section === "indicators" && (
               <div className="space-y-3">
@@ -649,24 +867,26 @@ export function ChartSettingsModal({
                               DEFAULT_INDICATOR_SETTINGS[f.key]
                           );
                           return (
-                            <label
+                            <div
                               key={String(f.key)}
                               className="flex items-center justify-between gap-2 rounded-md border border-subtle/60 bg-surface/60 px-2 py-1 text-[11px] text-ink-secondary"
                             >
                               <span>{f.label}</span>
-                              <input
-                                type="color"
+                              <ChartColorPicker
+                                size="sm"
+                                title={`${cfg.label} ${f.label} color & opacity`}
                                 value={colVal}
-                                onChange={(e) =>
+                                fallback={String(
+                                  DEFAULT_INDICATOR_SETTINGS[f.key] ?? "#f3a938"
+                                )}
+                                onChange={(nextColor) =>
                                   updateInd(
                                     f.key,
-                                    e.target
-                                      .value as IndicatorSettings[typeof f.key]
+                                    nextColor as IndicatorSettings[typeof f.key]
                                   )
                                 }
-                                className="h-5 w-8 cursor-pointer rounded border border-subtle bg-transparent"
                               />
-                            </label>
+                            </div>
                           );
                         })}
                       </div>
@@ -852,30 +1072,19 @@ export function ChartSettingsModal({
                   </div>
 
                   <div>
-                    <div className="mb-1.5 font-semibold text-ink">Color</div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {DRAWING_COLOR_PRESETS.map((c) => (
-                        <button
-                          key={c}
-                          type="button"
-                          onClick={() => updateSelectedToolStyle({ color: c })}
-                          style={{ backgroundColor: c }}
-                          className={`h-6 w-6 rounded-full border-2 transition ${
-                            activeToolStyle.color.toLowerCase() === c.toLowerCase()
-                              ? "scale-110 border-white shadow"
-                              : "border-transparent"
-                          }`}
-                        />
-                      ))}
-                      <input
-                        type="color"
-                        value={activeToolStyle.color}
-                        onChange={(e) =>
-                          updateSelectedToolStyle({ color: e.target.value })
-                        }
-                        className="h-7 w-10 cursor-pointer rounded border border-subtle bg-transparent"
-                      />
+                    <div className="mb-1.5 font-semibold text-ink">
+                      Color &amp; Opacity
                     </div>
+                    <ChartColorPicker
+                      title="Drawing color, opacity & line style"
+                      value={activeToolStyle.color}
+                      fallback={DEFAULT_DRAWING_STYLE.color}
+                      onChange={(c) => updateSelectedToolStyle({ color: c })}
+                      lineStyle={activeToolStyle.lineStyle}
+                      onChangeLineStyle={(s) =>
+                        updateSelectedToolStyle({ lineStyle: s })
+                      }
+                    />
                   </div>
 
                   <div className="grid gap-4 sm:grid-cols-2">
@@ -964,120 +1173,8 @@ export function ChartSettingsModal({
               </div>
             )}
 
-            {/* ─── Symbol & Candles ─── */}
-            {section === "symbol" && (
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-ink">
-                    Candle &amp; Bar Colors
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onChangeAppearance({ ...DEFAULT_CHART_APPEARANCE })
-                    }
-                    className="rounded-md border border-subtle px-2.5 py-1 text-[11px] font-semibold text-ink-secondary hover:text-ink"
-                  >
-                    Reset Defaults
-                  </button>
-                </div>
-
-                <div className="grid gap-3 rounded-xl border border-subtle bg-surface-muted/40 p-3 sm:grid-cols-2 sm:p-4">
-                  <label className="flex items-center justify-between gap-3 font-medium text-ink">
-                    Bullish (Up) Body &amp; Wick
-                    <input
-                      type="color"
-                      value={appearance.upColor}
-                      onChange={(e) =>
-                        onChangeAppearance({
-                          ...appearance,
-                          upColor: e.target.value,
-                        })
-                      }
-                      className="h-7 w-10 cursor-pointer rounded border border-subtle bg-transparent"
-                    />
-                  </label>
-
-                  <label className="flex items-center justify-between gap-3 font-medium text-ink">
-                    Bearish (Down) Body &amp; Wick
-                    <input
-                      type="color"
-                      value={appearance.downColor}
-                      onChange={(e) =>
-                        onChangeAppearance({
-                          ...appearance,
-                          downColor: e.target.value,
-                        })
-                      }
-                      className="h-7 w-10 cursor-pointer rounded border border-subtle bg-transparent"
-                    />
-                  </label>
-                </div>
-              </div>
-            )}
-
-            {/* ─── Scales & Canvas ─── */}
-            {section === "canvas" && (
-              <div className="space-y-3 rounded-xl border border-subtle bg-surface-muted/40 p-3 sm:p-4">
-                <label className="flex items-center justify-between gap-3 font-medium text-ink">
-                  Show Vertical &amp; Horizontal Grid Lines
-                  <input
-                    type="checkbox"
-                    checked={appearance.showGrid}
-                    onChange={(e) =>
-                      onChangeAppearance({
-                        ...appearance,
-                        showGrid: e.target.checked,
-                      })
-                    }
-                    className="h-4 w-4 accent-brand"
-                  />
-                </label>
-
-                <label className="flex items-center justify-between gap-3 font-medium text-ink">
-                  Crosshair Magnet (Snap to Candle OHLC)
-                  <input
-                    type="checkbox"
-                    checked={appearance.crosshairMagnet}
-                    onChange={(e) =>
-                      onChangeAppearance({
-                        ...appearance,
-                        crosshairMagnet: e.target.checked,
-                      })
-                    }
-                    className="h-4 w-4 accent-brand"
-                  />
-                </label>
-
-                <div className="flex flex-wrap items-center justify-between gap-2 font-medium text-ink">
-                  <span>Price Scale Position</span>
-                  <div className="flex gap-1">
-                    {(["left", "right"] as const).map((side) => (
-                      <button
-                        key={side}
-                        type="button"
-                        onClick={() =>
-                          onChangeAppearance({
-                            ...appearance,
-                            priceScalePosition: side,
-                          })
-                        }
-                        className={`rounded-md border px-3 py-1 capitalize ${
-                          appearance.priceScalePosition === side
-                            ? "border-brand bg-brand/15 text-brand-text"
-                            : "border-subtle text-ink-secondary"
-                        }`}
-                      >
-                        {side}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
-
             {/* ─── Frame Heights ─── */}
-            {section === "heights" && (
+            {section === "heights" && !publicViewOnly && (
               <div className="space-y-3 rounded-xl border border-subtle bg-surface-muted/40 p-3 sm:p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-semibold text-ink">
@@ -1118,15 +1215,149 @@ export function ChartSettingsModal({
           </div>
         </div>
 
-        {/* Footer */}
-        <div className="flex justify-end border-t border-subtle px-3.5 py-2.5 sm:px-5 sm:py-3">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg bg-brand px-4 py-1.5 text-xs font-semibold text-canvas hover:opacity-95"
-          >
-            Done
-          </button>
+        {/* Footer: Template Dropdown + Reset All + Cancel / Ok */}
+        <div className="flex items-center justify-between gap-2 border-t border-subtle px-4 py-2.5 sm:px-5 sm:py-3">
+          <div className="flex items-center gap-2">
+            <div ref={templateMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setTemplateMenuOpen((o) => !o);
+                  setSavingTemplate(false);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-subtle bg-surface px-3 py-1.5 text-xs font-medium text-ink-secondary transition hover:border-brand/50 hover:text-ink"
+              >
+                <span>Template</span>
+                <span className="text-[10px]">
+                  {templateMenuOpen ? "▴" : "▾"}
+                </span>
+              </button>
+
+              {templateMenuOpen && (
+                <div className="absolute bottom-full left-0 z-50 mb-2 w-56 overflow-hidden rounded-xl border border-subtle bg-surface p-1.5 shadow-2xl">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onChangeAppearance({ ...DEFAULT_CHART_APPEARANCE });
+                      setTemplateMenuOpen(false);
+                    }}
+                    className="flex w-full items-center rounded-lg px-2.5 py-1.5 text-left text-xs text-ink hover:bg-surface-muted"
+                  >
+                    Apply defaults
+                  </button>
+                  {onSaveTemplate && !publicViewOnly && (
+                    <>
+                      {savingTemplate ? (
+                        <form
+                          className="mt-1 flex gap-1 px-1"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            const trimmed = templateName.trim();
+                            if (!trimmed) return;
+                            onSaveTemplate(trimmed);
+                            setTemplateName("");
+                            setSavingTemplate(false);
+                            setTemplateMenuOpen(false);
+                          }}
+                        >
+                          <input
+                            type="text"
+                            autoFocus
+                            value={templateName}
+                            onChange={(e) => setTemplateName(e.target.value)}
+                            placeholder="Template name..."
+                            className="min-w-0 flex-1 rounded-md border border-subtle bg-canvas px-2 py-1 text-[11px] text-ink focus:border-brand focus:outline-none"
+                          />
+                          <button
+                            type="submit"
+                            className="rounded-md bg-brand px-2 py-1 text-[11px] font-semibold text-canvas"
+                          >
+                            Save
+                          </button>
+                        </form>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setSavingTemplate(true)}
+                          className="flex w-full items-center rounded-lg px-2.5 py-1.5 text-left text-xs text-ink hover:bg-surface-muted"
+                        >
+                          Save as...
+                        </button>
+                      )}
+                    </>
+                  )}
+
+                  {templates.length > 0 && onApplyTemplate && (
+                    <div className="mt-1.5 border-t border-subtle/70 pt-1.5">
+                      <div className="px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                        Saved
+                      </div>
+                      {templates.map((tpl) => (
+                        <div
+                          key={tpl.id}
+                          className="flex items-center justify-between gap-1 rounded-lg px-2 py-1 hover:bg-surface-muted"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onApplyTemplate(tpl);
+                              setTemplateMenuOpen(false);
+                            }}
+                            className="min-w-0 flex-1 truncate text-left text-xs text-ink"
+                          >
+                            {tpl.name}
+                          </button>
+                          {onDeleteTemplate && (
+                            <button
+                              type="button"
+                              onClick={() => onDeleteTemplate(tpl.id)}
+                              title="Delete template"
+                              className="shrink-0 px-1 text-[10px] text-ink-muted hover:text-rose-400"
+                            >
+                              ✕
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                onChangeAppearance({ ...DEFAULT_CHART_APPEARANCE });
+                if (!publicViewOnly) {
+                  onChangeIndicatorSettings({ ...DEFAULT_INDICATOR_SETTINGS });
+                  onChangeDrawingStyle({ ...DEFAULT_DRAWING_STYLE });
+                  onChangePerToolStyles?.({});
+                }
+              }}
+              title="Reset all chart settings to default"
+              className="rounded-lg border border-subtle bg-surface px-2.5 py-1.5 text-xs font-medium text-ink-secondary transition hover:border-rose-500/40 hover:text-rose-400"
+            >
+              Reset All
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleCancel}
+              className="rounded-lg border border-subtle bg-surface px-4 py-1.5 text-xs font-semibold text-ink transition hover:bg-surface-muted"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleOk}
+              className="rounded-lg bg-ink px-4 py-1.5 text-xs font-semibold text-canvas transition hover:opacity-90"
+            >
+              Ok
+            </button>
+          </div>
         </div>
       </div>
     </div>

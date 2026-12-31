@@ -281,7 +281,15 @@ export function evaluateTradingSessionContext(
   nowMs: number = Date.now()
 ): TradingSessionContext {
   // Higher-timeframe swing charts (1d / 1w) span multiple sessions, so intra-day session gates don't penalize them
-  if (timeframe === "1d" || timeframe === "3d" || timeframe === "1w" || timeframe === "1M") {
+  if (
+    timeframe === "1d" ||
+    timeframe === "3d" ||
+    timeframe === "1w" ||
+    timeframe === "1M" ||
+    timeframe === "3M" ||
+    timeframe === "6M" ||
+    timeframe === "12M"
+  ) {
     return {
       session: "ny_overlap_killzone",
       label: "Multi-Session Swing Horizon",

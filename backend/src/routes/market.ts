@@ -25,6 +25,7 @@ import {
   fetchLiquidationHeatmap,
   fetchSupportingMarketData,
 } from "../services/supporting";
+import { fetchAssetProfile } from "../services/coinmarketcap";
 import type { Env } from "../types/env";
 
 export const marketRoute = new Hono<{ Bindings: Env }>();
@@ -278,7 +279,7 @@ marketRoute.get("/supporting", async (c) => {
 marketRoute.get("/heatmap", async (c) => {
   const symbol = (c.req.query("symbol") ?? "BTC/USDT").trim().toUpperCase();
   try {
-    const data = await fetchLiquidationHeatmap(symbol);
+    const data = await fetchLiquidationHeatmap(symbol, c.env);
     return c.json(data, 200);
   } catch (err) {
     console.error("Error computing liquidation heatmap:", err);
@@ -287,6 +288,29 @@ marketRoute.get("/heatmap", async (c) => {
         error: {
           code: "HEATMAP_UNAVAILABLE",
           message: "Unable to compute liquidation heat map right now.",
+        },
+      },
+      502
+    );
+  }
+});
+
+marketRoute.get("/asset-profile", async (c) => {
+  const symbol = (c.req.query("symbol") ?? "BTC/USD").trim().toUpperCase();
+  const rawMarket = (c.req.query("market") ?? "spot").trim().toLowerCase();
+  const market = (MARKET_CATEGORIES as readonly string[]).includes(rawMarket)
+    ? (rawMarket as (typeof MARKET_CATEGORIES)[number])
+    : "spot";
+  try {
+    const data = await fetchAssetProfile(symbol, market, c.env);
+    return c.json(data, 200);
+  } catch (err) {
+    console.error("Error fetching asset profile:", err);
+    return c.json(
+      {
+        error: {
+          code: "ASSET_PROFILE_UNAVAILABLE",
+          message: "Unable to load asset profile and markets right now.",
         },
       },
       502

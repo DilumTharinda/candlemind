@@ -332,6 +332,70 @@ export function applyRiskRewardGateAndAssemble(params: {
       "Signals and market structure do not offer a high-probability edge right now.";
   }
 
+  // New market-data FlameGuard warnings (CMC tokenomics, funding divergence, 24h liquidations, 52W extremes)
+  const isHigherTf =
+    timeframe === "4h" ||
+    timeframe === "1d" ||
+    timeframe === "1w" ||
+    timeframe === "1M" ||
+    timeframe === "3M" ||
+    timeframe === "6M" ||
+    timeframe === "12M";
+  if (isHigherTf && supporting?.cmcTokenomics?.dilutionRisk === "high") {
+    warnings.add(
+      `High FDV dilution risk (FDV ${supporting.cmcTokenomics.fdvUsd ? `$${Math.round(supporting.cmcTokenomics.fdvUsd / 1_000_000)}M` : "—"} vs Mkt Cap ${supporting.cmcTokenomics.marketCapUsd ? `$${Math.round(supporting.cmcTokenomics.marketCapUsd / 1_000_000)}M` : "—"}) — monitor unlock overhang on higher timeframes.`
+    );
+  }
+  if (
+    supporting?.cmcTokenomics?.volToMcapPct !== null &&
+    supporting?.cmcTokenomics?.volToMcapPct !== undefined &&
+    supporting.cmcTokenomics.volToMcapPct < 1.0
+  ) {
+    warnings.add(
+      `Thin liquidity turnover (Vol/Mkt Cap ${supporting.cmcTokenomics.volToMcapPct}% 24h) — elevated slippage and wick risk.`
+    );
+  }
+  if (
+    typeof supporting?.derivatives?.fundingSpreadPercent === "number" &&
+    supporting.derivatives.fundingSpreadPercent >= 0.03
+  ) {
+    warnings.add(
+      `Cross-exchange funding divergence (${supporting.derivatives.fundingSpreadPercent}% spread) — possible venue-specific squeeze or basis dislocation.`
+    );
+  }
+  if (supporting?.cmcLiquidations?.total24hUsd && supporting.cmcLiquidations.total24hUsd >= 50_000_000) {
+    const lV = supporting.cmcLiquidations.long24hUsd ?? 0;
+    const sV = supporting.cmcLiquidations.short24hUsd ?? 0;
+    const lSum = lV + sV;
+    if (lSum > 0) {
+      const longShare = lV / lSum;
+      if (longShare >= 0.65) {
+        warnings.add(
+          `One-sided 24h long liquidation flush (${Math.round(longShare * 100)}% longs, $${Math.round(supporting.cmcLiquidations.total24hUsd / 1_000_000)}M total) — expect elevated volatility.`
+        );
+      } else if (longShare <= 0.35) {
+        warnings.add(
+          `One-sided 24h short squeeze cascade (${Math.round((1 - longShare) * 100)}% shorts, $${Math.round(supporting.cmcLiquidations.total24hUsd / 1_000_000)}M total) — avoid chasing extended moves.`
+        );
+      }
+    }
+  }
+  if (
+    supporting?.equityFundamentals?.week52PositionPct !== null &&
+    supporting?.equityFundamentals?.week52PositionPct !== undefined
+  ) {
+    const pos = supporting.equityFundamentals.week52PositionPct;
+    if (direction === "long" && pos >= 95) {
+      warnings.add(
+        `Trading near 52-week high (${pos}% of range) — breakout chasing risk; watch resistance rejection.`
+      );
+    } else if (direction === "short" && pos <= 5) {
+      warnings.add(
+        `Trading near 52-week low (${pos}% of range) — mean-reversion bounce risk.`
+      );
+    }
+  }
+
   const basePrediction: PredictionDto = {
     id,
     symbol,
@@ -408,7 +472,7 @@ export function applyRiskRewardGateAndAssemble(params: {
             {
               name: `${supporting.derivatives.exchange} Derivatives`,
               category: "fundamentals" as const,
-              detail: `Funding ${supporting.derivatives.fundingRatePercent ?? "—"}% · OI ${supporting.derivatives.openInterestUsd ? `$${Math.round(supporting.derivatives.openInterestUsd / 1_000_000)}M` : "—"}${typeof supporting.derivatives.oiChange24hPercent === "number" ? ` (${supporting.derivatives.oiChange24hPercent >= 0 ? "+" : ""}${supporting.derivatives.oiChange24hPercent}% 24h)` : ""}${supporting.derivatives.oiPriceRegime ? ` · ${supporting.derivatives.oiPriceRegime.replace(/_/g, " ")}` : ""}`,
+              detail: `${supporting.derivatives.exchanges?.length ? `${supporting.derivatives.exchanges.join(", ")} · ` : ""}Funding ${supporting.derivatives.fundingRatePercent ?? "—"}%${typeof supporting.derivatives.fundingSpreadPercent === "number" ? ` (spread ${supporting.derivatives.fundingSpreadPercent}%)` : ""} · Total OI ${supporting.derivatives.openInterestUsd ? `$${Math.round(supporting.derivatives.openInterestUsd / 1_000_000)}M` : "—"}${typeof supporting.derivatives.oiChange24hPercent === "number" ? ` (${supporting.derivatives.oiChange24hPercent >= 0 ? "+" : ""}${supporting.derivatives.oiChange24hPercent}% 24h)` : ""}${supporting.derivatives.oiPriceRegime ? ` · ${supporting.derivatives.oiPriceRegime.replace(/_/g, " ")}` : ""}`,
               url: null,
               dataQuality: "measured" as const,
             },
@@ -419,7 +483,45 @@ export function applyRiskRewardGateAndAssemble(params: {
             {
               name: `${supporting.orderBook.exchange} Live Order Book`,
               category: "market_data" as const,
-              detail: `${supporting.orderBook.smoothedBidRatioPercent ?? supporting.orderBook.bidRatioPercent}% bid depth (${supporting.orderBook.imbalance.replace("_", " ")}${supporting.orderBook.spoofWallFiltered ? ", anti-spoof filtered" : ""})`,
+              detail: `${supporting.orderBook.exchanges?.length ? `${supporting.orderBook.exchanges.join(", ")} · ` : ""}${supporting.orderBook.smoothedBidRatioPercent ?? supporting.orderBook.bidRatioPercent}% bid depth (${supporting.orderBook.imbalance.replace("_", " ")}${supporting.orderBook.venueAgreement && supporting.orderBook.venueAgreement !== "single" ? `, ${supporting.orderBook.venueAgreement} consensus` : ""}${supporting.orderBook.spoofWallFiltered ? ", anti-spoof filtered" : ""})`,
+              url: null,
+              dataQuality: "measured" as const,
+            },
+          ]
+        : []),
+      ...(supporting?.cmcLiquidations?.total24hUsd &&
+      supporting.cmcLiquidations.total24hUsd > 0
+        ? [
+            {
+              name: "CoinMarketCap 24h Liquidations",
+              category: "fundamentals" as const,
+              detail: `Total $${Math.round(supporting.cmcLiquidations.total24hUsd / 1_000_000)}M (Longs $${Math.round((supporting.cmcLiquidations.long24hUsd ?? 0) / 1_000_000)}M / Shorts $${Math.round((supporting.cmcLiquidations.short24hUsd ?? 0) / 1_000_000)}M)`,
+              url: null,
+              dataQuality: "measured" as const,
+            },
+          ]
+        : []),
+      ...(supporting?.cmcTokenomics?.marketCapUsd &&
+      supporting.cmcTokenomics.marketCapUsd > 0
+        ? [
+            {
+              name: "CoinMarketCap Tokenomics",
+              category: "fundamentals" as const,
+              detail: `${supporting.cmcTokenomics.rank ? `Rank #${supporting.cmcTokenomics.rank} · ` : ""}Mkt Cap $${Math.round(supporting.cmcTokenomics.marketCapUsd / 1_000_000)}M${supporting.cmcTokenomics.volToMcapPct !== null ? ` · Vol/Mkt Cap ${supporting.cmcTokenomics.volToMcapPct}%` : ""}${supporting.cmcTokenomics.dilutionRisk ? ` · ${supporting.cmcTokenomics.dilutionRisk} dilution` : ""}`,
+              url: null,
+              dataQuality: "measured" as const,
+            },
+          ]
+        : []),
+      ...(supporting?.equityFundamentals &&
+      (supporting.equityFundamentals.peRatio !== null ||
+        supporting.equityFundamentals.week52PositionPct !== null ||
+        supporting.equityFundamentals.sector)
+        ? [
+            {
+              name: "Equity Fundamentals",
+              category: "fundamentals" as const,
+              detail: `${supporting.equityFundamentals.sector ? `${supporting.equityFundamentals.sector} · ` : ""}${supporting.equityFundamentals.peRatio !== null ? `P/E ${supporting.equityFundamentals.peRatio.toFixed(1)} · ` : ""}${supporting.equityFundamentals.eps !== null ? `EPS $${supporting.equityFundamentals.eps.toFixed(2)} · ` : ""}${supporting.equityFundamentals.week52PositionPct !== null ? `52W Range ${supporting.equityFundamentals.week52PositionPct}%` : ""}`.replace(/\s·\s$/, ""),
               url: null,
               dataQuality: "measured" as const,
             },

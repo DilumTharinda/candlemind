@@ -4,6 +4,8 @@ import type { Env } from "../../types/env";
 import {
   fetchCandlesFromExchange,
   fetchSupportedSymbolsWithTickers,
+  isCryptoMarket,
+  toCryptoUsdSymbol,
 } from "../exchange/marketData";
 import { fetchAggregatedNews, type NewsArticleDto } from "../news";
 import {
@@ -101,7 +103,14 @@ export async function chatWithChartAnalyst(options: {
     newsR,
     extraSignalsList,
   ] = await Promise.all([
-    fetchCandlesFromExchange(symbol, timeframe, 200, market).catch(() => []),
+    fetchCandlesFromExchange(
+      isCryptoMarket(market) ? toCryptoUsdSymbol(symbol) : symbol,
+      timeframe,
+      200,
+      market,
+      undefined,
+      isCryptoMarket(market) ? "usd_index" : undefined
+    ).catch(() => []),
     fetchSupportedSymbolsWithTickers("spot").catch(() => []),
     fetchSupportingMarketData(symbol, env).catch(() => null),
     fetchAggregatedNews({ env, limit: 8 }).catch(() => ({
@@ -111,11 +120,14 @@ export async function chatWithChartAnalyst(options: {
     Promise.all(
       extraTargets.map(async (target) => {
         try {
+          const isCryptoTarget = isCryptoMarket(target.market);
           const barsDto = await fetchCandlesFromExchange(
-            target.symbol,
+            isCryptoTarget ? toCryptoUsdSymbol(target.symbol) : target.symbol,
             timeframe,
             120,
-            target.market
+            target.market,
+            undefined,
+            isCryptoTarget ? "usd_index" : undefined
           );
           if (barsDto.length < 30) return null;
           const rep = analyzeTechnicalSignals(

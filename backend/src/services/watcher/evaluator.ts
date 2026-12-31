@@ -1,7 +1,11 @@
 import { createSupabaseAdminClient } from "../../db/supabase";
 import type { MarketCategory, Timeframe } from "../../schemas/market";
 import type { Env } from "../../types/env";
-import { fetchCandlesFromExchange } from "../exchange/marketData";
+import {
+  fetchCandlesFromExchange,
+  isCryptoMarket,
+  isUsdQuotedCryptoSymbol,
+} from "../exchange/marketData";
 import type { OhlcvBar } from "../indicators";
 import { dtoToBars, getConfirmationHorizonBars } from "../trend-follower";
 import { callGeminiAnalystChat, DEFAULT_GEMINI_MODEL } from "../vector-engine/gemini";
@@ -470,13 +474,18 @@ export async function evaluateOpenPredictions(options: {
     }
     evaluated += 1;
     try {
+      const rowMarket = (row.market as MarketCategory) || "spot";
+      const rowExchange =
+        isCryptoMarket(rowMarket) && isUsdQuotedCryptoSymbol(row.symbol)
+          ? "usd_index"
+          : row.signals_snapshot?.exchange ?? undefined;
       const rawCandles = await fetchCandlesFromExchange(
         row.symbol,
         (row.timeframe as Timeframe) || "1h",
         200,
-        (row.market as MarketCategory) || "spot",
+        rowMarket,
         undefined,
-        row.signals_snapshot?.exchange ?? undefined
+        rowExchange
       );
       if (rawCandles.length === 0) continue;
       const candles = dtoToBars(rawCandles);
@@ -1417,11 +1426,18 @@ export async function generateReviewForPrediction(options: {
 
   if (error || !data) return null;
   const row = data as JoinedPredictionRow;
+  const rowMarket = (row.market as MarketCategory) || "spot";
+  const rowExchange =
+    isCryptoMarket(rowMarket) && isUsdQuotedCryptoSymbol(row.symbol)
+      ? "usd_index"
+      : row.signals_snapshot?.exchange ?? undefined;
   const rawCandles = await fetchCandlesFromExchange(
     row.symbol,
     (row.timeframe as Timeframe) || "1h",
     200,
-    (row.market as MarketCategory) || "spot"
+    rowMarket,
+    undefined,
+    rowExchange
   ).catch(() => []);
   const candles = dtoToBars(rawCandles);
 

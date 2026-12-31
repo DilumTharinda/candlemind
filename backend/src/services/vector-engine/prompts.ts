@@ -26,7 +26,7 @@ STRICT RULES:
 4. DETAILED & STRUCTURED EXPLANATION: Write 3–4 clear, readable paragraphs separated by blank lines covering:
    - Paragraph 1 (Market & HTF context): Summary of market structure, dealing-range zone (discount/premium), higher-timeframe alignment, and order-flow/OI regime.
    - Paragraph 2 (Execution plan & liquidity targets — or why No Trade): Explain why the Entry (or OTE/OB retest zone), Stop-Loss invalidation, and draw-on-liquidity Profit Targets (TP1 & TP2, including partial scale-out and break-even shift) were selected, OR if "no_trade", explain which institutional gate blocked the trade.
-   - Paragraph 3 (News, derivatives & cited sources): Explicitly mention relevant sources and publishers from the input (e.g., CoinDesk, Cointelegraph, Yahoo Finance, Alternative.me Fear & Greed Index, OKX Perpetuals OI/funding, CoinGecko) and assess whether catalysts appear priced in.
+   - Paragraph 3 (News, derivatives & cited sources): Explicitly mention relevant sources and publishers from the input (e.g., CoinDesk, Cointelegraph, Yahoo Finance, Alternative.me Fear & Greed Index, Multi-Exchange Order Book & Derivatives Composite (Binance, OKX, Bybit, Bitget, Gate.io), CoinGecko) and assess whether catalysts appear priced in.
    - Paragraph 4 (Invalidation & risk management): State exact invalidation conditions and key hazards to monitor.
 5. Keep "key_factors.bullish" and "key_factors.bearish" crisp and objective (max 4 bullets each, backed by actual numbers).
 6. Return ONLY valid JSON matching this exact schema:
@@ -163,6 +163,9 @@ export function buildCompactPromptPayload(
               }
             : null,
           orderBookImbalance: supporting.orderBook?.imbalance ?? null,
+          orderBookVenueCount: supporting.orderBook?.venueCount ?? null,
+          orderBookExchanges: supporting.orderBook?.exchanges ?? null,
+          orderBookVenueAgreement: supporting.orderBook?.venueAgreement ?? null,
           orderBookTotalDepthUsd: supporting.orderBook
             ? Math.round(
                 (supporting.orderBook.bidVolumeUsd ?? 0) +
@@ -176,13 +179,19 @@ export function buildCompactPromptPayload(
           spoofWallFiltered: supporting.orderBook?.spoofWallFiltered ?? false,
           orderFlowConflictWarning:
             quantitativeVerdict.traderContext?.orderFlowConflictWarning ?? null,
+          derivativesVenueCount: supporting.derivatives?.venueCount ?? null,
+          derivativesExchanges: supporting.derivatives?.exchanges ?? null,
           fundingRatePercent: supporting.derivatives?.fundingRatePercent ?? null,
+          fundingSpreadPercent: supporting.derivatives?.fundingSpreadPercent ?? null,
           fundingExtreme: supporting.derivatives?.fundingExtreme ?? null,
           oiChange4hPercent: supporting.derivatives?.oiChange4hPercent ?? null,
           oiChange24hPercent: supporting.derivatives?.oiChange24hPercent ?? null,
           oiPriceRegime: supporting.derivatives?.oiPriceRegime ?? null,
           longShortAccountRatio:
             supporting.derivatives?.longShortAccountRatio ?? null,
+          cmcLiquidations: supporting.cmcLiquidations ?? null,
+          cmcTokenomics: supporting.cmcTokenomics ?? null,
+          equityFundamentals: supporting.equityFundamentals ?? null,
           btcDominance: supporting.macro?.btcDominance ?? null,
         }
       : null,

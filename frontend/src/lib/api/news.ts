@@ -24,6 +24,14 @@ export interface SupportingMarketDataDto {
   orderBook: {
     symbol: string;
     exchange: string;
+    exchanges?: string[];
+    venueCount?: number;
+    venueAgreement?: "strong" | "mixed" | "single";
+    perExchange?: Array<{
+      exchange: string;
+      bidRatioPercent: number;
+      totalDepthUsd: number;
+    }>;
     bestBid: number;
     bestAsk: number;
     spreadPercent: number;
@@ -40,6 +48,14 @@ export interface SupportingMarketDataDto {
   derivatives: {
     symbol: string;
     exchange: string;
+    exchanges?: string[];
+    venueCount?: number;
+    fundingSpreadPercent?: number | null;
+    perExchange?: Array<{
+      exchange: string;
+      fundingRatePercent: number | null;
+      openInterestUsd: number | null;
+    }>;
     fundingRatePercent: number | null;
     fundingBias: "longs_paying" | "shorts_paying" | "neutral";
     fundingExtreme?: "crowded_longs_squeeze_risk" | "crowded_shorts_squeeze_fuel" | "normal";
@@ -84,6 +100,12 @@ export interface LiquidationHeatmapDto {
   currentPrice: number;
   openInterestUsd: number | null;
   fundingRatePercent: number | null;
+  liquidations24hTotalUsd?: number | null;
+  liquidations24hLongUsd?: number | null;
+  liquidations24hShortUsd?: number | null;
+  liquidationSource?: "coinmarketcap" | "estimated" | null;
+  cmcVolume24hUsd?: number | null;
+  cmcMarketCapUsd?: number | null;
   disclaimer: string;
   clusters: Array<{
     price: number;
@@ -92,6 +114,104 @@ export interface LiquidationHeatmapDto {
     estimatedVolumeUsd: number;
     intensity: number;
   }>;
+}
+
+export interface ExchangeMarketRowDto {
+  rank: number;
+  exchange: string;
+  exchangeId: string;
+  pair: string;
+  market: string;
+  marketType: "spot" | "perpetual" | "equity" | "benchmark";
+  price: number | null;
+  deviationFromIndexPct: number | null;
+  depthPlus2Usd: number | null;
+  depthMinus2Usd: number | null;
+  volume24hUsd: number | null;
+  volumeSharePct: number | null;
+  liquidityScore: number | null;
+  change24hPct?: number | null;
+}
+
+export interface AssetProfileDto {
+  symbol: string;
+  base: string;
+  quote: string;
+  name: string;
+  market: string;
+  assetClass: "crypto" | "stock" | "etf" | "forex" | "index" | "commodity" | "bond";
+  source: "coinmarketcap" | "coingecko" | "yahoo" | "finnhub" | "exchange_composite";
+  rank: number | null;
+  ucid: number | null;
+  logo: string | null;
+  price: number | null;
+  change24hPct: number | null;
+  updatedAt: string;
+  spotStats: {
+    marketCap: number | null;
+    marketCapChange24hPct: number | null;
+    volume24h: number | null;
+    volumeChange24hPct: number | null;
+    volToMcapPct: number | null;
+    fdv: number | null;
+    circulatingSupply: number | null;
+    totalSupply: number | null;
+    maxSupply: number | null;
+    supplyPct: number | null;
+    dilutionRisk: "low" | "moderate" | "high" | null;
+  };
+  equityStats?: {
+    peRatio: number | null;
+    eps: number | null;
+    dividendYieldPct: number | null;
+    week52High: number | null;
+    week52Low: number | null;
+    avgVolume: number | null;
+    sharesOutstanding: number | null;
+    sector: string | null;
+    industry: string | null;
+    exchangeName: string | null;
+    marketState: string | null;
+  };
+  derivativesStats: {
+    openInterestUsd: number | null;
+    oiChange24hPct: number | null;
+    derivativesVolume24hUsd: number | null;
+    avgFundingRatePct: number | null;
+    liquidations24hTotalUsd: number | null;
+    liquidations24hLongUsd: number | null;
+    liquidations24hShortUsd: number | null;
+    liquidationSource: "coinmarketcap" | "estimated" | null;
+  };
+  pricePerformance: {
+    low24h: number | null;
+    high24h: number | null;
+    ath: number | null;
+    athDate: string | null;
+    athChangePct: number | null;
+  };
+  description?: string | null;
+  category?: string | null;
+  tags?: string[];
+  dateLaunched?: string | null;
+  contracts?: Array<{
+    address: string;
+    platform: string;
+  }>;
+  links: {
+    website: string | null;
+    whitepaper: string | null;
+    explorers: string[];
+    socials: {
+      reddit?: string;
+      github?: string;
+      twitter?: string;
+      telegram?: string;
+      chat?: string[];
+      messageBoard?: string;
+    };
+  };
+  markets: ExchangeMarketRowDto[];
 }
 
 export interface CommunityOpinionDto {
@@ -146,6 +266,15 @@ export function fetchCommunityOpinion(
 ): Promise<CommunityOpinionDto> {
   return request(
     `/api/v1/market/community-opinion?symbol=${encodeURIComponent(symbol)}`
+  );
+}
+
+export function fetchAssetProfile(
+  symbol = "BTC/USD",
+  market = "spot"
+): Promise<AssetProfileDto> {
+  return request(
+    `/api/v1/market/asset-profile?symbol=${encodeURIComponent(symbol)}&market=${encodeURIComponent(market)}`
   );
 }
 

@@ -80,6 +80,9 @@ function defaultConfirmationHorizonBars(timeframe?: string): number {
     case "3d":
     case "1w":
     case "1M":
+    case "3M":
+    case "6M":
+    case "12M":
       return 8;
     default:
       return 18;

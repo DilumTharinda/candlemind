@@ -4,9 +4,10 @@ import { Link } from "react-router-dom";
 import { CandleMindLogo } from "../components/CandleMindLogo";
 import {
   ALL_TIMEFRAMES,
-  DEFAULT_CHART_APPEARANCE,
   DEFAULT_DRAWING_STYLE,
   DEFAULT_INDICATOR_SETTINGS,
+  mergeChartAppearance,
+  type ChartAppearance,
 } from "../components/Chart/chartConstants";
 import type {
   OhlcvCandle,
@@ -33,6 +34,13 @@ const SymbolSearchModal = lazy(() =>
     default: m.SymbolSearchModal,
   }))
 );
+const ChartSettingsModal = lazy(() =>
+  import("../components/Chart/ChartSettingsModal").then((m) => ({
+    default: m.ChartSettingsModal,
+  }))
+);
+
+const PUBLIC_APPEARANCE_KEY = "candlemind_public_chart_appearance";
 
 const NOOP = () => {};
 
@@ -61,6 +69,27 @@ export function PublicLiveChartPage() {
   const [subHeights, setSubHeights] = useState<Record<string, number>>({
     rsi: 115,
   });
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [appearance, setAppearance] = useState<ChartAppearance>(() => {
+    try {
+      const raw = window.localStorage.getItem(PUBLIC_APPEARANCE_KEY);
+      if (raw) {
+        return mergeChartAppearance(JSON.parse(raw) as Partial<ChartAppearance>);
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return mergeChartAppearance(null);
+  });
+
+  const handleAppearanceChange = (next: ChartAppearance) => {
+    setAppearance(next);
+    try {
+      window.localStorage.setItem(PUBLIC_APPEARANCE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   useEffect(() => {
     const el = chartStageRef.current;
@@ -118,7 +147,17 @@ export function PublicLiveChartPage() {
     setError(null);
     setLatestTick(null);
 
-    fetchMarketCandles(symbol, timeframe, 300, market, undefined, exchange)
+    const desiredLimit =
+      timeframe === "1d" || timeframe === "3d"
+        ? 5000
+        : timeframe === "1w" ||
+            timeframe === "1M" ||
+            timeframe === "3M" ||
+            timeframe === "6M" ||
+            timeframe === "12M"
+          ? 2000
+          : 500;
+    fetchMarketCandles(symbol, timeframe, desiredLimit, market, undefined, exchange)
       .then((res) => {
         if (cancelled) return;
         const mapped: OhlcvCandle[] = (res.candles ?? [])
@@ -357,6 +396,15 @@ export function PublicLiveChartPage() {
               >
                 RSI
               </button>
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                title="Chart settings"
+                aria-label="Chart settings"
+                className="shrink-0 rounded-lg border border-subtle bg-surface-muted/30 px-2 py-1 text-[11px] font-semibold text-ink-secondary transition hover:border-brand/60 hover:text-ink"
+              >
+                ⚙
+              </button>
             </div>
           </div>
         </div>
@@ -399,7 +447,7 @@ export function PublicLiveChartPage() {
             activeOverlays={activeOverlays}
             activeOscillators={activeOscillators}
             indicatorSettings={DEFAULT_INDICATOR_SETTINGS}
-            appearance={DEFAULT_CHART_APPEARANCE}
+            appearance={appearance}
             activeTool="cursor"
             defaultDrawingStyle={DEFAULT_DRAWING_STYLE}
             magnetMode={false}
@@ -443,6 +491,26 @@ export function PublicLiveChartPage() {
             activeExchange={exchange}
             onSelect={handleSelectSymbol}
             onClose={() => setSearchOpen(false)}
+          />
+        </Suspense>
+      )}
+      {settingsOpen && (
+        <Suspense fallback={null}>
+          <ChartSettingsModal
+            open={settingsOpen}
+            initialTab="symbol"
+            publicViewOnly
+            indicatorSettings={DEFAULT_INDICATOR_SETTINGS}
+            drawingStyle={DEFAULT_DRAWING_STYLE}
+            appearance={appearance}
+            mainHeight={mainHeight}
+            onChangeIndicatorSettings={NOOP}
+            onChangeDrawingStyle={NOOP}
+            onChangeAppearance={handleAppearanceChange}
+            onChangeMainHeight={setMainHeight}
+            onFitHeights={NOOP}
+            onResetHeights={NOOP}
+            onClose={() => setSettingsOpen(false)}
           />
         </Suspense>
       )}

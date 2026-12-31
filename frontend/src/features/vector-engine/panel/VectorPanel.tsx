@@ -115,7 +115,7 @@ export const VectorPanel = memo(function PredictionPanel({
   const historyMenuRef = useRef<HTMLDivElement | null>(null);
   const [panelWidth, setPanelWidth] = useState<number>(readPanelWidth);
   const [isPopup, setIsPopup] = useState(false);
-  const [mobileExpanded, setMobileExpanded] = useState(false);
+  const [mobileExpanded, setMobileExpanded] = useState(true);
   const [popupPos, setPopupPos] = useState<{ x: number; y: number }>(() => ({
     x: typeof window !== "undefined" ? Math.max(24, window.innerWidth - 440) : 60,
     y: 76,
@@ -336,7 +336,11 @@ export const VectorPanel = memo(function PredictionPanel({
                 ? "lg:top-0 lg:h-[calc(100vh-88px)]"
                 : "lg:top-16 lg:h-[calc(100vh-4.5rem)]"
             } ${
-              mobileExpanded ? "max-h-[82vh]" : "max-h-[56vh] lg:max-h-none"
+              mobileExpanded
+                ? activeTab === "chat"
+                  ? "h-[78dvh] min-h-[520px] lg:min-h-0 lg:max-h-none"
+                  : "max-h-none"
+                : "max-h-[68dvh] min-h-[460px] lg:min-h-0 lg:max-h-none"
             }`
       }
     >

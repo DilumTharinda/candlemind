@@ -13,6 +13,7 @@ export interface CatalogEntry {
   symbol: string;
   market: MarketCategory;
   exchange: string;
+  exchangeId?: string;
   base: string;
   quote: string;
   name: string;
@@ -39,6 +40,15 @@ export const CRYPTO_BASE_PAIRS: Array<{ base: string; name: string }> = [
 ];
 
 const CRYPTO_CATALOG: CatalogEntry[] = CRYPTO_BASE_PAIRS.flatMap((c) => [
+  {
+    symbol: `${c.base}/USD`,
+    market: "spot" as const,
+    exchange: "Crypto USD Index",
+    exchangeId: "usd_index",
+    base: c.base,
+    quote: "USD",
+    name: `${c.name} / US Dollar Index`,
+  },
   {
     symbol: `${c.base}/USDT`,
     market: "spot" as const,
@@ -96,8 +106,9 @@ const TRADFI_CATALOG: CatalogEntry[] = [
   { symbol: "EUR/GBP", market: "forex", exchange: "FX", base: "EUR", quote: "GBP", name: "Euro / British Pound", providerSymbol: "EURGBP=X" },
 
   // Commodities
-  { symbol: "GC=F", market: "commodities", exchange: "COMEX", base: "GOLD", quote: "USD", name: "Gold Futures" },
-  { symbol: "SI=F", market: "commodities", exchange: "COMEX", base: "SILVER", quote: "USD", name: "Silver Futures" },
+  { symbol: "GC=F", market: "commodities", exchange: "COMEX", base: "GOLD", quote: "USD", name: "Gold Futures (XAU/USD)" },
+  { symbol: "XAU/USD", market: "commodities", exchange: "COMEX", base: "XAU", quote: "USD", name: "Gold Spot / US Dollar (XAU/USD)", providerSymbol: "GC=F" },
+  { symbol: "SI=F", market: "commodities", exchange: "COMEX", base: "SILVER", quote: "USD", name: "Silver Futures (XAG/USD)" },
   { symbol: "CL=F", market: "commodities", exchange: "NYMEX", base: "WTI", quote: "USD", name: "Crude Oil WTI Futures" },
   { symbol: "BZ=F", market: "commodities", exchange: "ICE", base: "BRENT", quote: "USD", name: "Brent Crude Oil Futures" },
   { symbol: "NG=F", market: "commodities", exchange: "NYMEX", base: "NATGAS", quote: "USD", name: "Natural Gas Futures" },
@@ -144,6 +155,37 @@ export function toDashSymbol(symbol: string): string {
   return symbol.toUpperCase();
 }
 
+export function extractCryptoBase(symbol: string): string {
+  const clean = symbol.trim().toUpperCase().split(":")[0];
+  if (clean.includes("/")) return clean.split("/")[0];
+  if (clean.includes("-")) return clean.split("-")[0];
+  for (const suffix of ["USDT", "USDC", "BUSD", "FDUSD", "USD"]) {
+    if (clean.endsWith(suffix) && clean.length > suffix.length) {
+      return clean.slice(0, -suffix.length);
+    }
+  }
+  return clean;
+}
+
+export function toCryptoUsdSymbol(symbol: string): string {
+  const base = extractCryptoBase(symbol);
+  return base ? `${base}/USD` : symbol.trim().toUpperCase();
+}
+
+export function isUsdQuotedCryptoSymbol(symbol: string): boolean {
+  const clean = symbol.trim().toUpperCase().split(":")[0];
+  if (clean.endsWith("USDT") || clean.endsWith("USDC") || clean.endsWith("BUSD") || clean.endsWith("FDUSD")) {
+    return false;
+  }
+  if (clean.endsWith("/USD") || clean.endsWith("-USD")) {
+    return clean.length > 4;
+  }
+  if (clean.endsWith("USD") && clean.length > 3 && !clean.includes("/")) {
+    return true;
+  }
+  return false;
+}
+
 export function isCryptoMarket(market: MarketCategory): boolean {
   return market === "spot" || market === "futures" || market === "margin";
 }
@@ -170,7 +212,8 @@ export function markHostBlocked(baseUrl: string): void {
 
 export async function fetchJsonWithFallback<T>(
   baseUrls: string[],
-  pathWithQuery: string
+  pathWithQuery: string,
+  timeoutMs = 5000
 ): Promise<T> {
   let lastError: Error | null = null;
   for (const baseUrl of baseUrls) {
@@ -184,7 +227,7 @@ export async function fetchJsonWithFallback<T>(
           Accept: "application/json",
           "User-Agent": BROWSER_USER_AGENT,
         },
-        signal: AbortSignal.timeout(8000),
+        signal: AbortSignal.timeout(timeoutMs),
       });
       if (res.ok) {
         return (await res.json()) as T;

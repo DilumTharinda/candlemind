@@ -29,9 +29,12 @@ import { useTheme } from "../../../context/ThemeContext";
 
 import type {
   MarketCategory,
+  NewsArticleDto,
   SmcFvgDto,
   SmcOrderBlockDto,
 } from "../../../lib/api";
+import { PriceScaleGearMenu } from "../../../features/chart-dock/components/PriceScaleGearMenu";
+import type { SettingsSection } from "../../../components/Chart/ChartSettingsModal";
 import type { LiveCandleTick } from "../../../lib/exchangeWs";
 import { VectorOverlay as AiPredictionOverlay } from "../../../features/vector-engine/overlay/VectorOverlay";
 import {
@@ -48,6 +51,7 @@ import {
   DEFAULT_INDICATOR_SETTINGS,
   resolveDrawingStyle,
   type ChartAppearance,
+  type ChartLineStyleKey,
   type ChartType,
   type DrawingStyle,
   type DrawingTool,
@@ -55,6 +59,10 @@ import {
   type PerToolDrawingStyles,
   type PriceScaleModeKey,
 } from "../../../components/Chart/chartConstants";
+import {
+  hasExplicitAlpha,
+  withColorOpacity,
+} from "../../../components/Chart/chartColorUtils";
 import {
   OVERLAY_INDICATORS,
   type OhlcvCandle,
@@ -84,14 +92,13 @@ import {
 
 
 import {
-  LOCAL_TIMEZONE,
-  LOCAL_UTC_OFFSET_LABEL,
-  computePriceFormat,
   formatCountdown,
   formatLocalCrosshairTime,
   formatLocalTickMark,
   formatNum,
   formatVol,
+  getTimezoneOffsetLabel,
+  computePriceFormat,
   timeframeToSeconds,
   toHeikinAshi,
   toLineBreak,
@@ -101,10 +108,38 @@ import {
 } from "./chartTransforms";
 import { OscillatorSubPane, ResizeHandle } from "./OscillatorSubPane";
 
+function toLwLineStyle(style?: ChartLineStyleKey): LineStyle {
+  if (style === "solid") return LineStyle.Solid;
+  if (style === "dotted") return LineStyle.Dotted;
+  return LineStyle.Dashed;
+}
+
+function lineStyleDashArray(style?: ChartLineStyleKey): string | undefined {
+  if (style === "solid") return undefined;
+  if (style === "dotted") return "2 3";
+  return "5 4";
+}
+
+export interface ChartAlertMarker {
+  id: string;
+  target_price: number;
+  condition: string;
+  is_active: boolean;
+  note?: string | null;
+}
+
+export interface ChartPredictionMarker {
+  id: string;
+  created_at: string;
+  direction: string;
+  confidence?: number;
+}
+
 export type { CompareSeriesData };
 
 interface TradingChartProps {
   symbol: string;
+  symbolName?: string;
   timeframe: string;
   market: MarketCategory;
   candles: OhlcvCandle[];
@@ -133,6 +168,9 @@ interface TradingChartProps {
     fairValueGaps: SmcFvgDto[];
   } | null;
   predictionOverlay?: PredictionOverlayData | null;
+  symbolAlerts?: ChartAlertMarker[];
+  symbolPredictions?: ChartPredictionMarker[];
+  symbolNews?: NewsArticleDto[];
   jumpToTime?: number | null;
   onMainHeightChange: (height: number) => void;
   onSubHeightChange: (oscId: OscillatorIndicatorId, height: number) => void;
@@ -147,6 +185,12 @@ interface TradingChartProps {
   onOpenIndicatorSettings?: (focusId?: string) => void;
   onClearCompare?: () => void;
   onLoadMoreHistory?: () => void;
+  onQuickCreateAlert?: (price: number) => void;
+  onToggleScaleMode?: (mode: PriceScaleModeKey) => void;
+  onToggleAutoScale?: () => void;
+  onResetView?: () => void;
+  onChangeAppearance?: (next: ChartAppearance) => void;
+  onOpenSettingsTab?: (tab: SettingsSection) => void;
   onContextMenuPrice?: (info: { x: number; y: number; price: number | null }) => void;
   onRegisterScreenshot?: (fn: (() => string | null) | null) => void;
   onVisibleRangeChange?: (range: { from: number; to: number } | null) => void;
@@ -155,6 +199,7 @@ interface TradingChartProps {
 
 export const TradingChart = memo(function TradingChart({
   symbol,
+  symbolName,
   timeframe,
   market,
   candles,
@@ -180,6 +225,9 @@ export const TradingChart = memo(function TradingChart({
   compareData,
   smcOverlay,
   predictionOverlay,
+  symbolAlerts,
+  symbolPredictions,
+  symbolNews,
   jumpToTime,
   onMainHeightChange,
   onSubHeightChange,
@@ -194,6 +242,12 @@ export const TradingChart = memo(function TradingChart({
   onOpenIndicatorSettings,
   onClearCompare,
   onLoadMoreHistory,
+  onQuickCreateAlert,
+  onToggleScaleMode,
+  onToggleAutoScale,
+  onResetView,
+  onChangeAppearance,
+  onOpenSettingsTab,
   onContextMenuPrice,
   onRegisterScreenshot,
   onVisibleRangeChange,
@@ -207,12 +261,18 @@ export const TradingChart = memo(function TradingChart({
   const volumeSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
   const overlaySeriesRef = useRef<Array<ISeriesApi<SeriesType>>>([]);
   const priceLinesRef = useRef<IPriceLine[]>([]);
+  const extraPriceLinesRef = useRef<IPriceLine[]>([]);
   const predictionLinesRef = useRef<IPriceLine[]>([]);
   const predictionBoundsSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
   const candleMapRef = useRef<Map<number, OhlcvCandle>>(new Map());
 
   const [chartWidth, setChartWidth] = useState(800);
   const [renderTick, setRenderTick] = useState(0);
+  const [hoverPriceInfo, setHoverPriceInfo] = useState<{
+    y: number;
+    price: number;
+  } | null>(null);
+  const [activeNewsMarker, setActiveNewsMarker] = useState<NewsArticleDto | null>(null);
   const lastZoomedPredIdRef = useRef<string | null>(null);
   const lastScopeKeyRef = useRef<string>("");
   const lastDisplayCountRef = useRef<number>(0);
@@ -509,45 +569,112 @@ export const TradingChart = memo(function TradingChart({
 
   // Apply theme & chart appearance options dynamically
   useEffect(() => {
+    const vertVisible = appearance.showVertGrid ?? appearance.showGrid;
+    const horzVisible = appearance.showHorzGrid ?? appearance.showGrid;
+    const background =
+      appearance.backgroundType === "gradient"
+        ? {
+            type: ColorType.VerticalGradient as const,
+            topColor: appearance.backgroundColor || chartColors.bg,
+            bottomColor: appearance.backgroundColor2 || chartColors.bg,
+          }
+        : appearance.backgroundType === "solid"
+          ? {
+              type: ColorType.Solid as const,
+              color: appearance.backgroundColor || chartColors.bg,
+            }
+          : {
+              type: ColorType.Solid as const,
+              color: chartColors.bg,
+            };
+    const chStyle = toLwLineStyle(appearance.crosshairStyle);
+    const chColor = appearance.crosshairColor || undefined;
+    const scaleBorder = appearance.scaleLinesColor || chartColors.border;
+
     mainChartRef.current?.applyOptions({
       layout: {
-        background: { type: ColorType.Solid, color: chartColors.bg },
-        textColor: chartColors.text,
+        background,
+        textColor: appearance.scaleTextColor || chartColors.text,
+        fontSize: appearance.scaleFontSize || 12,
       },
       grid: {
         vertLines: {
-          color: appearance.showGrid ? chartColors.grid : "transparent",
+          color: vertVisible
+            ? appearance.vertGridColor || chartColors.grid
+            : "transparent",
+          style: toLwLineStyle(appearance.vertGridStyle),
         },
         horzLines: {
-          color: appearance.showGrid ? chartColors.grid : "transparent",
+          color: horzVisible
+            ? appearance.horzGridColor || chartColors.grid
+            : "transparent",
+          style: toLwLineStyle(appearance.horzGridStyle),
         },
       },
       crosshair: {
         mode: appearance.crosshairMagnet
           ? CrosshairMode.Magnet
           : CrosshairMode.Normal,
+        vertLine: {
+          style: chStyle,
+          ...(chColor ? { color: chColor } : {}),
+        },
+        horzLine: {
+          style: chStyle,
+          ...(chColor ? { color: chColor } : {}),
+        },
       },
       rightPriceScale: {
         visible: appearance.priceScalePosition === "right",
-        borderColor: chartColors.border,
+        borderColor: scaleBorder,
+        alignLabels: appearance.noOverlappingLabels,
+        scaleMargins: {
+          top: Math.max(0, Math.min(0.4, (appearance.marginTop ?? 10) / 100)),
+          bottom: Math.max(
+            0,
+            Math.min(0.4, (appearance.marginBottom ?? 8) / 100)
+          ),
+        },
       },
       leftPriceScale: {
         visible:
           appearance.priceScalePosition === "left" || Boolean(compareData),
-        borderColor: chartColors.border,
+        borderColor: scaleBorder,
+        alignLabels: appearance.noOverlappingLabels,
+        scaleMargins: {
+          top: Math.max(0, Math.min(0.4, (appearance.marginTop ?? 10) / 100)),
+          bottom: Math.max(
+            0,
+            Math.min(0.4, (appearance.marginBottom ?? 8) / 100)
+          ),
+        },
       },
-      timeScale: { borderColor: chartColors.border },
+      localization: {
+        timeFormatter: (time: Parameters<typeof formatLocalCrosshairTime>[0]) =>
+          formatLocalCrosshairTime(time, appearance.timezone),
+      },
+      timeScale: {
+        borderColor: scaleBorder,
+        rightOffset: Math.max(0, Math.min(50, appearance.marginRight ?? 6)),
+        tickMarkFormatter: (
+          time: Parameters<typeof formatLocalTickMark>[0],
+          tickMarkType: Parameters<typeof formatLocalTickMark>[1],
+          locale: string
+        ) =>
+          formatLocalTickMark(time, tickMarkType, locale, appearance.timezone),
+      },
     });
   }, [chartColors, appearance, compareData]);
 
-  // Apply price scale mode (Normal / Log / %) & Auto-Scale
+  // Apply price scale mode (Normal / Log / % / Indexed100), Auto-Scale & Invert Scale
   useEffect(() => {
     const scaleId = appearance.priceScalePosition;
     mainChartRef.current?.priceScale(scaleId).applyOptions({
       mode: toLwPriceScaleMode(scaleMode),
       autoScale,
+      invertScale: Boolean(appearance.invertScale),
     });
-  }, [scaleMode, autoScale, appearance.priceScalePosition]);
+  }, [scaleMode, autoScale, appearance.priceScalePosition, appearance.invertScale]);
 
   // Reset View trigger
   useEffect(() => {
@@ -673,7 +800,28 @@ export const TradingChart = memo(function TradingChart({
       displayCandles.length > 0
         ? displayCandles[displayCandles.length - 1].close
         : 100;
-    const dynamicPriceFormat = computePriceFormat(refPrice);
+    const dynamicPriceFormat = computePriceFormat(refPrice, appearance.precision);
+    const symLastValueVisible =
+      appearance.symbolLineMode === "value_line" ||
+      appearance.symbolLineMode === "value";
+    const symPriceLineVisible =
+      appearance.symbolLineMode === "value_line" ||
+      appearance.symbolLineMode === "line";
+    const symPriceLineColor = appearance.symbolLineColor || undefined;
+    const symPriceLineStyle = toLwLineStyle(appearance.symbolLineStyle);
+    const baseSeriesLineOpts = {
+      lastValueVisible: symLastValueVisible,
+      priceLineVisible: symPriceLineVisible,
+      priceLineStyle: symPriceLineStyle,
+      ...(symPriceLineColor ? { priceLineColor: symPriceLineColor } : {}),
+    };
+
+    const upBody = appearance.showBody ? appearance.upColor : "transparent";
+    const downBody = appearance.showBody ? appearance.downColor : "transparent";
+    const borderUp = appearance.borderUpColor || appearance.upColor;
+    const borderDown = appearance.borderDownColor || appearance.downColor;
+    const wickUp = appearance.wickUpColor || appearance.upColor;
+    const wickDown = appearance.wickDownColor || appearance.downColor;
 
     let mainSeries: ISeriesApi<SeriesType>;
     if (chartType === "bars" || chartType === "high_low") {
@@ -684,22 +832,25 @@ export const TradingChart = memo(function TradingChart({
         downColor: appearance.downColor,
         openVisible: chartType !== "high_low",
         thinBars: chartType === "high_low",
+        ...baseSeriesLineOpts,
       });
     } else if (chartType === "line") {
       mainSeries = chart.addSeries(LineSeries, {
         priceScaleId,
         priceFormat: dynamicPriceFormat,
-        color: "#f5a623",
+        color: symPriceLineColor || "#f5a623",
         lineWidth: 2,
+        ...baseSeriesLineOpts,
       });
     } else if (chartType === "area") {
       mainSeries = chart.addSeries(AreaSeries, {
         priceScaleId,
         priceFormat: dynamicPriceFormat,
-        lineColor: "#f5a623",
+        lineColor: symPriceLineColor || "#f5a623",
         topColor: "rgba(245, 166, 35, 0.32)",
         bottomColor: "rgba(245, 166, 35, 0.02)",
         lineWidth: 2,
+        ...baseSeriesLineOpts,
       });
     } else if (chartType === "baseline") {
       const basePrice =
@@ -714,6 +865,7 @@ export const TradingChart = memo(function TradingChart({
         bottomLineColor: appearance.downColor,
         bottomFillColor1: "rgba(239, 68, 68, 0.02)",
         bottomFillColor2: "rgba(239, 68, 68, 0.28)",
+        ...baseSeriesLineOpts,
       });
     } else if (chartType === "hollow" || chartType === "point_figure") {
       mainSeries = chart.addSeries(CandlestickSeries, {
@@ -726,11 +878,14 @@ export const TradingChart = memo(function TradingChart({
         downColor:
           chartType === "point_figure"
             ? "rgba(239, 68, 68, 0.14)"
-            : appearance.downColor,
-        borderUpColor: appearance.upColor,
-        borderDownColor: appearance.downColor,
-        wickUpColor: chartType === "point_figure" ? "transparent" : appearance.upColor,
-        wickDownColor: chartType === "point_figure" ? "transparent" : appearance.downColor,
+            : downBody,
+        borderVisible: appearance.showBorders,
+        borderUpColor: borderUp,
+        borderDownColor: borderDown,
+        wickVisible: chartType !== "point_figure" && appearance.showWick,
+        wickUpColor: chartType === "point_figure" ? "transparent" : wickUp,
+        wickDownColor: chartType === "point_figure" ? "transparent" : wickDown,
+        ...baseSeriesLineOpts,
       });
     } else if (chartType === "kagi") {
       mainSeries = chart.addSeries(CandlestickSeries, {
@@ -742,17 +897,21 @@ export const TradingChart = memo(function TradingChart({
         borderDownColor: "#f43f5e",
         wickUpColor: "#10b981",
         wickDownColor: "#f43f5e",
+        ...baseSeriesLineOpts,
       });
     } else {
       mainSeries = chart.addSeries(CandlestickSeries, {
         priceScaleId,
         priceFormat: dynamicPriceFormat,
-        upColor: appearance.upColor,
-        downColor: appearance.downColor,
-        borderUpColor: appearance.upColor,
-        borderDownColor: appearance.downColor,
-        wickUpColor: appearance.upColor,
-        wickDownColor: appearance.downColor,
+        upColor: upBody,
+        downColor: downBody,
+        borderVisible: appearance.showBorders,
+        borderUpColor: borderUp,
+        borderDownColor: borderDown,
+        wickVisible: appearance.showWick,
+        wickUpColor: wickUp,
+        wickDownColor: wickDown,
+        ...baseSeriesLineOpts,
       });
     }
 
@@ -806,6 +965,28 @@ export const TradingChart = memo(function TradingChart({
           };
         })
       );
+    } else if (appearance.colorBarsByPrevClose && chartType !== "kagi" && chartType !== "point_figure") {
+      mainSeries.setData(
+        displayCandles.map((c, idx) => {
+          const prevClose = idx > 0 ? displayCandles[idx - 1].close : c.open;
+          const isUp = c.close >= prevClose;
+          return {
+            time: c.time as UTCTimestamp,
+            open: c.open,
+            high: c.high,
+            low: c.low,
+            close: c.close,
+            color:
+              chartType === "hollow" && isUp
+                ? "transparent"
+                : isUp
+                  ? upBody
+                  : downBody,
+            borderColor: isUp ? borderUp : borderDown,
+            wickColor: isUp ? wickUp : wickDown,
+          };
+        })
+      );
     } else {
       mainSeries.setData(
         displayCandles.map((c) => ({
@@ -832,7 +1013,7 @@ export const TradingChart = memo(function TradingChart({
         lineWidth,
         lineStyle,
         priceLineVisible: false,
-        lastValueVisible: false,
+        lastValueVisible: scaleId !== "left" && appearance.showIndicatorScaleValues,
         // Keep distant overlay lines (e.g. cumulative VWAP/MA) from stretching the main Y-axis
         ...(scaleId !== "left" ? { autoscaleInfoProvider: () => null } : {}),
       });
@@ -873,8 +1054,16 @@ export const TradingChart = memo(function TradingChart({
           value: c.volume,
           color:
             c.close >= c.open
-              ? `${indicatorSettings.volumeUpColor ?? DEFAULT_INDICATOR_SETTINGS.volumeUpColor}48`
-              : `${indicatorSettings.volumeDownColor ?? DEFAULT_INDICATOR_SETTINGS.volumeDownColor}48`,
+              ? withColorOpacity(
+                  indicatorSettings.volumeUpColor ??
+                    DEFAULT_INDICATOR_SETTINGS.volumeUpColor,
+                  0.28
+                )
+              : withColorOpacity(
+                  indicatorSettings.volumeDownColor ??
+                    DEFAULT_INDICATOR_SETTINGS.volumeDownColor,
+                  0.28
+                ),
         }))
       );
       volumeSeriesRef.current = volSeries;
@@ -1144,8 +1333,169 @@ export const TradingChart = memo(function TradingChart({
     indicatorSettings,
     appearance.upColor,
     appearance.downColor,
+    appearance.showBody,
+    appearance.showBorders,
+    appearance.borderUpColor,
+    appearance.borderDownColor,
+    appearance.showWick,
+    appearance.wickUpColor,
+    appearance.wickDownColor,
+    appearance.colorBarsByPrevClose,
+    appearance.precision,
+    appearance.symbolLineMode,
+    appearance.symbolLineColor,
+    appearance.symbolLineStyle,
+    appearance.showIndicatorScaleValues,
     appearance.priceScalePosition,
     compareData,
+  ]);
+
+  // Dynamic optional price lines: Previous Day Close, Visible High/Low, Bid/Ask, Alert Lines
+  useEffect(() => {
+    const series = mainSeriesRef.current;
+    if (!series) return;
+
+    for (const line of extraPriceLinesRef.current) {
+      try {
+        series.removePriceLine(line);
+      } catch {
+        // ignore detached
+      }
+    }
+    extraPriceLinesRef.current = [];
+
+    if (candles.length === 0) return;
+    const latest = candles[candles.length - 1];
+
+    // Previous day close
+    if (appearance.prevDayCloseMode !== "hidden") {
+      const latestDay = Math.floor(latest.time / 86400);
+      let prevClose: number | null = null;
+      for (let i = candles.length - 1; i >= 0; i--) {
+        if (Math.floor(candles[i].time / 86400) < latestDay) {
+          prevClose = candles[i].close;
+          break;
+        }
+      }
+      if (prevClose === null && candles.length > 1) {
+        prevClose = candles[candles.length - 2].close;
+      }
+      if (prevClose !== null && Number.isFinite(prevClose)) {
+        extraPriceLinesRef.current.push(
+          series.createPriceLine({
+            price: prevClose,
+            color: appearance.prevDayCloseColor || "#64748b",
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: appearance.prevDayCloseMode === "value_line",
+            title: "Prev Close",
+          })
+        );
+      }
+    }
+
+    // High and low across loaded recent candles
+    if (appearance.highLowMode !== "hidden") {
+      const slice = candles.slice(-200);
+      let hi = -Infinity;
+      let lo = Infinity;
+      for (const c of slice) {
+        if (c.high > hi) hi = c.high;
+        if (c.low < lo) lo = c.low;
+      }
+      if (Number.isFinite(hi)) {
+        extraPriceLinesRef.current.push(
+          series.createPriceLine({
+            price: hi,
+            color: appearance.highLineColor || "#10b981",
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            axisLabelVisible: appearance.highLowMode === "value_line",
+            title: "High",
+          })
+        );
+      }
+      if (Number.isFinite(lo)) {
+        extraPriceLinesRef.current.push(
+          series.createPriceLine({
+            price: lo,
+            color: appearance.lowLineColor || "#ef4444",
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            axisLabelVisible: appearance.highLowMode === "value_line",
+            title: "Low",
+          })
+        );
+      }
+    }
+
+    // Indicative Bid / Ask lines around latest price (0.01% half-spread)
+    if (appearance.bidAskMode !== "hidden") {
+      const ref = latestTick?.close ?? latest.close;
+      const halfSpread = ref * 0.0001;
+      extraPriceLinesRef.current.push(
+        series.createPriceLine({
+          price: ref + halfSpread,
+          color: appearance.askColor || "#ef4444",
+          lineWidth: 1,
+          lineStyle: LineStyle.SparseDotted,
+          axisLabelVisible: appearance.bidAskMode === "value_line",
+          title: "Ask",
+        }),
+        series.createPriceLine({
+          price: Math.max(0.00000001, ref - halfSpread),
+          color: appearance.bidColor || "#3b82f6",
+          lineWidth: 1,
+          lineStyle: LineStyle.SparseDotted,
+          axisLabelVisible: appearance.bidAskMode === "value_line",
+          title: "Bid",
+        })
+      );
+    }
+
+    // User Alert Lines
+    if (appearance.showAlertLines && symbolAlerts && symbolAlerts.length > 0) {
+      const filtered = appearance.onlyActiveAlerts
+        ? symbolAlerts.filter((a) => a.is_active)
+        : symbolAlerts;
+      for (const al of filtered.slice(0, 20)) {
+        if (!Number.isFinite(al.target_price)) continue;
+        extraPriceLinesRef.current.push(
+          series.createPriceLine({
+            price: al.target_price,
+            color: appearance.alertLineColor || "#f59e0b",
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: `Alert ${
+              al.condition.includes("above")
+                ? "↑"
+                : al.condition.includes("below")
+                  ? "↓"
+                  : "●"
+            }`,
+          })
+        );
+      }
+    }
+  }, [
+    candles,
+    latestTick?.close,
+    symbolAlerts,
+    appearance.prevDayCloseMode,
+    appearance.prevDayCloseColor,
+    appearance.highLowMode,
+    appearance.highLineColor,
+    appearance.lowLineColor,
+    appearance.bidAskMode,
+    appearance.bidColor,
+    appearance.askColor,
+    appearance.showAlertLines,
+    appearance.onlyActiveAlerts,
+    appearance.alertLineColor,
+    chartType,
+    symbol,
+    timeframe,
   ]);
 
   // Phase 7 (FR-13): Auto-drawn AI Prediction Entry / Stop-Loss / Target price lines
@@ -1348,18 +1698,38 @@ export const TradingChart = memo(function TradingChart({
     }
   }, [predictionOverlay, candles, symbol, market, timeframe, chartType, appearance.priceScalePosition]);
 
-  // Apply live WebSocket candle ticks directly
+  // Apply live WebSocket candle ticks directly (preserving real OHLC/volume on existing bars)
   useEffect(() => {
     if (!latestTick || !mainSeriesRef.current) return;
-    const isNewCandleBar = !candleMapRef.current.has(latestTick.time);
-    candleMapRef.current.set(latestTick.time, {
-      time: latestTick.time,
-      open: latestTick.open,
-      high: latestTick.high,
-      low: latestTick.low,
-      close: latestTick.close,
-      volume: latestTick.volume,
-    });
+    const existing = candleMapRef.current.get(latestTick.time);
+    const isNewCandleBar = !existing;
+    const lastKnownTime =
+      candlesRef.current.length > 0
+        ? candlesRef.current[candlesRef.current.length - 1].time
+        : 0;
+    // Ignore stale out-of-order ticks older than the latest candle bar
+    if (isNewCandleBar && lastKnownTime > 0 && latestTick.time < lastKnownTime) {
+      return;
+    }
+
+    const mergedBar: OhlcvCandle = existing
+      ? {
+          time: latestTick.time,
+          open: existing.open,
+          high: Math.max(existing.high, latestTick.high, latestTick.close),
+          low: Math.min(existing.low, latestTick.low, latestTick.close),
+          close: latestTick.close,
+          volume: Math.max(existing.volume, latestTick.volume),
+        }
+      : {
+          time: latestTick.time,
+          open: latestTick.open,
+          high: latestTick.high,
+          low: latestTick.low,
+          close: latestTick.close,
+          volume: latestTick.volume,
+        };
+    candleMapRef.current.set(latestTick.time, mergedBar);
 
     if (
       chartType === "line" ||
@@ -1367,8 +1737,8 @@ export const TradingChart = memo(function TradingChart({
       chartType === "baseline"
     ) {
       mainSeriesRef.current.update({
-        time: latestTick.time as UTCTimestamp,
-        value: latestTick.close,
+        time: mergedBar.time as UTCTimestamp,
+        value: mergedBar.close,
       });
     } else if (
       chartType !== "heikin_ashi" &&
@@ -1380,20 +1750,20 @@ export const TradingChart = memo(function TradingChart({
       chartType !== "tick"
     ) {
       mainSeriesRef.current.update({
-        time: latestTick.time as UTCTimestamp,
-        open: latestTick.open,
-        high: latestTick.high,
-        low: latestTick.low,
-        close: latestTick.close,
+        time: mergedBar.time as UTCTimestamp,
+        open: mergedBar.open,
+        high: mergedBar.high,
+        low: mergedBar.low,
+        close: mergedBar.close,
       });
     }
 
     if (volumeSeriesRef.current) {
       volumeSeriesRef.current.update({
-        time: latestTick.time as UTCTimestamp,
-        value: latestTick.volume,
+        time: mergedBar.time as UTCTimestamp,
+        value: mergedBar.volume,
         color:
-          latestTick.close >= latestTick.open
+          mergedBar.close >= mergedBar.open
             ? "rgba(16,185,129,0.28)"
             : "rgba(239,68,68,0.28)",
       });
@@ -1521,6 +1891,81 @@ export const TradingChart = memo(function TradingChart({
       ? ((legendCandle.close - legendCandle.open) / legendCandle.open) * 100
       : null;
 
+  const lastDayChangePct = useMemo(() => {
+    if (candles.length < 2) return null;
+    const latest = candles[candles.length - 1];
+    const latestDay = Math.floor(latest.time / 86400);
+    let prevClose: number | null = null;
+    for (let i = candles.length - 1; i >= 0; i--) {
+      if (Math.floor(candles[i].time / 86400) < latestDay) {
+        prevClose = candles[i].close;
+        break;
+      }
+    }
+    if (!prevClose || prevClose <= 0) return null;
+    return ((latest.close - prevClose) / prevClose) * 100;
+  }, [candles]);
+
+  const sessionBreakTimes = useMemo(() => {
+    if (!appearance.showSessionBreaks || candles.length < 2) return [];
+    const tfSec = timeframeToSeconds(timeframe);
+    if (tfSec >= 86400) return [];
+    const out: number[] = [];
+    let prevDay = Math.floor(candles[0].time / 86400);
+    for (let i = 1; i < candles.length; i++) {
+      const day = Math.floor(candles[i].time / 86400);
+      if (day > prevDay) {
+        out.push(candles[i].time);
+        prevDay = day;
+      }
+    }
+    return out;
+  }, [appearance.showSessionBreaks, candles, timeframe]);
+
+  const tzOffsetLabel = useMemo(
+    () => getTimezoneOffsetLabel(appearance.timezone),
+    [appearance.timezone]
+  );
+
+  const statusTitleText = useMemo(() => {
+    if (appearance.statusTitleMode === "name" && symbolName) return symbolName;
+    if (appearance.statusTitleMode === "description") {
+      return symbolName
+        ? `${symbolName} (${symbol})`
+        : `${symbol} · ${market.toUpperCase()}`;
+    }
+    return symbol;
+  }, [appearance.statusTitleMode, symbolName, symbol, market]);
+
+  const statusBgStyle = appearance.statusShowBackground
+    ? {
+        backgroundColor: isDark
+          ? `rgba(15, 22, 35, ${(appearance.statusBackgroundOpacity ?? 80) / 100})`
+          : `rgba(255, 255, 255, ${(appearance.statusBackgroundOpacity ?? 80) / 100})`,
+      }
+    : undefined;
+
+  const paneButtonsCls =
+    appearance.paneButtonsVisibility === "hidden"
+      ? "hidden"
+      : appearance.paneButtonsVisibility === "always"
+        ? "hidden sm:inline-flex"
+        : "hidden sm:inline-flex sm:opacity-0 sm:transition-opacity sm:group-hover/chart:opacity-100";
+
+  const navButtonsCls =
+    appearance.navigationButtonsVisibility === "hidden"
+      ? "hidden"
+      : appearance.navigationButtonsVisibility === "always"
+        ? "inline-flex"
+        : "inline-flex sm:opacity-0 sm:transition-opacity sm:group-hover/chart:opacity-100";
+
+  const scaleModeButtonsCls =
+    appearance.scaleModesVisibility === "hidden"
+      ? "hidden"
+      : appearance.scaleModesVisibility === "always"
+        ? "inline-flex"
+        : "inline-flex sm:opacity-0 sm:transition-opacity sm:group-hover/chart:opacity-100";
+
   const vpvrProfile = useMemo(() => {
     if (
       (!activeOverlays.includes("vpvr") && chartType !== "volume_profile") ||
@@ -1554,14 +1999,33 @@ export const TradingChart = memo(function TradingChart({
   return (
     <div className="space-y-1.5">
       <div
-        className="relative overflow-hidden rounded-xl border border-subtle bg-surface"
+        className="group/chart relative overflow-hidden rounded-xl border border-subtle bg-surface"
+        style={
+          appearance.paneSeparatorColor
+            ? { borderColor: appearance.paneSeparatorColor }
+            : undefined
+        }
         onMouseDown={() => {
           if (!wheelZoomActive) setWheelZoomActive(true);
         }}
         onMouseLeave={() => {
           if (wheelZoomActive) setWheelZoomActive(false);
+          setHoverPriceInfo(null);
         }}
         onMouseMove={(e) => {
+          if (appearance.showPlusButton && onQuickCreateAlert) {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const relY = e.clientY - rect.top;
+            const series = mainSeriesRef.current;
+            if (series && relY > 24 && relY < mainHeight - 24) {
+              const p = series.coordinateToPrice(relY);
+              if (p !== null && Number.isFinite(p)) {
+                setHoverPriceInfo({ y: relY, price: Number(p) });
+              }
+            } else {
+              setHoverPriceInfo(null);
+            }
+          }
           // Only sync SVG overlays during active mouse-button drag (e.g. price-axis drag), throttled to 1 rAF
           if (
             e.buttons !== 0 &&
@@ -1602,12 +2066,30 @@ export const TradingChart = memo(function TradingChart({
       >
         {/* Live OHLCV Crosshair Legend + Active Indicator Chips (TradingView style) */}
         <div className="pointer-events-none absolute left-3 top-2 z-20 flex flex-col gap-1">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-surface/80 px-2.5 py-1 text-[11px] backdrop-blur-sm">
-            <span className="font-bold text-ink">
-              {symbol} · {timeframe} ·{" "}
-              <span className="uppercase text-brand-text">{market}</span>
-            </span>
-            {countdownText && (
+          <div
+            style={statusBgStyle}
+            className={`flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md px-2.5 py-1 text-[11px] ${
+              appearance.statusShowBackground ? "backdrop-blur-sm" : ""
+            }`}
+          >
+            {appearance.statusShowLogo && (
+              <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-brand/20 text-[9px] font-black text-brand-text">
+                {symbol.slice(0, 1)}
+              </span>
+            )}
+            {appearance.statusShowTitle && (
+              <span className="font-bold text-ink">
+                {statusTitleText} · {timeframe} ·{" "}
+                <span className="uppercase text-brand-text">{market}</span>
+              </span>
+            )}
+            {appearance.statusShowOpenMarket && (
+              <span
+                title="Live market feed active"
+                className="h-2 w-2 rounded-full bg-emerald-500"
+              />
+            )}
+            {appearance.showCountdown && countdownText && (
               <span
                 title="Countdown to bar close"
                 className="hidden rounded bg-surface-muted px-1.5 py-0.5 font-mono text-[10px] text-ink-muted sm:inline-block"
@@ -1616,41 +2098,45 @@ export const TradingChart = memo(function TradingChart({
               </span>
             )}
             <span
-              title={`Chart times automatically matched to your local timezone (${LOCAL_TIMEZONE})`}
+              title={`Chart timezone (${appearance.timezone === "local" ? "browser local" : appearance.timezone})`}
               className="hidden rounded bg-surface-muted px-1.5 py-0.5 font-mono text-[10px] text-ink-muted sm:inline"
             >
-              {LOCAL_UTC_OFFSET_LABEL}
+              {tzOffsetLabel}
             </span>
             {legendCandle && (
               <div className="flex flex-wrap items-center gap-x-2.5 font-mono text-[11px]">
-                <span className="text-ink-muted">
-                  O <span className="text-ink">{formatNum(legendCandle.open)}</span>
-                </span>
-                <span className="text-ink-muted">
-                  H{" "}
-                  <span className="text-emerald-500">
-                    {formatNum(legendCandle.high)}
-                  </span>
-                </span>
-                <span className="text-ink-muted">
-                  L{" "}
-                  <span className="text-rose-500">
-                    {formatNum(legendCandle.low)}
-                  </span>
-                </span>
-                <span className="text-ink-muted">
-                  C{" "}
-                  <span
-                    className={
-                      legendCandle.close >= legendCandle.open
-                        ? "text-emerald-500"
-                        : "text-rose-500"
-                    }
-                  >
-                    {formatNum(legendCandle.close)}
-                  </span>
-                </span>
-                {legendChange !== null && (
+                {appearance.statusShowOhlc && (
+                  <>
+                    <span className="text-ink-muted">
+                      O <span className="text-ink">{formatNum(legendCandle.open)}</span>
+                    </span>
+                    <span className="text-ink-muted">
+                      H{" "}
+                      <span className="text-emerald-500">
+                        {formatNum(legendCandle.high)}
+                      </span>
+                    </span>
+                    <span className="text-ink-muted">
+                      L{" "}
+                      <span className="text-rose-500">
+                        {formatNum(legendCandle.low)}
+                      </span>
+                    </span>
+                    <span className="text-ink-muted">
+                      C{" "}
+                      <span
+                        className={
+                          legendCandle.close >= legendCandle.open
+                            ? "text-emerald-500"
+                            : "text-rose-500"
+                        }
+                      >
+                        {formatNum(legendCandle.close)}
+                      </span>
+                    </span>
+                  </>
+                )}
+                {appearance.statusShowBarChange && legendChange !== null && (
                   <span
                     className={
                       legendChange >= 0 ? "text-emerald-500" : "text-rose-500"
@@ -1660,7 +2146,7 @@ export const TradingChart = memo(function TradingChart({
                     {legendChange.toFixed(2)}%)
                   </span>
                 )}
-                {legendCandle.volume > 0 && (
+                {appearance.statusShowVolume && legendCandle.volume > 0 && (
                   <span className="hidden text-ink-muted sm:inline">
                     Vol{" "}
                     <span className="text-ink">
@@ -1668,45 +2154,69 @@ export const TradingChart = memo(function TradingChart({
                     </span>
                   </span>
                 )}
+                {appearance.statusShowLastDayChange && lastDayChangePct !== null && (
+                  <span
+                    title="Change vs previous day close"
+                    className={`hidden sm:inline ${
+                      lastDayChangePct >= 0 ? "text-emerald-500" : "text-rose-500"
+                    }`}
+                  >
+                    Day {lastDayChangePct >= 0 ? "+" : ""}
+                    {lastDayChangePct.toFixed(2)}%
+                  </span>
+                )}
               </div>
             )}
           </div>
 
           {/* Active Overlays + Compare Symbol quick-edit chips */}
-          {(activeOverlays.length > 0 || compareData) && (
+          {((appearance.statusShowIndicatorTitles && activeOverlays.length > 0) ||
+            compareData) && (
             <div className="pointer-events-auto flex flex-wrap items-center gap-1">
-              {activeOverlays.map((id) => {
-                const meta = OVERLAY_INDICATORS.find((o) => o.id === id);
-                if (!meta) return null;
-                return (
-                  <span
-                    key={id}
-                    className="inline-flex items-center gap-1 rounded bg-surface/85 px-1.5 py-0.5 text-[10px] font-semibold text-ink-secondary backdrop-blur-sm"
-                  >
-                    <span>{meta.short}</span>
-                    {onOpenIndicatorSettings && (
-                      <button
-                        type="button"
-                        onClick={() => onOpenIndicatorSettings(id)}
-                        title={`Edit ${meta.label} settings`}
-                        className="text-ink-muted hover:text-brand"
-                      >
-                        ⚙
-                      </button>
-                    )}
-                    {onRemoveOverlay && (
-                      <button
-                        type="button"
-                        onClick={() => onRemoveOverlay(id)}
-                        title={`Remove ${meta.label}`}
-                        className="text-ink-muted hover:text-rose-500"
-                      >
-                        ×
-                      </button>
-                    )}
-                  </span>
-                );
-              })}
+              {appearance.statusShowIndicatorTitles &&
+                activeOverlays.map((id) => {
+                  const meta = OVERLAY_INDICATORS.find((o) => o.id === id);
+                  if (!meta) return null;
+                  const inputSuffix =
+                    appearance.statusShowIndicatorInputs && id === "ema"
+                      ? ` (${indicatorSettings.emaFast},${indicatorSettings.emaSlow})`
+                      : appearance.statusShowIndicatorInputs && id === "sma"
+                        ? ` (${indicatorSettings.smaPeriod})`
+                        : appearance.statusShowIndicatorInputs && id === "bb"
+                          ? ` (${indicatorSettings.bbPeriod},${indicatorSettings.bbMult})`
+                          : "";
+                  return (
+                    <span
+                      key={id}
+                      className="inline-flex items-center gap-1 rounded bg-surface/85 px-1.5 py-0.5 text-[10px] font-semibold text-ink-secondary backdrop-blur-sm"
+                    >
+                      <span>
+                        {meta.short}
+                        {inputSuffix}
+                      </span>
+                      {onOpenIndicatorSettings && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenIndicatorSettings(id)}
+                          title={`Edit ${meta.label} settings`}
+                          className="text-ink-muted hover:text-brand"
+                        >
+                          ⚙
+                        </button>
+                      )}
+                      {onRemoveOverlay && (
+                        <button
+                          type="button"
+                          onClick={() => onRemoveOverlay(id)}
+                          title={`Remove ${meta.label}`}
+                          className="text-ink-muted hover:text-rose-500"
+                        >
+                          ×
+                        </button>
+                      )}
+                    </span>
+                  );
+                })}
 
               {compareData && (
                 <span className="inline-flex items-center gap-1 rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-sky-400">
@@ -1728,7 +2238,9 @@ export const TradingChart = memo(function TradingChart({
         </div>
 
         {/* Quick Main Chart Height & Wheel-Zoom Indicator Controls */}
-        <div className="absolute right-16 top-11 z-20 hidden items-center gap-1 rounded-md border border-subtle/70 bg-surface/85 px-1.5 py-0.5 text-[10px] text-ink-muted backdrop-blur-sm sm:inline-flex">
+        <div
+          className={`absolute right-16 top-11 z-20 items-center gap-1 rounded-md border border-subtle/70 bg-surface/85 px-1.5 py-0.5 text-[10px] text-ink-muted backdrop-blur-sm ${paneButtonsCls}`}
+        >
           <button
             type="button"
             onClick={() => setWheelZoomActive((v) => !v)}
@@ -1765,13 +2277,283 @@ export const TradingChart = memo(function TradingChart({
           </button>
         </div>
 
+        {/* Quick Scale Modes (A / L / %) & Navigation Controls */}
+        {(onToggleAutoScale || onToggleScaleMode || onResetView) && (
+          <div className="pointer-events-none absolute bottom-10 right-16 z-20 hidden items-center gap-1 sm:flex">
+            {onResetView && (
+              <button
+                type="button"
+                onClick={onResetView}
+                title="Reset chart view"
+                className={`pointer-events-auto rounded border border-subtle/80 bg-surface/90 px-1.5 py-0.5 text-[10px] font-semibold text-ink-muted hover:text-ink ${navButtonsCls}`}
+              >
+                ↺
+              </button>
+            )}
+            {(onToggleAutoScale || onToggleScaleMode) && (
+              <div
+                className={`pointer-events-auto items-center gap-0.5 rounded border border-subtle/80 bg-surface/90 p-0.5 text-[10px] font-bold backdrop-blur-sm ${scaleModeButtonsCls}`}
+              >
+                {onToggleAutoScale && (
+                  <button
+                    type="button"
+                    onClick={onToggleAutoScale}
+                    title="Auto scale"
+                    className={`rounded px-1.5 py-0.5 ${
+                      autoScale
+                        ? "bg-brand/20 text-brand-text"
+                        : "text-ink-muted hover:text-ink"
+                    }`}
+                  >
+                    A
+                  </button>
+                )}
+                {onToggleScaleMode && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onToggleScaleMode(scaleMode === "log" ? "normal" : "log")
+                      }
+                      title="Logarithmic scale"
+                      className={`rounded px-1.5 py-0.5 ${
+                        scaleMode === "log"
+                          ? "bg-brand/20 text-brand-text"
+                          : "text-ink-muted hover:text-ink"
+                      }`}
+                    >
+                      L
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onToggleScaleMode(
+                          scaleMode === "percent" ? "normal" : "percent"
+                        )
+                      }
+                      title="Percentage scale"
+                      className={`rounded px-1.5 py-0.5 ${
+                        scaleMode === "percent"
+                          ? "bg-brand/20 text-brand-text"
+                          : "text-ink-muted hover:text-ink"
+                      }`}
+                    >
+                      %
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Hover + Alert Button on Price Axis */}
+        {appearance.showPlusButton && onQuickCreateAlert && hoverPriceInfo && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onQuickCreateAlert(hoverPriceInfo.price);
+            }}
+            style={{ top: Math.max(12, Math.min(mainHeight - 28, hoverPriceInfo.y - 10)) }}
+            title={`Create alert at ${formatNum(hoverPriceInfo.price)}`}
+            className={`absolute z-30 flex h-5 w-5 items-center justify-center rounded border border-brand/60 bg-surface text-xs font-bold text-brand-text shadow-md transition hover:bg-brand hover:text-canvas ${
+              appearance.priceScalePosition === "left" ? "left-[68px]" : "right-[68px]"
+            }`}
+          >
+            +
+          </button>
+        )}
+
         {/* Exact-height chart + overlay wrapper (excludes bottom ResizeHandle so pixel coordinates match 1:1) */}
         <div className="relative w-full" style={{ height: mainHeight }}>
+          {/* Optional Chart Watermark */}
+          {appearance.watermarkMode !== "hidden" && (
+            <div className="pointer-events-none absolute inset-0 z-[1] flex select-none items-center justify-center overflow-hidden">
+              <div
+                style={{
+                  color: appearance.watermarkColor || "#94a3b8",
+                  opacity: hasExplicitAlpha(appearance.watermarkColor) ? 1 : 0.12,
+                }}
+                className="text-center font-black tracking-tight"
+              >
+                <div className="text-3xl sm:text-5xl">{symbol}</div>
+                {appearance.watermarkMode === "symbol_tf" && (
+                  <div className="mt-1 text-lg uppercase sm:text-2xl">
+                    {timeframe}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           <div
             ref={mainContainerRef}
             style={{ height: mainHeight }}
-            className="w-full touch-pan-y"
+            className="relative z-[2] w-full touch-pan-y"
           />
+
+          {/* Session Break Vertical Lines (Intraday UTC Day Boundaries) */}
+          {sessionBreakTimes.length > 0 && (
+            <svg
+              width={chartWidth}
+              height={mainHeight}
+              className="pointer-events-none absolute left-0 top-0 z-[3] block"
+            >
+              {sessionBreakTimes.map((t) => {
+                const px = converter.toPixel({ time: t, price: legendCandle?.close ?? 0 });
+                if (!px || px.x < 0 || px.x > chartWidth) return null;
+                return (
+                  <line
+                    key={`sb-${t}`}
+                    x1={px.x}
+                    y1={0}
+                    x2={px.x}
+                    y2={mainHeight - 24}
+                    stroke={appearance.sessionBreakColor || "#3b82f6"}
+                    strokeWidth={1}
+                    strokeOpacity={0.45}
+                    strokeDasharray={lineStyleDashArray(appearance.sessionBreakStyle)}
+                  />
+                );
+              })}
+            </svg>
+          )}
+
+          {/* Saved Predictions / Ideas Bottom Axis Markers */}
+          {appearance.showPredictionsOnChart &&
+            symbolPredictions &&
+            symbolPredictions.length > 0 && (
+              <div className="pointer-events-none absolute bottom-7 left-0 right-16 z-[7] h-6 overflow-hidden">
+                {symbolPredictions
+                  .filter((p) =>
+                    appearance.predictionsFilter === "directional"
+                      ? p.direction === "bullish" || p.direction === "bearish"
+                      : true
+                  )
+                  .slice(0, 18)
+                  .map((p) => {
+                    const sec = Math.floor(new Date(p.created_at).getTime() / 1000);
+                    if (!Number.isFinite(sec)) return null;
+                    const px = converter.toPixel({
+                      time: sec,
+                      price: legendCandle?.close ?? 0,
+                    });
+                    if (!px || px.x < 8 || px.x > chartWidth - 80) return null;
+                    const isBull = p.direction === "bullish";
+                    const isBear = p.direction === "bearish";
+                    return (
+                      <div
+                        key={`pred-m-${p.id}`}
+                        style={{ left: px.x - 9 }}
+                        title={`${p.direction.toUpperCase()} idea (${new Date(p.created_at).toLocaleString()})`}
+                        className={`absolute bottom-0 flex h-[18px] w-[18px] items-center justify-center rounded-full border text-[9px] font-bold shadow ${
+                          isBull
+                            ? "border-emerald-500/60 bg-emerald-500/25 text-emerald-400"
+                            : isBear
+                              ? "border-rose-500/60 bg-rose-500/25 text-rose-400"
+                              : "border-amber-500/60 bg-amber-500/25 text-amber-300"
+                        }`}
+                      >
+                        {isBull ? "↑" : isBear ? "↓" : "•"}
+                      </div>
+                    );
+                  })}
+              </div>
+            )}
+
+          {/* On-Chart Latest News Lightning Markers (TradingView style) */}
+          {appearance.showLatestNews &&
+            symbolNews &&
+            symbolNews.length > 0 && (
+              <div className="pointer-events-none absolute bottom-7 left-0 right-16 z-[8] h-6">
+                {symbolNews.slice(0, 12).map((article) => {
+                  const sec = Math.floor(
+                    new Date(article.published_at).getTime() / 1000
+                  );
+                  if (!Number.isFinite(sec)) return null;
+                  const px = converter.toPixel({
+                    time: sec,
+                    price: legendCandle?.close ?? 0,
+                  });
+                  if (!px || px.x < 12 || px.x > chartWidth - 84) return null;
+                  return (
+                    <button
+                      key={`news-m-${article.id}`}
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setActiveNewsMarker((prev) =>
+                          prev?.id === article.id ? null : article
+                        );
+                      }}
+                      style={{ left: px.x - 10 }}
+                      title={article.title}
+                      className="pointer-events-auto absolute bottom-0 flex h-5 w-5 items-center justify-center rounded-full border border-fuchsia-400/80 bg-fuchsia-950/90 text-fuchsia-300 shadow-md transition hover:scale-110"
+                    >
+                      <svg
+                        width="11"
+                        height="11"
+                        viewBox="0 0 24 24"
+                        fill="currentColor"
+                      >
+                        <path d="M13 2L4 14h6l-1 8 9-12h-6l1-8z" />
+                      </svg>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+          {/* News Marker Popover Card */}
+          {activeNewsMarker && (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="absolute bottom-14 right-20 z-30 w-72 max-w-[85%] rounded-xl border border-fuchsia-500/40 bg-surface/95 p-3 text-xs shadow-2xl backdrop-blur"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <span className="inline-flex items-center gap-1 rounded bg-fuchsia-500/20 px-1.5 py-0.5 text-[9px] font-bold uppercase text-fuchsia-300">
+                  ⚡ {activeNewsMarker.publisher}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setActiveNewsMarker(null)}
+                  className="text-ink-muted hover:text-ink"
+                >
+                  ✕
+                </button>
+              </div>
+              <p className="mt-1.5 font-semibold leading-snug text-ink">
+                {activeNewsMarker.title}
+              </p>
+              {activeNewsMarker.summary && (
+                <p className="mt-1 line-clamp-3 text-[11px] text-ink-secondary">
+                  {activeNewsMarker.summary}
+                </p>
+              )}
+              <div className="mt-2 flex items-center justify-between text-[10px]">
+                <span
+                  className={`rounded px-1.5 py-0.5 font-semibold capitalize ${
+                    activeNewsMarker.sentiment_label === "bullish"
+                      ? "bg-emerald-500/15 text-emerald-400"
+                      : activeNewsMarker.sentiment_label === "bearish"
+                        ? "bg-rose-500/15 text-rose-400"
+                        : "bg-surface-muted text-ink-muted"
+                  }`}
+                >
+                  {activeNewsMarker.sentiment_label}
+                </span>
+                <a
+                  href={activeNewsMarker.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-semibold text-brand-text hover:underline"
+                >
+                  Read article ↗
+                </a>
+              </div>
+            </div>
+          )}
 
           {/* Mobile-only compact 1-thumb zoom controls (hidden on desktop sm+) */}
           <div className="absolute bottom-8 right-16 z-20 inline-flex items-center gap-0.5 rounded-lg border border-subtle/80 bg-surface/90 p-0.5 text-xs shadow-md backdrop-blur-sm sm:hidden">
@@ -2199,7 +2981,7 @@ export const TradingChart = memo(function TradingChart({
           )}
 
           {/* Phase 7 Animated AI Prediction Visual Overlay (Logical-Synced, Anti-Collision) */}
-          {predictionOverlay && (
+          {predictionOverlay && appearance.showAiOverlayLevels !== false && (
             <AiPredictionOverlay
               overlay={predictionOverlay}
               chart={mainChartRef.current}
@@ -2239,6 +3021,20 @@ export const TradingChart = memo(function TradingChart({
           />
         </div>
 
+        {/* Bottom-Right Price Scale Gear Menu + Live Timezone Clock */}
+        {onChangeAppearance && onToggleScaleMode && onToggleAutoScale && onResetView && onOpenSettingsTab && (
+          <PriceScaleGearMenu
+            appearance={appearance}
+            scaleMode={scaleMode}
+            autoScale={autoScale}
+            onChangeAppearance={onChangeAppearance}
+            onChangeScaleMode={onToggleScaleMode}
+            onToggleAutoScale={onToggleAutoScale}
+            onResetScale={onResetView}
+            onOpenMoreSettings={() => onOpenSettingsTab("scales")}
+          />
+        )}
+
         {/* Drag handle to resize main chart height */}
         <ResizeHandle
           currentHeight={mainHeight}
@@ -2246,6 +3042,7 @@ export const TradingChart = memo(function TradingChart({
           maxHeight={1100}
           onChangeHeight={onMainHeightChange}
           onReset={() => onMainHeightChange(560)}
+          separatorColor={appearance.paneSeparatorColor || undefined}
         />
       </div>
 
@@ -2259,6 +3056,17 @@ export const TradingChart = memo(function TradingChart({
           height={subHeights[oscId] ?? 115}
           chartColors={chartColors}
           showGrid={appearance.showGrid}
+          showVertGrid={appearance.showVertGrid}
+          showHorzGrid={appearance.showHorzGrid}
+          vertGridColor={appearance.vertGridColor}
+          vertGridStyle={appearance.vertGridStyle}
+          horzGridColor={appearance.horzGridColor}
+          horzGridStyle={appearance.horzGridStyle}
+          scaleTextColor={appearance.scaleTextColor}
+          scaleFontSize={appearance.scaleFontSize}
+          scaleLinesColor={appearance.scaleLinesColor}
+          separatorColor={appearance.paneSeparatorColor}
+          timezone={appearance.timezone}
           visibleRange={syncedRange}
           onHeightChange={(h) => onSubHeightChange(oscId, h)}
           onOpenSettings={onOpenIndicatorSettings}

@@ -15,12 +15,19 @@ import {
   CRYPTO_BASE_PAIRS,
   BROWSER_USER_AGENT,
   FULL_MARKET_CATALOG,
+  extractCryptoBase,
   fetchJsonWithFallback,
   isCryptoMarket,
+  isUsdQuotedCryptoSymbol,
   toBinanceSymbol,
   type CatalogEntry,
 } from "./catalogs";
-import { fetchCryptoCandles, normalizeCryptoExchangeId, type CryptoProviderKey } from "./cryptoAdapters";
+import {
+  COINBASE_USD_BASES,
+  fetchCryptoCandles,
+  normalizeCryptoExchangeId,
+  type CryptoProviderKey,
+} from "./cryptoAdapters";
 import { fetchYahooCandles, searchYahooSymbols } from "./yahooAdapter";
 const CANDLE_CACHE_TTL_MS = 45 * 1000;
 const candleCache = new TtlCache<string, CandleDto[]>(150);
@@ -33,8 +40,12 @@ export async function fetchCandlesFromExchange(
   endTime?: number,
   preferredExchange?: string
 ): Promise<CandleDto[]> {
-  const exchKey = normalizeCryptoExchangeId(preferredExchange) ?? "auto";
-  const cacheKey = `${symbol.toUpperCase()}|${market}|${exchKey}|${timeframe}|${limit}|${endTime ?? "live"}`;
+  const normalizedPref = normalizeCryptoExchangeId(preferredExchange);
+  const effectivePref =
+    isCryptoMarket(market) && (normalizedPref === "usd_index" || isUsdQuotedCryptoSymbol(symbol))
+      ? "usd_index"
+      : normalizedPref ?? "auto";
+  const cacheKey = `${symbol.toUpperCase()}|${market}|${effectivePref}|${timeframe}|${limit}|${endTime ?? "live"}`;
   const cached = candleCache.get(cacheKey);
   if (cached) {
     return cached;
@@ -47,7 +58,7 @@ export async function fetchCandlesFromExchange(
         timeframe,
         limit,
         endTime,
-        preferredExchange
+        effectivePref === "auto" ? undefined : effectivePref
       )
     : await fetchYahooCandles(symbol, market, timeframe, limit, endTime);
 
@@ -123,9 +134,9 @@ async function getLiveCryptoUsdtCatalog(): Promise<LiveCryptoCache> {
   const spotMap = new Map<string, BinanceTicker24h>();
   const futuresSet = new Set<string>();
 
-  // 1. Primary: KuCoin allTickers (1 subrequest, works identically on localhost & Cloudflare Workers)
-  try {
-    const kc = await fetchJsonWithFallback<{
+  // 1. Primary: KuCoin + OKX allTickers in parallel (fast, resilient, zero geo-block)
+  const [kcRes, okxRes] = await Promise.allSettled([
+    fetchJsonWithFallback<{
       data?: {
         ticker?: Array<{
           symbol: string;
@@ -134,20 +145,50 @@ async function getLiveCryptoUsdtCatalog(): Promise<LiveCryptoCache> {
           volValue: string;
         }>;
       };
-    }>(["https://api.kucoin.com"], "/api/v1/market/allTickers");
-    for (const t of kc.data?.ticker ?? []) {
-      if (!t.symbol.endsWith("-USDT") || Number(t.last) <= 0) continue;
-      const flat = t.symbol.replace("-", "").toUpperCase();
+    }>(["https://api.kucoin.com"], "/api/v1/market/allTickers", 4500),
+    fetchJsonWithFallback<{
+      data?: Array<{
+        instId: string;
+        last: string;
+        open24h: string;
+        volCcy24h: string;
+      }>;
+    }>(["https://www.okx.com"], "/api/v5/market/tickers?instType=SPOT", 4500),
+  ]);
+
+  if (okxRes.status === "fulfilled") {
+    for (const t of okxRes.value.data ?? []) {
+      if (!t.instId.endsWith("-USDT") || Number(t.last) <= 0) continue;
+      const flat = t.instId.replace("-", "").toUpperCase();
+      const open24 = Number(t.open24h);
+      const last = Number(t.last);
+      const pct = open24 > 0 ? (((last - open24) / open24) * 100).toFixed(2) : "0.00";
       spotMap.set(flat, {
         symbol: flat,
         lastPrice: t.last,
-        priceChangePercent: (Number(t.changeRate) * 100).toFixed(2),
-        quoteVolume: t.volValue,
+        priceChangePercent: pct,
+        quoteVolume: t.volCcy24h,
       });
       futuresSet.add(flat);
     }
-  } catch {
-    // Fallback to Binance if KuCoin is unreachable
+  }
+  if (kcRes.status === "fulfilled") {
+    for (const t of kcRes.value.data?.ticker ?? []) {
+      if (!t.symbol.endsWith("-USDT") || Number(t.last) <= 0) continue;
+      const flat = t.symbol.replace("-", "").toUpperCase();
+      if (!spotMap.has(flat)) {
+        spotMap.set(flat, {
+          symbol: flat,
+          lastPrice: t.last,
+          priceChangePercent: (Number(t.changeRate) * 100).toFixed(2),
+          quoteVolume: t.volValue,
+        });
+      }
+      futuresSet.add(flat);
+    }
+  }
+  if (spotMap.size === 0) {
+    // Fallback to Binance if both OKX and KuCoin are unreachable
     const [spotRes, futRes] = await Promise.allSettled([
       fetchJsonWithFallback<BinanceTicker24h[]>(
         BINANCE_SPOT_ENDPOINTS,
@@ -211,7 +252,11 @@ const MULTI_EXCHANGE_CRYPTO_VENUES: Array<{
   futuresLabel: string;
   marginLabel: string;
 }> = [
+  { id: "usd_index", spotLabel: "Crypto USD Index", futuresLabel: "Crypto USD Index", marginLabel: "Crypto USD Index" },
   { id: "binance", spotLabel: "Binance", futuresLabel: "Binance Perp", marginLabel: "Binance Margin" },
+  { id: "okx", spotLabel: "OKX", futuresLabel: "OKX Perp", marginLabel: "OKX Margin" },
+  { id: "bybit", spotLabel: "Bybit", futuresLabel: "Bybit Perp", marginLabel: "Bybit Margin" },
+  { id: "coinbase", spotLabel: "Coinbase", futuresLabel: "Coinbase", marginLabel: "Coinbase" },
   { id: "kucoin", spotLabel: "KuCoin", futuresLabel: "KuCoin Perp", marginLabel: "KuCoin Margin" },
   { id: "gateio", spotLabel: "Gate.io", futuresLabel: "Gate.io Perp", marginLabel: "Gate.io Margin" },
   { id: "mexc", spotLabel: "MEXC", futuresLabel: "MEXC Perp", marginLabel: "MEXC Margin" },
@@ -225,6 +270,17 @@ export async function fetchSupportedSymbolsWithTickers(
 ): Promise<SymbolInfoDto[]> {
   const trimmedQuery = query?.trim() ?? "";
   const needle = trimmedQuery.toLowerCase();
+  const isUsdIndexKeyword =
+    needle === "usd" ||
+    needle === "usd index" ||
+    needle === "usdindex" ||
+    needle === "dxy" ||
+    needle === "usdx" ||
+    needle === "dollar";
+  const isUsdPairQuery =
+    needle.includes("/usd") ||
+    needle.includes("-usd") ||
+    (/^[a-z0-9]{2,10}usd$/.test(needle) && !needle.endsWith("usdt") && !needle.endsWith("usdc"));
   const normalizedExchFilter = normalizeCryptoExchangeId(exchangeFilter);
 
   let items =
@@ -232,18 +288,36 @@ export async function fetchSupportedSymbolsWithTickers(
       ? FULL_MARKET_CATALOG
       : FULL_MARKET_CATALOG.filter((item) => item.market === marketFilter);
 
-  if (normalizedExchFilter) {
-    items = items.filter((item) => isCryptoMarket(item.market));
+  if (normalizedExchFilter === "usd_index") {
+    items = items.filter(
+      (item) => isCryptoMarket(item.market) && item.exchangeId === "usd_index"
+    );
+  } else if (normalizedExchFilter) {
+    items = items.filter(
+      (item) => isCryptoMarket(item.market) && item.exchangeId !== "usd_index"
+    );
   }
 
   if (needle.length > 0) {
-    items = items.filter(
-      (item) =>
-        item.symbol.toLowerCase().includes(needle) ||
+    const compactNeedle = needle.replace(/[\s/-]/g, "");
+    items = items.filter((item) => {
+      const symLower = item.symbol.toLowerCase();
+      const compactSym = symLower.replace(/[\s/-]/g, "");
+      if (
+        symLower.includes(needle) ||
+        compactSym.includes(compactNeedle) ||
         item.name.toLowerCase().includes(needle) ||
         item.base.toLowerCase().includes(needle) ||
+        item.quote.toLowerCase().includes(needle) ||
         item.exchange.toLowerCase().includes(needle)
-    );
+      ) {
+        return true;
+      }
+      if (isUsdIndexKeyword && (item.symbol === "DX-Y.NYB" || item.symbol === "XAU/USD")) {
+        return true;
+      }
+      return false;
+    });
   }
 
   const needsCryptoTickers =
@@ -257,7 +331,7 @@ export async function fetchSupportedSymbolsWithTickers(
 
   if (needle.length >= 2) {
     const cleanNeedle = needle
-      .replace(/\/?(usdt|usd|eur)$/i, "")
+      .replace(/[\s/-]?(usdt|usd|eur)$/i, "")
       .replace(/[^a-z0-9^=.-]/gi, "");
     const cryptoAllowed =
       marketFilter === "all" || isCryptoMarket(marketFilter);
@@ -269,7 +343,7 @@ export async function fetchSupportedSymbolsWithTickers(
         : searchYahooSymbols(trimmedQuery, marketFilter),
     ]);
 
-    if (liveCrypto && cleanNeedle.length >= 2) {
+    if (liveCrypto && (cleanNeedle.length >= 2 || isUsdIndexKeyword)) {
       const matchedPairs: Array<{
         base: string;
         flat: string;
@@ -283,9 +357,23 @@ export async function fetchSupportedSymbolsWithTickers(
         const base = flat.slice(0, -4);
         const baseLower = base.toLowerCase();
         const pairLower = `${baseLower}/usdt`;
+        const usdPairLower = `${baseLower}/usd`;
+        if (isUsdIndexKeyword) {
+          if (CRYPTO_BASE_PAIRS.some((c) => c.base === base)) {
+            matchedPairs.push({
+              base,
+              flat,
+              ticker,
+              hasFutures: liveCrypto.futuresSet.has(flat),
+              exact: base === "BTC" || base === "ETH" || base === "SOL",
+            });
+          }
+          continue;
+        }
         if (
           baseLower.includes(cleanNeedle) ||
           pairLower.includes(needle) ||
+          usdPairLower.includes(needle) ||
           flat.toLowerCase().includes(cleanNeedle)
         ) {
           matchedPairs.push({
@@ -307,24 +395,60 @@ export async function fetchSupportedSymbolsWithTickers(
         ? MULTI_EXCHANGE_CRYPTO_VENUES.filter((v) => v.id === normalizedExchFilter)
         : MULTI_EXCHANGE_CRYPTO_VENUES;
 
-      // For exact/top matches, expose TradingView-style multi-exchange rows (KuCoin, Gate.io, MEXC, Kraken)
+      // Include Crypto USD Index (XXX/USD) first, followed by multi-exchange XXX/USDT rows
       const topMatches = matchedPairs.slice(0, 8);
       for (let idx = 0; idx < topMatches.length; idx++) {
         const m = topMatches[idx];
         tickerMap.set(m.flat, m.ticker);
+        const usdSym = `${m.base}/USD`;
         const sym = `${m.base}/USDT`;
-        const rowVenues = idx < 2 ? venues : venues.slice(0, 1);
+
+        if (
+          (marketFilter === "all" || marketFilter === "spot") &&
+          (!normalizedExchFilter || normalizedExchFilter === "usd_index")
+        ) {
+          dynamicResults.push({
+            symbol: usdSym,
+            market: "spot",
+            exchange: "Crypto USD Index",
+            exchange_id: "usd_index",
+            base: m.base,
+            quote: "USD",
+            name: `${m.base} / US Dollar Index`,
+            price: m.ticker.lastPrice,
+            change_24h_percent: m.ticker.priceChangePercent,
+            volume_24h: m.ticker.quoteVolume,
+          });
+        }
+
+        if (normalizedExchFilter === "usd_index") {
+          continue;
+        }
+
+        // For exact/top matches (incl. "bnbusd", "btcusd", etc.), expose ALL major venues & contract types
+        const exchangeVenues = venues.filter((v) => v.id !== "usd_index");
+        const rowVenues = idx < 3 || isUsdPairQuery ? exchangeVenues : exchangeVenues.slice(0, 2);
 
         for (const venue of rowVenues) {
+          if (venue.id === "coinbase" && !COINBASE_USD_BASES.has(m.base)) {
+            continue;
+          }
+          const isUsdVenue = venue.id === "coinbase" || venue.id === "kraken";
+          const venueSym = isUsdVenue ? usdSym : sym;
+          const venueQuote = isUsdVenue ? "USD" : "USDT";
+          const venueSpotName = isUsdVenue
+            ? `${m.base} / US Dollar Spot`
+            : `${m.base} / Tether Spot`;
+
           if (marketFilter === "all" || marketFilter === "spot") {
             dynamicResults.push({
-              symbol: sym,
+              symbol: venueSym,
               market: "spot",
               exchange: venue.spotLabel,
               exchange_id: venue.id,
               base: m.base,
-              quote: "USDT",
-              name: `${m.base} / Tether Spot`,
+              quote: venueQuote,
+              name: venueSpotName,
               price: m.ticker.lastPrice,
               change_24h_percent: m.ticker.priceChangePercent,
               volume_24h: m.ticker.quoteVolume,
@@ -333,23 +457,31 @@ export async function fetchSupportedSymbolsWithTickers(
           if (
             (marketFilter === "all" || marketFilter === "futures") &&
             m.hasFutures &&
-            (venue.id === "binance" || venue.id === "kucoin" || venue.id === "gateio")
+            (venue.id === "binance" ||
+              venue.id === "okx" ||
+              venue.id === "bybit" ||
+              venue.id === "kucoin" ||
+              venue.id === "gateio" ||
+              venue.id === "kraken")
           ) {
             dynamicResults.push({
-              symbol: sym,
+              symbol: venue.id === "kraken" ? usdSym : sym,
               market: "futures",
               exchange: venue.futuresLabel,
               exchange_id: venue.id,
               base: m.base,
-              quote: "USDT",
-              name: `${m.base} / Tether Perpetual Futures`,
+              quote: venue.id === "kraken" ? "USD" : "USDT",
+              name:
+                venue.id === "kraken"
+                  ? `${m.base} / USD Perpetual Futures`
+                  : `${m.base} / Tether Perpetual Futures`,
               price: m.ticker.lastPrice,
               change_24h_percent: m.ticker.priceChangePercent,
               volume_24h: m.ticker.quoteVolume,
             });
           }
           if (
-            marketFilter === "margin" &&
+            (marketFilter === "margin" || (marketFilter === "all" && idx === 0)) &&
             (venue.id === "binance" || venue.id === "kucoin")
           ) {
             dynamicResults.push({
@@ -376,7 +508,7 @@ export async function fetchSupportedSymbolsWithTickers(
         new Set(
           items
             .filter((i) => isCryptoMarket(i.market))
-            .map((i) => toBinanceSymbol(i.symbol))
+            .map((i) => `${extractCryptoBase(i.symbol)}USDT`)
         )
       );
       if (uniqueCrypto.length > 0) {
@@ -393,10 +525,14 @@ export async function fetchSupportedSymbolsWithTickers(
   const staticMapped: SymbolInfoDto[] = items.map((item) => {
     const isCrypto = isCryptoMarket(item.market);
     const ticker = isCrypto
-      ? tickerMap.get(toBinanceSymbol(item.symbol))
+      ? tickerMap.get(`${extractCryptoBase(item.symbol)}USDT`) ??
+        tickerMap.get(toBinanceSymbol(item.symbol))
       : undefined;
+    const isUsdIdx = isCrypto && item.exchangeId === "usd_index";
     const defaultExchId = isCrypto
-      ? normalizedExchFilter ?? "kucoin"
+      ? isUsdIdx
+        ? "usd_index"
+        : normalizedExchFilter ?? "kucoin"
       : item.exchange.toLowerCase().replace(/[^a-z0-9]/g, "");
     const defaultExchLabel = isCrypto
       ? (MULTI_EXCHANGE_CRYPTO_VENUES.find((v) => v.id === defaultExchId)?.[

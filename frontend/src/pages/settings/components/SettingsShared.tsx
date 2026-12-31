@@ -103,15 +103,19 @@ export const MARKET_DEFAULTS: Array<{ value: MarketCategory; label: string }> = 
 ];
 
 export const EXCHANGE_DEFAULTS = [
-  { value: "auto", label: "Auto" },
+  { value: "auto", label: "Auto (USD Index)" },
+  { value: "usd_index", label: "USD Index" },
   { value: "binance", label: "Binance" },
+  { value: "okx", label: "OKX" },
+  { value: "bybit", label: "Bybit" },
+  { value: "coinbase", label: "Coinbase" },
   { value: "kucoin", label: "KuCoin" },
   { value: "gateio", label: "Gate.io" },
   { value: "mexc", label: "MEXC" },
   { value: "kraken", label: "Kraken" },
 ] as const;
 
-export const TIMEFRAME_DEFAULTS = ["5m", "15m", "1h", "4h", "1d"] as const;
+export const TIMEFRAME_DEFAULTS = ["5m", "15m", "1h", "4h", "1d", "1w", "1M", "3M", "6M", "12M"] as const;
 export const RR_DEFAULTS = [1.5, 2.0, 2.5, 3.0] as const;
 export const PROXIMITY_DEFAULTS = [0.5, 1.0, 1.5, 2.0] as const;
 

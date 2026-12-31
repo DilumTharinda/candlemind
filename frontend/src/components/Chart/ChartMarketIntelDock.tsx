@@ -7,23 +7,36 @@ const LiquidationHeatmapCanvas = lazy(() =>
     default: m.LiquidationHeatmapCanvas,
   }))
 );
+const AssetMarketsTab = lazy(() =>
+  import("../../features/asset-markets").then((m) => ({
+    default: m.AssetMarketsTab,
+  }))
+);
 import {
+  type AssetProfileDto,
   type CommunityOpinionDto,
   type LiquidationHeatmapDto,
   type MarketCategory,
   type SupportingMarketDataDto,
+  fetchAssetProfile,
   fetchCommunityOpinion,
   fetchLiquidationHeatmap,
   fetchSupportingMarketData,
 } from "../../lib/api";
 
-type DockTab = "heatmap" | "intel";
+type DockTab = "heatmap" | "asset_markets" | "intel";
 
 interface ChartMarketIntelDockProps {
   symbol: string;
   market: MarketCategory;
   timeframe: string;
   candles: OhlcvCandle[];
+  currentPrice?: number | null;
+  onSelectMarket?: (
+    symbol: string,
+    market: MarketCategory,
+    exchange?: string
+  ) => void;
   subscribeVisibleRange?: (
     listener: (range: { from: number; to: number } | null) => void
   ) => () => void;
@@ -43,12 +56,16 @@ export const ChartMarketIntelDock = memo(function ChartMarketIntelDock({
   market,
   timeframe,
   candles,
+  currentPrice,
+  onSelectMarket,
   subscribeVisibleRange,
 }: ChartMarketIntelDockProps) {
   const [activeTab, setActiveTab] = useState<DockTab>("heatmap");
   const [expanded, setExpanded] = useState(true);
   const [loading, setLoading] = useState(false);
+  const [profileLoading, setProfileLoading] = useState(false);
   const [heatmap, setHeatmap] = useState<LiquidationHeatmapDto | null>(null);
+  const [profile, setProfile] = useState<AssetProfileDto | null>(null);
   const [supporting, setSupporting] = useState<SupportingMarketDataDto | null>(
     null
   );
@@ -69,31 +86,61 @@ export const ChartMarketIntelDock = memo(function ChartMarketIntelDock({
       .finally(() => setLoading(false));
   }, [symbol]);
 
+  const loadProfile = useCallback(() => {
+    setProfileLoading(true);
+    fetchAssetProfile(symbol, market)
+      .then((res) => setProfile(res))
+      .catch(() => setProfile(null))
+      .finally(() => setProfileLoading(false));
+  }, [symbol, market]);
+
   useEffect(() => {
     if (!expanded) return;
     loadData();
   }, [expanded, loadData]);
+
+  useEffect(() => {
+    if (!expanded || activeTab !== "asset_markets") return;
+    loadProfile();
+  }, [expanded, activeTab, loadProfile]);
 
   const macro = supporting?.macro;
 
   return (
     <div className="mt-2 overflow-hidden rounded-xl border border-subtle bg-surface shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-none">
       {/* Chart-Matched Pane Header Bar (same compact language as RSI / MACD panes) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-subtle bg-surface px-3 py-1.5">
-        <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex items-center justify-between gap-2 border-b border-subtle bg-surface px-2.5 py-1.5 sm:px-3">
+        <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-0.5 sm:gap-1.5">
           <button
             type="button"
             onClick={() => {
               setActiveTab("heatmap");
               if (!expanded) setExpanded(true);
             }}
-            className={`rounded-md px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider transition ${
+            className={`shrink-0 whitespace-nowrap rounded-md border px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider transition ${
               expanded && activeTab === "heatmap"
-                ? "bg-brand/15 text-brand-text ring-1 ring-brand/40"
-                : "text-ink-muted hover:bg-surface-muted hover:text-ink"
+                ? "border-brand/40 bg-brand/15 text-brand-text"
+                : "border-transparent text-ink-muted hover:bg-surface-muted hover:text-ink"
             }`}
           >
-            Liquidation Heat Map
+            <span className="sm:hidden">Heat Map</span>
+            <span className="hidden sm:inline">Liquidation Heat Map</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab("asset_markets");
+              if (!expanded) setExpanded(true);
+            }}
+            className={`shrink-0 whitespace-nowrap rounded-md border px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider transition ${
+              expanded && activeTab === "asset_markets"
+                ? "border-brand/40 bg-brand/15 text-brand-text"
+                : "border-transparent text-ink-muted hover:bg-surface-muted hover:text-ink"
+            }`}
+          >
+            <span className="sm:hidden">Markets</span>
+            <span className="hidden sm:inline">Asset &amp; Markets</span>
           </button>
 
           <button
@@ -102,16 +149,17 @@ export const ChartMarketIntelDock = memo(function ChartMarketIntelDock({
               setActiveTab("intel");
               if (!expanded) setExpanded(true);
             }}
-            className={`rounded-md px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider transition ${
+            className={`shrink-0 whitespace-nowrap rounded-md border px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider transition ${
               expanded && activeTab === "intel"
-                ? "bg-brand/15 text-brand-text ring-1 ring-brand/40"
-                : "text-ink-muted hover:bg-surface-muted hover:text-ink"
+                ? "border-brand/40 bg-brand/15 text-brand-text"
+                : "border-transparent text-ink-muted hover:bg-surface-muted hover:text-ink"
             }`}
           >
-            Market Intel &amp; On-Chain
+            <span className="sm:hidden">Intel</span>
+            <span className="hidden sm:inline">Market Intel &amp; On-Chain</span>
           </button>
 
-          <span className="hidden items-center gap-1.5 rounded bg-surface-muted/70 px-2 py-0.5 font-mono text-[10px] font-semibold text-ink-secondary sm:inline-flex">
+          <span className="hidden shrink-0 items-center gap-1.5 rounded bg-surface-muted/70 px-2 py-0.5 font-mono text-[10px] font-semibold text-ink-secondary md:inline-flex">
             <span>{symbol}</span>
             <span className="text-ink-muted">·</span>
             <span>{timeframe}</span>
@@ -120,16 +168,27 @@ export const ChartMarketIntelDock = memo(function ChartMarketIntelDock({
           </span>
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           {expanded && (
             <button
               type="button"
-              disabled={loading}
-              onClick={loadData}
+              disabled={activeTab === "asset_markets" ? profileLoading : loading}
+              onClick={() => {
+                if (activeTab === "asset_markets") loadProfile();
+                else loadData();
+              }}
               title="Refresh market intelligence"
               className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-semibold text-ink-muted transition hover:bg-surface-muted hover:text-ink disabled:opacity-50"
             >
-              <span className={loading ? "animate-spin" : ""}>↻</span>
+              <span
+                className={
+                  (activeTab === "asset_markets" ? profileLoading : loading)
+                    ? "animate-spin"
+                    : ""
+                }
+              >
+                ↻
+              </span>
               <span className="hidden sm:inline">Refresh</span>
             </button>
           )}
@@ -160,7 +219,7 @@ export const ChartMarketIntelDock = memo(function ChartMarketIntelDock({
       </div>
 
       {/* Slim Scanning Progress Bar while fetching */}
-      {expanded && loading && (
+      {expanded && (activeTab === "asset_markets" ? profileLoading : loading) && (
         <div className="screener-scan-bar h-0.5 w-full" />
       )}
 
@@ -168,31 +227,107 @@ export const ChartMarketIntelDock = memo(function ChartMarketIntelDock({
       {expanded && (
         <div className="p-3">
           {activeTab === "heatmap" ? (
+            <div className="space-y-2.5">
+              {heatmap &&
+                typeof heatmap.liquidations24hTotalUsd === "number" &&
+                heatmap.liquidations24hTotalUsd > 0 && (() => {
+                  const longV = heatmap.liquidations24hLongUsd ?? 0;
+                  const shortV = heatmap.liquidations24hShortUsd ?? 0;
+                  const sum = longV + shortV;
+                  const longPct = sum > 0 ? Math.round((longV / sum) * 100) : 50;
+                  return (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-subtle bg-surface-muted/30 px-3 py-2 text-[11px]">
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-ink">
+                          24h Liquidations:
+                        </span>
+                        <span className="font-mono font-bold text-ink">
+                          {fmtUsd(heatmap.liquidations24hTotalUsd)}
+                        </span>
+                        {heatmap.liquidationSource === "coinmarketcap" && (
+                          <span className="rounded bg-brand/15 px-1.5 py-px text-[9px] font-bold uppercase text-brand-text">
+                            CMC Live
+                          </span>
+                        )}
+                      </div>
+                      {sum > 0 && (
+                        <div className="flex items-center gap-2 font-mono text-[10px]">
+                          <span className="font-semibold text-emerald-400">
+                            Longs {fmtUsd(longV)}
+                          </span>
+                          <div className="flex h-1.5 w-24 overflow-hidden rounded-full bg-rose-500/70">
+                            <div
+                              className="h-full bg-emerald-500"
+                              style={{ width: `${longPct}%` }}
+                            />
+                          </div>
+                          <span className="font-semibold text-rose-400">
+                            Shorts {fmtUsd(shortV)}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+              <Suspense
+                fallback={
+                  <div className="screener-shimmer h-52 w-full rounded-xl" />
+                }
+              >
+                <LiquidationHeatmapCanvas
+                  symbol={symbol}
+                  market={market}
+                  timeframe={timeframe}
+                  candles={candles}
+                  subscribeVisibleRange={subscribeVisibleRange}
+                  heatmap={heatmap}
+                />
+              </Suspense>
+            </div>
+          ) : activeTab === "asset_markets" ? (
             <Suspense
               fallback={
-                <div className="screener-shimmer h-52 w-full rounded-xl" />
+                <div className="screener-shimmer h-64 w-full rounded-xl" />
               }
             >
-              <LiquidationHeatmapCanvas
-                symbol={symbol}
-                market={market}
-                timeframe={timeframe}
-                candles={candles}
-                subscribeVisibleRange={subscribeVisibleRange}
-                heatmap={heatmap}
+              <AssetMarketsTab
+                profile={profile}
+                loading={profileLoading}
+                livePrice={currentPrice}
+                onSelectMarket={onSelectMarket}
               />
             </Suspense>
           ) : (
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
               {/* 1. Order Book Imbalance */}
               <div className="rounded-xl border border-subtle bg-surface-muted/25 p-4">
-                <div className="mb-3 flex items-center justify-between gap-2">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-ink">
                     Order Book Imbalance ({symbol})
                   </h3>
-                  <span className="rounded bg-surface px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
-                    {supporting?.orderBook?.exchange ?? "—"}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {supporting?.orderBook?.venueCount &&
+                      supporting.orderBook.venueCount > 1 &&
+                      supporting.orderBook.venueAgreement && (
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${
+                            supporting.orderBook.venueAgreement === "strong"
+                              ? "bg-emerald-500/15 text-emerald-400"
+                              : "bg-amber-500/15 text-amber-400"
+                          }`}
+                        >
+                          {supporting.orderBook.venueAgreement === "strong"
+                            ? "Strong Consensus"
+                            : "Mixed"}
+                        </span>
+                      )}
+                    <span
+                      title={supporting?.orderBook?.exchanges?.join(", ")}
+                      className="rounded bg-surface px-1.5 py-0.5 font-mono text-[10px] text-ink-muted"
+                    >
+                      {supporting?.orderBook?.exchange ?? "—"}
+                    </span>
+                  </div>
                 </div>
                 {supporting?.orderBook ? (
                   <div className="space-y-3 text-xs">
@@ -243,6 +378,33 @@ export const ChartMarketIntelDock = memo(function ChartMarketIntelDock({
                         </div>
                       </div>
                     </div>
+                    {supporting.orderBook.perExchange &&
+                      supporting.orderBook.perExchange.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 pt-0.5">
+                          {supporting.orderBook.perExchange.map((ex) => (
+                            <span
+                              key={ex.exchange}
+                              title={`Depth: ${fmtUsd(ex.totalDepthUsd)}`}
+                              className="inline-flex items-center gap-1 rounded-md border border-subtle/70 bg-surface px-2 py-0.5 font-mono text-[10px] text-ink-secondary"
+                            >
+                              <span className="font-sans font-medium text-ink-muted">
+                                {ex.exchange}
+                              </span>
+                              <strong
+                                className={
+                                  ex.bidRatioPercent >= 52
+                                    ? "text-emerald-400"
+                                    : ex.bidRatioPercent <= 48
+                                      ? "text-rose-400"
+                                      : "text-ink"
+                                }
+                              >
+                                {ex.bidRatioPercent}%
+                              </strong>
+                            </span>
+                          ))}
+                        </div>
+                      )}
                   </div>
                 ) : loading ? (
                   <div className="space-y-2">
@@ -258,45 +420,86 @@ export const ChartMarketIntelDock = memo(function ChartMarketIntelDock({
 
               {/* 2. Derivatives — Funding & Open Interest */}
               <div className="rounded-xl border border-subtle bg-surface-muted/25 p-4">
-                <div className="mb-3 flex items-center justify-between gap-2">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-ink">
                     Derivatives · Funding &amp; Open Interest
                   </h3>
-                  <span className="rounded bg-surface px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+                  <span
+                    title={supporting?.derivatives?.exchanges?.join(", ")}
+                    className="rounded bg-surface px-1.5 py-0.5 font-mono text-[10px] text-ink-muted"
+                  >
                     {supporting?.derivatives?.exchange ?? "Perp"}
                   </span>
                 </div>
-                <div className="grid grid-cols-2 gap-2.5 text-xs">
-                  <div className="rounded-lg border border-subtle/70 bg-surface p-3">
-                    <div className="text-[10px] font-semibold uppercase text-ink-muted">
-                      Funding Rate (8h)
+                <div className="space-y-2.5 text-xs">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="rounded-lg border border-subtle/70 bg-surface p-3">
+                      <div className="text-[10px] font-semibold uppercase text-ink-muted">
+                        {(supporting?.derivatives?.venueCount ?? 1) > 1
+                          ? "Avg Funding Rate (8h)"
+                          : "Funding Rate (8h)"}
+                      </div>
+                      <div className="mt-1 font-mono text-base font-bold text-ink">
+                        {supporting?.derivatives?.fundingRatePercent !== null &&
+                        supporting?.derivatives?.fundingRatePercent !== undefined
+                          ? `${supporting.derivatives.fundingRatePercent >= 0 ? "+" : ""}${supporting.derivatives.fundingRatePercent}%`
+                          : "—"}
+                      </div>
+                      <div className="mt-0.5 text-[11px] capitalize text-ink-muted">
+                        {(supporting?.derivatives?.fundingBias ?? "neutral").replace(
+                          "_",
+                          " "
+                        )}
+                      </div>
                     </div>
-                    <div className="mt-1 font-mono text-base font-bold text-ink">
-                      {supporting?.derivatives?.fundingRatePercent !== null &&
-                      supporting?.derivatives?.fundingRatePercent !== undefined
-                        ? `${supporting.derivatives.fundingRatePercent >= 0 ? "+" : ""}${supporting.derivatives.fundingRatePercent}%`
-                        : "—"}
-                    </div>
-                    <div className="mt-0.5 text-[11px] capitalize text-ink-muted">
-                      {(supporting?.derivatives?.fundingBias ?? "neutral").replace(
-                        "_",
-                        " "
-                      )}
+                    <div className="rounded-lg border border-subtle/70 bg-surface p-3">
+                      <div className="text-[10px] font-semibold uppercase text-ink-muted">
+                        {(supporting?.derivatives?.venueCount ?? 1) > 1
+                          ? "Total Open Interest"
+                          : "Open Interest"}
+                      </div>
+                      <div className="mt-1 font-mono text-base font-bold text-ink">
+                        {fmtUsd(supporting?.derivatives?.openInterestUsd)}
+                      </div>
+                      <div className="mt-0.5 font-mono text-[11px] text-ink-muted">
+                        Mark: $
+                        {supporting?.derivatives?.markPrice?.toLocaleString() ??
+                          "—"}
+                      </div>
                     </div>
                   </div>
-                  <div className="rounded-lg border border-subtle/70 bg-surface p-3">
-                    <div className="text-[10px] font-semibold uppercase text-ink-muted">
-                      Open Interest
-                    </div>
-                    <div className="mt-1 font-mono text-base font-bold text-ink">
-                      {fmtUsd(supporting?.derivatives?.openInterestUsd)}
-                    </div>
-                    <div className="mt-0.5 font-mono text-[11px] text-ink-muted">
-                      Mark: $
-                      {supporting?.derivatives?.markPrice?.toLocaleString() ??
-                        "—"}
-                    </div>
-                  </div>
+                  {supporting?.derivatives?.perExchange &&
+                    supporting.derivatives.perExchange.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {supporting.derivatives.perExchange.map((ex) => (
+                          <span
+                            key={ex.exchange}
+                            className="inline-flex items-center gap-1 rounded-md border border-subtle/70 bg-surface px-2 py-0.5 font-mono text-[10px] text-ink-secondary"
+                          >
+                            <span className="font-sans font-medium text-ink-muted">
+                              {ex.exchange.replace(" Perp", "")}
+                            </span>
+                            {typeof ex.fundingRatePercent === "number" && (
+                              <strong
+                                className={
+                                  ex.fundingRatePercent >= 0
+                                    ? "text-emerald-400"
+                                    : "text-rose-400"
+                                }
+                              >
+                                {ex.fundingRatePercent >= 0 ? "+" : ""}
+                                {ex.fundingRatePercent}%
+                              </strong>
+                            )}
+                            {typeof ex.openInterestUsd === "number" && (
+                              <span className="text-ink-muted">
+                                · {fmtUsd(ex.openInterestUsd)}
+                              </span>
+                            )}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                 </div>
               </div>
 

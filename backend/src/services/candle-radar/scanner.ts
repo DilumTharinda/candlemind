@@ -5,6 +5,8 @@ import type { Env } from "../../types/env";
 import {
   fetchCandlesFromExchange,
   fetchSupportedSymbolsWithTickers,
+  isCryptoMarket,
+  toCryptoUsdSymbol,
 } from "../exchange/marketData";
 import type { OhlcvBar } from "../indicators";
 import { fetchAggregatedNews } from "../news";
@@ -139,9 +141,9 @@ export async function screenBestCoins(options: {
     }
     if (universeEntries.length === 0) {
       universeEntries = [
-        { symbol: "BTC/USDT", market: "spot", exchange },
-        { symbol: "ETH/USDT", market: "spot", exchange },
-        { symbol: "SOL/USDT", market: "spot", exchange },
+        { symbol: "BTC/USD", market: "spot", exchange: "usd_index" },
+        { symbol: "ETH/USD", market: "spot", exchange: "usd_index" },
+        { symbol: "SOL/USD", market: "spot", exchange: "usd_index" },
         { symbol: "AAPL", market: "stocks" },
         { symbol: "NVDA", market: "stocks" },
         { symbol: "EUR/USD", market: "forex" },
@@ -149,14 +151,11 @@ export async function screenBestCoins(options: {
       ];
     }
   } else if (isAllMarketsMode) {
-    universeEntries = getCrossMarketAllUniverse(exchange);
+    universeEntries = getCrossMarketAllUniverse("usd_index");
   } else {
     let symbols = getDefaultUniverseForMarket(effectiveMarket).slice(0, 14);
-    if (
-      effectiveMarket === "spot" ||
-      effectiveMarket === "futures" ||
-      effectiveMarket === "margin"
-    ) {
+    const isCryptoEff = isCryptoMarket(effectiveMarket);
+    if (isCryptoEff) {
       try {
         const liveTickers = await fetchSupportedSymbolsWithTickers(
           effectiveMarket,
@@ -171,10 +170,10 @@ export async function screenBestCoins(options: {
             )
             .sort((a, b) => Number(b.volume_24h ?? 0) - Number(a.volume_24h ?? 0))
             .slice(0, 14)
-            .map((t) => t.symbol);
+            .map((t) => toCryptoUsdSymbol(t.symbol));
           if (sorted.length >= 6) {
             symbols = Array.from(
-              new Set(["BTC/USDT", "ETH/USDT", "SOL/USDT", ...sorted])
+              new Set(["BTC/USD", "ETH/USD", "SOL/USD", ...sorted])
             ).slice(0, 14);
           }
         }
@@ -183,14 +182,14 @@ export async function screenBestCoins(options: {
       }
     }
     universeEntries = symbols.map((s) => ({
-      symbol: s,
+      symbol: isCryptoEff ? toCryptoUsdSymbol(s) : s,
       market: effectiveMarket,
-      exchange,
+      exchange: isCryptoEff ? "usd_index" : exchange,
     }));
   }
 
   const benchmarkSymbol = getBenchmarkSymbol(effectiveMarket);
-  const globalAnchor = benchmarkSymbol ?? universeEntries[0]?.symbol ?? "BTC/USDT";
+  const globalAnchor = benchmarkSymbol ?? universeEntries[0]?.symbol ?? "BTC/USD";
 
   // Fetch global macro news & macro supporting data ONCE (same 25-article limit as AI Analysis!)
   const [macroNewsR, globalSupR, benchCandlesR] = await Promise.allSettled([
@@ -203,7 +202,7 @@ export async function screenBestCoins(options: {
           UNIFIED_CANDLE_LIMIT,
           effectiveMarket,
           undefined,
-          exchange
+          isCryptoMarket(effectiveMarket) ? "usd_index" : exchange
         )
       : Promise.resolve([]),
   ]);
@@ -219,7 +218,7 @@ export async function screenBestCoins(options: {
   const benchClosedBars = dropFormingCandle(benchRawBars, timeframe).closedBars;
   const benchmarkReturnPct = calcRecentReturnPct(benchClosedBars, 20);
   const btcLeaderContext =
-    benchmarkSymbol === "BTC/USDT"
+    benchmarkSymbol === "BTC/USD"
       ? buildBtcLeaderContext(benchClosedBars, timeframe)
       : null;
 
@@ -419,7 +418,7 @@ export async function screenBestCoins(options: {
           sharedGlobalMacroSupporting: globalMacroOnlySupporting,
           sharedBtcContext: btcLeaderContext,
           sharedBtcMarket:
-            benchmarkSymbol === "BTC/USDT" ? effectiveMarket : null,
+            benchmarkSymbol === "BTC/USD" ? effectiveMarket : null,
         });
         finalSupporting = parity.supporting;
         finalAssetNews = parity.assetNews;

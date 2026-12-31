@@ -4,7 +4,31 @@ import type { Env } from "../../types/env";
 import {
   fetchCandlesFromExchange,
   fetchSupportedSymbolsWithTickers,
+  isCryptoMarket,
+  toCryptoUsdSymbol,
 } from "../exchange/marketData";
+
+/**
+ * Resolves the canonical candle feed for AI prediction & technical analysis.
+ * Crypto markets always use the multi-exchange Crypto USD Index (XXX/USD via `usd_index`)
+ * to avoid single-exchange scam wicks and USDT stablecoin peg drift.
+ */
+export function resolveAnalysisCandleFeed(
+  symbol: string,
+  market: MarketCategory,
+  preferredExchange?: string
+): { candleSymbol: string; candleExchange: string | undefined } {
+  if (isCryptoMarket(market)) {
+    return {
+      candleSymbol: toCryptoUsdSymbol(symbol),
+      candleExchange: "usd_index",
+    };
+  }
+  return {
+    candleSymbol: symbol,
+    candleExchange: preferredExchange,
+  };
+}
 import { fetchAggregatedNews, type NewsArticleDto } from "../news";
 import {
   analyzeMultiTimeframeAlignment,
@@ -14,8 +38,10 @@ import {
   type MultiTimeframeAlignmentReport,
   type TechnicalSignalsReport,
 } from "../trend-follower";
+import { fetchAssetProfile } from "../coinmarketcap";
 import {
   buildLiquidationHeatmap,
+  fetchCmcSupportingExtras,
   fetchDerivativesMetrics,
   fetchOrderBookSummary,
   fetchSupportingMarketData,
@@ -153,7 +179,9 @@ export async function evaluateAssetWithFullParity(params: {
     sharedBtcContext !== undefined &&
     sharedBtcMarket === market;
 
-  const [assetNewsR, macroNewsR, supportingR, btcCandlesR] =
+  const isEquityMarket = market === "stocks" || market === "etfs";
+
+  const [assetNewsR, macroNewsR, supportingR, btcCandlesR, equityProfileR] =
     await Promise.allSettled([
       fetchAggregatedNews({ env, symbol, limit: UNIFIED_ASSET_NEWS_LIMIT }),
       sharedMacroNews !== undefined
@@ -161,13 +189,27 @@ export async function evaluateAssetWithFullParity(params: {
         : fetchAggregatedNews({ env, limit: UNIFIED_MACRO_NEWS_LIMIT }),
       sharedGlobalMacroSupporting !== undefined
         ? (async (): Promise<SupportingMarketDataDto | null> => {
-            const [ownBook, ownDeriv] = isCrypto
+            const [ownBook, ownDeriv, cmcExtras] = isCrypto
               ? await Promise.all([
                   fetchOrderBookSummary(symbol).catch(() => null),
                   fetchDerivativesMetrics(symbol).catch(() => null),
+                  fetchCmcSupportingExtras(symbol, env).catch(() => ({
+                    cmcLiquidations: null,
+                    cmcTokenomics: null,
+                  })),
                 ])
-              : [null, null];
-            if (!sharedGlobalMacroSupporting && !ownBook && !ownDeriv) {
+              : [
+                  null,
+                  null,
+                  { cmcLiquidations: null, cmcTokenomics: null },
+                ];
+            if (
+              !sharedGlobalMacroSupporting &&
+              !ownBook &&
+              !ownDeriv &&
+              !cmcExtras.cmcLiquidations &&
+              !cmcExtras.cmcTokenomics
+            ) {
               return null;
             }
             return {
@@ -191,27 +233,66 @@ export async function evaluateAssetWithFullParity(params: {
                   blockHeight: null,
                 },
               },
+              cmcLiquidations: cmcExtras.cmcLiquidations,
+              cmcTokenomics: cmcExtras.cmcTokenomics,
             };
           })()
         : fetchSupportingMarketData(symbol, env),
       !isAltCrypto || canReuseBtcContext
         ? Promise.resolve([])
         : fetchCandlesFromExchange(
-            "BTC/USDT",
+            "BTC/USD",
             timeframe,
             UNIFIED_CANDLE_LIMIT,
             market,
             undefined,
-            exchange
+            "usd_index"
           ),
+      isEquityMarket
+        ? fetchAssetProfile(symbol, market, env).catch(() => null)
+        : Promise.resolve(null),
     ]);
 
   const assetNews =
     assetNewsR.status === "fulfilled" ? assetNewsR.value.articles : [];
   const macroNews =
     macroNewsR.status === "fulfilled" ? macroNewsR.value.articles : [];
-  const supporting =
+  const baseSupporting =
     supportingR.status === "fulfilled" ? supportingR.value : null;
+  const eqStats =
+    equityProfileR.status === "fulfilled"
+      ? equityProfileR.value?.equityStats ?? null
+      : null;
+  const equityFundamentals: SupportingMarketDataDto["equityFundamentals"] =
+    eqStats
+      ? (() => {
+          const lo52 = eqStats.week52Low;
+          const hi52 = eqStats.week52High;
+          const lastPx = signals.indicators.lastPrice;
+          const posPct =
+            lo52 !== null && hi52 !== null && hi52 > lo52 && lastPx > 0
+              ? Math.max(
+                  0,
+                  Math.min(100, Math.round(((lastPx - lo52) / (hi52 - lo52)) * 100))
+                )
+              : null;
+          return {
+            peRatio: eqStats.peRatio,
+            eps: eqStats.eps,
+            dividendYieldPct: eqStats.dividendYieldPct,
+            week52High: hi52,
+            week52Low: lo52,
+            week52PositionPct: posPct,
+            sector: eqStats.sector,
+            exchangeName: eqStats.exchangeName,
+          };
+        })()
+      : null;
+  const supporting: SupportingMarketDataDto | null = baseSupporting
+    ? equityFundamentals
+      ? { ...baseSupporting, equityFundamentals }
+      : baseSupporting
+    : null;
   const btcContext = !isAltCrypto
     ? null
     : canReuseBtcContext
@@ -283,20 +364,26 @@ export async function generateGroundedPrediction(options: {
   const activeModel =
     preferredModel?.trim() || env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
 
-  // 1a. Fetch primary candles first so any geo-blocked exchange host is muted BEFORE
+  const { candleSymbol, candleExchange } = resolveAnalysisCandleFeed(
+    symbol,
+    market,
+    exchange
+  );
+
+  // 1a. Fetch primary candles first so any geo-blocked host is muted BEFORE
   // fanning out MTF + BTC + supporting calls (prevents blowing Cloudflare's 50-subrequest limit).
   let primaryCandles: Awaited<ReturnType<typeof fetchCandlesFromExchange>> = [];
   try {
     primaryCandles = await fetchCandlesFromExchange(
-      symbol,
+      candleSymbol,
       timeframe,
       UNIFIED_CANDLE_LIMIT,
       market,
       undefined,
-      exchange
+      candleExchange
     );
   } catch (err) {
-    console.warn(`Primary candle fetch failed for ${symbol} (${timeframe}, ${market}):`, err);
+    console.warn(`Primary candle fetch failed for ${candleSymbol} (${timeframe}, ${market}):`, err);
     primaryCandles = [];
   }
 
@@ -318,7 +405,12 @@ export async function generateGroundedPrediction(options: {
 
   // 1b. Fetch MTF (reusing primary bars!) + historical calibration samples in parallel
   const [mtfR, historicalSamples] = await Promise.all([
-    analyzeMultiTimeframeAlignment(symbol, market, { timeframe, bars }, exchange)
+    analyzeMultiTimeframeAlignment(
+      candleSymbol,
+      market,
+      { timeframe, bars },
+      candleExchange
+    )
       .then((value) => ({ status: "fulfilled" as const, value }))
       .catch(() => ({ status: "rejected" as const, value: null })),
     (async (): Promise<CalibrationOutcomeSample[]> => {

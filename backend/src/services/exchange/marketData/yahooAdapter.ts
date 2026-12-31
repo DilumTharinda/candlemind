@@ -10,6 +10,7 @@ import type { Env } from "../../../types/env";
 
 
 import { BROWSER_USER_AGENT, FULL_MARKET_CATALOG, fetchJsonWithFallback } from "./catalogs";
+import { resampleCalendarMonths, resampleCandles } from "./cryptoAdapters";
 function mapTimeframeToYahoo(tf: Timeframe): {
   interval: string;
   range: string;
@@ -33,10 +34,13 @@ function mapTimeframeToYahoo(tf: Timeframe): {
       return { interval: "60m", range: "1y" };
     case "1d":
     case "3d":
-      return { interval: "1d", range: "5y" };
+      return { interval: "1d", range: "max" };
     case "1w":
-      return { interval: "1wk", range: "10y" };
+      return { interval: "1wk", range: "max" };
     case "1M":
+    case "3M":
+    case "6M":
+    case "12M":
       return { interval: "1mo", range: "max" };
   }
 }
@@ -69,6 +73,9 @@ interface YahooChartResponse {
   };
 }
 
+const YAHOO_MAX_CACHE_TTL_MS = 10 * 60 * 1000;
+const yahooMaxHistoryCache = new TtlCache<string, CandleDto[]>(80);
+
 export async function fetchYahooCandles(
   symbol: string,
   market: MarketCategory,
@@ -78,54 +85,72 @@ export async function fetchYahooCandles(
 ): Promise<CandleDto[]> {
   const yahooSymbol = resolveYahooSymbol(symbol, market);
   const { interval, range } = mapTimeframeToYahoo(timeframe);
+  const isMaxRange = range === "max";
+  const cacheKey = `${yahooSymbol}|${interval}`;
 
-  let query = `interval=${interval}&range=${range}`;
-  if (endTime) {
-    const spanSeconds =
-      interval === "1m"
-        ? 5 * 86400
-        : interval === "5m" || interval === "15m" || interval === "30m"
-          ? 45 * 86400
-          : interval === "60m"
-            ? 180 * 86400
-            : 365 * 3 * 86400;
-    const period1 = Math.max(0, endTime - spanSeconds);
-    query = `interval=${interval}&period1=${period1}&period2=${endTime}`;
+  let candles: CandleDto[] | undefined = isMaxRange
+    ? yahooMaxHistoryCache.get(cacheKey)
+    : undefined;
+
+  if (!candles) {
+    let query = `interval=${interval}&range=${range}`;
+    if (!isMaxRange && endTime) {
+      const spanSeconds =
+        interval === "1m"
+          ? 5 * 86400
+          : interval === "5m" || interval === "15m" || interval === "30m"
+            ? 45 * 86400
+            : interval === "60m"
+              ? 180 * 86400
+              : endTime;
+      const period1 = Math.max(0, endTime - spanSeconds);
+      query = `interval=${interval}&period1=${period1}&period2=${endTime}`;
+    }
+
+    const data = await fetchJsonWithFallback<YahooChartResponse>(
+      ["https://query1.finance.yahoo.com", "https://query2.finance.yahoo.com"],
+      `/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?${query}`,
+      5000
+    );
+
+    const result = data.chart?.result?.[0];
+    const timestamps = result?.timestamp ?? [];
+    const quote = result?.indicators?.quote?.[0];
+    if (!quote || timestamps.length === 0) {
+      return [];
+    }
+
+    candles = [];
+    for (let i = 0; i < timestamps.length; i++) {
+      const o = quote.open?.[i];
+      const h = quote.high?.[i];
+      const l = quote.low?.[i];
+      const c = quote.close?.[i];
+      const v = quote.volume?.[i] ?? 0;
+      if (o == null || h == null || l == null || c == null) continue;
+      const t = timestamps[i];
+      candles.push({
+        timestamp: new Date(t * 1000).toISOString(),
+        time: t,
+        open: String(o),
+        high: String(h),
+        low: String(l),
+        close: String(c),
+        volume: String(v),
+      });
+    }
+
+    if (isMaxRange && candles.length > 0) {
+      yahooMaxHistoryCache.set(cacheKey, candles, YAHOO_MAX_CACHE_TTL_MS);
+    }
   }
 
-  const data = await fetchJsonWithFallback<YahooChartResponse>(
-    ["https://query1.finance.yahoo.com", "https://query2.finance.yahoo.com"],
-    `/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?${query}`
-  );
-
-  const result = data.chart?.result?.[0];
-  const timestamps = result?.timestamp ?? [];
-  const quote = result?.indicators?.quote?.[0];
-  if (!quote || timestamps.length === 0) {
-    return [];
-  }
-
-  const candles: CandleDto[] = [];
-  for (let i = 0; i < timestamps.length; i++) {
-    const o = quote.open?.[i];
-    const h = quote.high?.[i];
-    const l = quote.low?.[i];
-    const c = quote.close?.[i];
-    const v = quote.volume?.[i] ?? 0;
-    if (o == null || h == null || l == null || c == null) continue;
-    const t = timestamps[i];
-    candles.push({
-      timestamp: new Date(t * 1000).toISOString(),
-      time: t,
-      open: String(o),
-      high: String(h),
-      low: String(l),
-      close: String(c),
-      volume: String(v),
-    });
-  }
-
-  return candles.slice(-limit);
+  let output = endTime ? candles.filter((c) => c.time <= endTime) : candles;
+  if (timeframe === "3d") output = resampleCandles(output, 3 * 86400);
+  else if (timeframe === "3M") output = resampleCalendarMonths(output, 3);
+  else if (timeframe === "6M") output = resampleCalendarMonths(output, 6);
+  else if (timeframe === "12M") output = resampleCalendarMonths(output, 12);
+  return output.slice(-limit);
 }
 
 

@@ -177,38 +177,38 @@ export function getDefaultUniverseForMarket(market: MarketCategory): string[] {
     return ["^TNX", "^TYX", "^IRX", "TLT"];
   }
   return [
-    "BTC/USDT",
-    "ETH/USDT",
-    "SOL/USDT",
-    "BNB/USDT",
-    "XRP/USDT",
-    "DOGE/USDT",
-    "AVAX/USDT",
-    "LINK/USDT",
-    "SUI/USDT",
-    "ADA/USDT",
-    "NEAR/USDT",
-    "LTC/USDT",
-    "DOT/USDT",
-    "APT/USDT",
-    "ARB/USDT",
-    "INJ/USDT",
-    "OP/USDT",
-    "UNI/USDT",
-    "ATOM/USDT",
-    "TRX/USDT",
+    "BTC/USD",
+    "ETH/USD",
+    "SOL/USD",
+    "BNB/USD",
+    "XRP/USD",
+    "DOGE/USD",
+    "AVAX/USD",
+    "LINK/USD",
+    "SUI/USD",
+    "ADA/USD",
+    "NEAR/USD",
+    "LTC/USD",
+    "DOT/USD",
+    "APT/USD",
+    "ARB/USD",
+    "INJ/USD",
+    "OP/USD",
+    "UNI/USD",
+    "ATOM/USD",
+    "TRX/USD",
   ];
 }
 
 export function getCrossMarketAllUniverse(
-  exchange?: string
+  _exchange?: string
 ): Array<{ symbol: string; market: MarketCategory; exchange?: string }> {
   return [
-    { symbol: "BTC/USDT", market: "spot", exchange },
-    { symbol: "ETH/USDT", market: "spot", exchange },
-    { symbol: "SOL/USDT", market: "futures", exchange },
-    { symbol: "BNB/USDT", market: "spot", exchange },
-    { symbol: "XRP/USDT", market: "futures", exchange },
+    { symbol: "BTC/USD", market: "spot", exchange: "usd_index" },
+    { symbol: "ETH/USD", market: "spot", exchange: "usd_index" },
+    { symbol: "SOL/USD", market: "futures", exchange: "usd_index" },
+    { symbol: "BNB/USD", market: "spot", exchange: "usd_index" },
+    { symbol: "XRP/USD", market: "futures", exchange: "usd_index" },
     { symbol: "AAPL", market: "stocks" },
     { symbol: "NVDA", market: "stocks" },
     { symbol: "MSFT", market: "stocks" },
@@ -225,7 +225,7 @@ export function getCrossMarketAllUniverse(
 
 export function getBenchmarkSymbol(market: MarketCategory): string | null {
   if (market === "spot" || market === "futures" || market === "margin") {
-    return "BTC/USDT";
+    return "BTC/USD";
   }
   if (market === "stocks" || market === "etfs") {
     return "SPY";

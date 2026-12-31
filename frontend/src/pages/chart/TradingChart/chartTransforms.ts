@@ -31,6 +31,33 @@ export const LOCAL_UTC_OFFSET_LABEL: string = (() => {
   return m === 0 ? `UTC${sign}${h}` : `UTC${sign}${h}:${String(m).padStart(2, "0")}`;
 })();
 
+export function resolveTimezone(tz?: string): string {
+  if (!tz || tz === "local") return LOCAL_TIMEZONE;
+  try {
+    new Intl.DateTimeFormat(undefined, { timeZone: tz });
+    return tz;
+  } catch {
+    return LOCAL_TIMEZONE;
+  }
+}
+
+export function getTimezoneOffsetLabel(tz?: string): string {
+  const zone = resolveTimezone(tz);
+  if (zone === "UTC") return "UTC";
+  if (zone === LOCAL_TIMEZONE) return LOCAL_UTC_OFFSET_LABEL;
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: zone,
+      timeZoneName: "shortOffset",
+    }).formatToParts(new Date());
+    const label = parts.find((p) => p.type === "timeZoneName")?.value;
+    if (label) return label.replace("GMT", "UTC");
+  } catch {
+    // ignore
+  }
+  return zone;
+}
+
 export function timeToDate(time: Time): Date | null {
   if (typeof time === "number") return new Date(time * 1000);
   if (typeof time === "string") {
@@ -43,11 +70,11 @@ export function timeToDate(time: Time): Date | null {
   return null;
 }
 
-export function formatLocalCrosshairTime(time: Time): string {
+export function formatLocalCrosshairTime(time: Time, tz?: string): string {
   const date = timeToDate(time);
   if (!date) return "";
   return new Intl.DateTimeFormat(undefined, {
-    timeZone: LOCAL_TIMEZONE,
+    timeZone: resolveTimezone(tz),
     day: "2-digit",
     month: "short",
     year: "2-digit",
@@ -60,30 +87,32 @@ export function formatLocalCrosshairTime(time: Time): string {
 export function formatLocalTickMark(
   time: Time,
   tickMarkType: TickMarkType,
-  locale: string
+  locale: string,
+  tz?: string
 ): string {
   const date = timeToDate(time);
   if (!date) return "";
   const loc = locale || undefined;
+  const timeZone = resolveTimezone(tz);
   switch (tickMarkType) {
     case TickMarkType.Year:
       return new Intl.DateTimeFormat(loc, {
-        timeZone: LOCAL_TIMEZONE,
+        timeZone,
         year: "numeric",
       }).format(date);
     case TickMarkType.Month:
       return new Intl.DateTimeFormat(loc, {
-        timeZone: LOCAL_TIMEZONE,
+        timeZone,
         month: "short",
       }).format(date);
     case TickMarkType.DayOfMonth:
       return new Intl.DateTimeFormat(loc, {
-        timeZone: LOCAL_TIMEZONE,
+        timeZone,
         day: "numeric",
       }).format(date);
     case TickMarkType.TimeWithSeconds:
       return new Intl.DateTimeFormat(loc, {
-        timeZone: LOCAL_TIMEZONE,
+        timeZone,
         hour: "2-digit",
         minute: "2-digit",
         second: "2-digit",
@@ -92,7 +121,7 @@ export function formatLocalTickMark(
     case TickMarkType.Time:
     default:
       return new Intl.DateTimeFormat(loc, {
-        timeZone: LOCAL_TIMEZONE,
+        timeZone,
         hour: "2-digit",
         minute: "2-digit",
         hour12: false,
@@ -220,11 +249,26 @@ export function formatNum(value: number): string {
   return value.toFixed(6);
 }
 
-export function computePriceFormat(referencePrice: number): {
+export function computePriceFormat(
+  referencePrice: number,
+  precisionOverride: "default" | number = "default"
+): {
   type: "price";
   precision: number;
   minMove: number;
 } {
+  if (
+    typeof precisionOverride === "number" &&
+    Number.isInteger(precisionOverride) &&
+    precisionOverride >= 0 &&
+    precisionOverride <= 8
+  ) {
+    return {
+      type: "price",
+      precision: precisionOverride,
+      minMove: Number(Math.pow(10, -precisionOverride).toFixed(precisionOverride)),
+    };
+  }
   const abs = Math.abs(referencePrice);
   if (!Number.isFinite(abs) || abs === 0) {
     return { type: "price", precision: 2, minMove: 0.01 };
@@ -234,6 +278,48 @@ export function computePriceFormat(referencePrice: number): {
   if (abs >= 0.01) return { type: "price", precision: 4, minMove: 0.0001 };
   if (abs >= 0.0001) return { type: "price", precision: 6, minMove: 0.000001 };
   return { type: "price", precision: 8, minMove: 0.00000001 };
+}
+
+export function playChartTone(
+  volume = 60,
+  preset: "chime" | "beep" | "bell" = "chime"
+): void {
+  try {
+    if (typeof window === "undefined") return;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const gain = ctx.createGain();
+    const osc = ctx.createOscillator();
+    const clampedVol = Math.max(0.01, Math.min(1, volume / 100)) * 0.16;
+    gain.gain.setValueAtTime(clampedVol, ctx.currentTime);
+    if (preset === "beep") {
+      osc.type = "square";
+      osc.frequency.setValueAtTime(740, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.18);
+    } else if (preset === "bell") {
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(988, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
+    } else {
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(587.33, ctx.currentTime);
+      osc.frequency.setValueAtTime(880, ctx.currentTime + 0.1);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.32);
+    }
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.48);
+    window.setTimeout(() => {
+      void ctx.close().catch(() => {});
+    }, 600);
+  } catch {
+    // ignore autoplay / audio errors
+  }
 }
 
 export function padSeriesWithLeadingWhitespace<T extends { time: number }>(
@@ -267,6 +353,7 @@ export function formatVol(value: number): string {
 export function toLwPriceScaleMode(mode: PriceScaleModeKey): PriceScaleMode {
   if (mode === "log") return PriceScaleMode.Logarithmic;
   if (mode === "percent") return PriceScaleMode.Percentage;
+  if (mode === "indexed100") return PriceScaleMode.IndexedTo100;
   return PriceScaleMode.Normal;
 }
 

@@ -16,6 +16,9 @@ export const SUPPORTED_TIMEFRAMES = [
   "3d",
   "1w",
   "1M",
+  "3M",
+  "6M",
+  "12M",
 ] as const;
 
 export type Timeframe = (typeof SUPPORTED_TIMEFRAMES)[number];
@@ -38,12 +41,15 @@ export const MarketCategorySchema = z.enum(MARKET_CATEGORIES);
 
 export const SUPPORTED_CRYPTO_EXCHANGES = [
   "auto",
+  "usd_index",
+  "binance",
+  "okx",
+  "bybit",
+  "coinbase",
   "kucoin",
   "gateio",
   "mexc",
   "kraken",
-  "okx",
-  "binance",
 ] as const;
 
 export type CryptoExchangeId = (typeof SUPPORTED_CRYPTO_EXCHANGES)[number];
@@ -69,7 +75,7 @@ export const CandlesQuerySchema = z.object({
   symbol: SymbolSchema,
   market: MarketCategorySchema.default("spot"),
   timeframe: TimeframeSchema.default("4h"),
-  limit: z.coerce.number().int().min(10).max(1000).default(1000),
+  limit: z.coerce.number().int().min(10).max(5000).default(1000),
   endTime: z.coerce.number().int().positive().optional(),
   exchange: ExchangeParamSchema,
 });

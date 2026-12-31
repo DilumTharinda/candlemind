@@ -96,17 +96,25 @@ function favoriteKeyToSymbolInfo(raw: string): MarketSymbolInfo | null {
         : "stocks";
   const exchId = parts[2]?.toLowerCase() || (isCryptoCategory(market) ? "kucoin" : market);
   const exchDisplay =
-    exchId === "binance"
-      ? "Binance"
-      : exchId === "kucoin"
-        ? "KuCoin"
-        : exchId === "gateio"
-          ? "Gate.io"
-          : exchId === "mexc"
-            ? "MEXC"
-            : exchId === "kraken"
-              ? "Kraken"
-              : exchId.toUpperCase();
+    exchId === "usd_index"
+      ? "Crypto USD Index"
+      : exchId === "binance"
+        ? "Binance"
+        : exchId === "okx"
+          ? "OKX"
+          : exchId === "bybit"
+            ? "Bybit"
+            : exchId === "coinbase"
+              ? "Coinbase"
+              : exchId === "kucoin"
+                ? "KuCoin"
+                : exchId === "gateio"
+                  ? "Gate.io"
+                  : exchId === "mexc"
+                    ? "MEXC"
+                    : exchId === "kraken"
+                      ? "Kraken"
+                      : exchId.toUpperCase();
   const [base, quote = "USD"] = symbol.includes("/")
     ? symbol.split("/")
     : [symbol, "USD"];
@@ -143,7 +151,11 @@ const CATEGORY_TABS: Array<{
 
 const CRYPTO_EXCHANGE_FILTERS: Array<{ id: string; label: string }> = [
   { id: "all", label: "All Exchanges" },
+  { id: "usd_index", label: "USD Index" },
   { id: "binance", label: "Binance" },
+  { id: "okx", label: "OKX" },
+  { id: "bybit", label: "Bybit" },
+  { id: "coinbase", label: "Coinbase" },
   { id: "kucoin", label: "KuCoin" },
   { id: "gateio", label: "Gate.io" },
   { id: "mexc", label: "MEXC" },
@@ -163,7 +175,11 @@ const MARKET_BADGE_COLORS: Record<MarketCategory, string> = {
 };
 
 const EXCHANGE_BADGE_TONE: Record<string, string> = {
+  usd_index: "border-amber-400/50 bg-amber-500/15 text-amber-300",
   binance: "border-amber-500/40 bg-amber-500/12 text-amber-400",
+  okx: "border-slate-400/40 bg-slate-500/12 text-slate-200",
+  bybit: "border-yellow-500/40 bg-yellow-500/12 text-yellow-300",
+  coinbase: "border-blue-500/40 bg-blue-500/12 text-blue-300",
   kucoin: "border-emerald-500/35 bg-emerald-500/10 text-emerald-400",
   gateio: "border-sky-500/35 bg-sky-500/10 text-sky-400",
   mexc: "border-cyan-500/35 bg-cyan-500/10 text-cyan-400",
@@ -278,6 +294,78 @@ export function SymbolSearchModal({
     [favoriteSymbols]
   );
 
+  const normalizedActiveSymbol = activeSymbol.trim().toUpperCase();
+  const normalizedActiveExchange = (() => {
+    const clean = (activeExchange ?? "").trim().toLowerCase();
+    if (clean && clean !== "auto") return clean;
+    if (
+      isCryptoCategory(activeMarket) &&
+      (normalizedActiveSymbol.endsWith("/USD") ||
+        normalizedActiveSymbol.endsWith("-USD")) &&
+      !normalizedActiveSymbol.endsWith("/USDT") &&
+      !normalizedActiveSymbol.endsWith("/USDC")
+    ) {
+      return "usd_index";
+    }
+    return "";
+  })();
+
+  const activeCoinInfo = useMemo<MarketSymbolInfo | null>(() => {
+    if (!normalizedActiveSymbol) return null;
+    const match =
+      symbols.find(
+        (s) =>
+          s.symbol.toUpperCase() === normalizedActiveSymbol &&
+          s.market === activeMarket &&
+          (!normalizedActiveExchange ||
+            (s.exchange_id ?? "").toLowerCase() === normalizedActiveExchange)
+      ) ??
+      symbols.find(
+        (s) =>
+          s.symbol.toUpperCase() === normalizedActiveSymbol &&
+          s.market === activeMarket
+      );
+    if (match) return match;
+    const [base, quote = "USD"] = normalizedActiveSymbol.includes("/")
+      ? normalizedActiveSymbol.split("/")
+      : [normalizedActiveSymbol, "USD"];
+    const fallbackExchId =
+      normalizedActiveExchange ||
+      (isCryptoCategory(activeMarket) ? "kucoin" : activeMarket);
+    const fallbackExchLabel =
+      fallbackExchId === "usd_index"
+        ? "Crypto USD Index"
+        : fallbackExchId === "binance"
+          ? "Binance"
+          : fallbackExchId === "okx"
+            ? "OKX"
+            : fallbackExchId === "bybit"
+              ? "Bybit"
+              : fallbackExchId === "coinbase"
+                ? "Coinbase"
+                : fallbackExchId === "kucoin"
+                  ? "KuCoin"
+                  : fallbackExchId === "gateio"
+                    ? "Gate.io"
+                    : fallbackExchId === "mexc"
+                      ? "MEXC"
+                      : fallbackExchId === "kraken"
+                        ? "Kraken"
+                        : fallbackExchId.toUpperCase();
+    return {
+      symbol: normalizedActiveSymbol,
+      market: activeMarket,
+      exchange: fallbackExchLabel,
+      exchange_id: fallbackExchId,
+      base,
+      quote,
+      name: `${base} · ${marketLabel(activeMarket)}`,
+      price: null,
+      change_24h_percent: null,
+      volume_24h: null,
+    };
+  }, [symbols, normalizedActiveSymbol, activeMarket, normalizedActiveExchange]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
 
@@ -332,21 +420,52 @@ export function SymbolSearchModal({
         return false;
       }
       if (!q) return true;
-      return (
+      const compactQ = q.replace(/[\s/-]/g, "");
+      const compactSym = item.symbol.toLowerCase().replace(/[\s/-]/g, "");
+      if (
         item.symbol.toLowerCase().includes(q) ||
+        compactSym.includes(compactQ) ||
         item.name.toLowerCase().includes(q) ||
         item.base.toLowerCase().includes(q) ||
+        item.quote.toLowerCase().includes(q) ||
         item.exchange.toLowerCase().includes(q) ||
         item.market.toLowerCase().includes(q)
-      );
+      ) {
+        return true;
+      }
+      if (
+        (q === "dxy" || q === "usd index" || q === "usdx" || q === "dollar") &&
+        item.symbol === "DX-Y.NYB"
+      ) {
+        return true;
+      }
+      return false;
     });
 
-    if (remoteResults.length === 0) {
-      return localMatches;
+    const isActiveItem = (item: MarketSymbolInfo): boolean => {
+      if (!normalizedActiveSymbol) return false;
+      if (item.symbol.toUpperCase() !== normalizedActiveSymbol) return false;
+      if (item.market !== activeMarket) return false;
+      if (!normalizedActiveExchange) return true;
+      const exchId = (item.exchange_id ?? "").toLowerCase();
+      return !exchId || exchId === normalizedActiveExchange;
+    };
+
+    const listToMerge = [...remoteResults, ...localMatches];
+    if (
+      !q &&
+      activeCoinInfo &&
+      (category === "all" || category === activeMarket) &&
+      (!showExchangeFilters ||
+        exchangeFilter === "all" ||
+        (activeCoinInfo.exchange_id ?? "").toLowerCase() === exchangeFilter) &&
+      !listToMerge.some((it) => isActiveItem(it))
+    ) {
+      listToMerge.unshift(activeCoinInfo);
     }
 
     const merged = new Map<string, MarketSymbolInfo>();
-    for (const item of [...remoteResults, ...localMatches]) {
+    for (const item of listToMerge) {
       if (category !== "all" && item.market !== category) {
         continue;
       }
@@ -374,6 +493,10 @@ export function SymbolSearchModal({
     showExchangeFilters,
     favoriteSet,
     favoriteSymbols,
+    normalizedActiveSymbol,
+    activeMarket,
+    normalizedActiveExchange,
+    activeCoinInfo,
   ]);
 
   if (!open) return null;
@@ -520,9 +643,11 @@ export function SymbolSearchModal({
           {filtered.map((item) => {
             const exchId = item.exchange_id?.toLowerCase();
             const isSelected =
-              item.symbol === activeSymbol &&
+              item.symbol.toUpperCase() === normalizedActiveSymbol &&
               item.market === activeMarket &&
-              (!activeExchange || !exchId || activeExchange === exchId);
+              (!normalizedActiveExchange ||
+                !exchId ||
+                exchId === normalizedActiveExchange);
             const isFav = isItemFavorited(item, favoriteSet);
             const priceNum = item.price ? Number(item.price) : null;
             const changeNum = item.change_24h_percent
@@ -537,7 +662,9 @@ export function SymbolSearchModal({
               <div
                 key={`${item.symbol}-${item.market}-${exchId ?? item.exchange}`}
                 className={`flex w-full items-center justify-between px-4 py-2.5 transition hover:bg-surface-muted/70 ${
-                  isSelected ? "bg-brand/10" : ""
+                  isSelected
+                    ? "border-l-2 border-l-brand bg-brand/10 pl-[14px]"
+                    : ""
                 }`}
               >
                 {onToggleFavorite && (

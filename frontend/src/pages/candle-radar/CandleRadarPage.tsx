@@ -234,7 +234,7 @@ export function CandleRadarPage() {
 
   return (
     <AppShell title="CandleRadar" fullWidth>
-      <div className="space-y-5">
+      <div className="flex min-h-[calc(100dvh-5.5rem)] flex-col gap-5">
         {/* Header & Filter Bar */}
         <section className="rounded-xl border border-subtle bg-surface p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5 dark:shadow-none">
           <div className="flex flex-col gap-3.5 lg:flex-row lg:items-center lg:justify-between">
@@ -256,7 +256,7 @@ export function CandleRadarPage() {
               <button
                 type="button"
                 onClick={() => setSearchModalOpen(true)}
-                className="inline-flex w-full shrink-0 items-center justify-center gap-1.5 rounded-lg border border-brand/40 bg-brand/10 px-3 py-1.5 text-xs font-semibold text-brand-text transition hover:bg-brand/20 sm:w-auto sm:justify-start"
+                className="inline-flex h-9 w-full shrink-0 items-center justify-center gap-1.5 rounded-lg border border-brand/40 bg-brand/10 px-3 text-xs font-semibold text-brand-text transition hover:bg-brand/20 sm:w-auto sm:justify-start"
               >
                 <svg
                   width="13"
@@ -276,12 +276,12 @@ export function CandleRadarPage() {
                   type="text"
                   value={customSymbol}
                   onChange={(e) => setCustomSymbol(e.target.value)}
-                  placeholder="Quick inspect (e.g. ATOM/USDT, AAPL)"
-                  className="min-w-0 flex-1 rounded-lg border border-subtle bg-surface-muted/60 px-3 py-1.5 text-xs text-ink placeholder:text-ink-muted focus:border-brand focus:outline-none lg:w-56 lg:flex-none"
+                  placeholder="Inspect symbol (BTC/USD, AAPL)"
+                  className="h-9 min-w-0 flex-1 rounded-lg border border-subtle bg-surface-muted/60 px-3 text-xs text-ink placeholder:text-ink-muted focus:border-brand focus:outline-none lg:w-64 lg:flex-none"
                 />
                 <button
                   type="submit"
-                  className="shrink-0 rounded-lg border border-subtle bg-surface-muted/80 px-3.5 py-1.5 text-xs font-semibold text-ink transition hover:border-brand/50 hover:text-brand-text"
+                  className="h-9 shrink-0 rounded-lg border border-subtle bg-surface-muted/80 px-3.5 text-xs font-semibold text-ink transition hover:border-brand/50 hover:text-brand-text"
                 >
                   Inspect
                 </button>
@@ -306,7 +306,7 @@ export function CandleRadarPage() {
                   value={exchange}
                   options={SCREENER_EXCHANGE_OPTIONS}
                   onChange={setExchange}
-                  className="sm:w-36"
+                  className="sm:w-44"
                 />
               )}
 
@@ -338,7 +338,7 @@ export function CandleRadarPage() {
                 <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
                   Direction
                 </span>
-                <div className="inline-flex h-[34px] items-center rounded-lg border border-subtle bg-surface-muted/60 p-0.5 text-[11px] font-semibold">
+                <div className="grid h-9 w-full grid-cols-3 items-center rounded-lg border border-subtle bg-surface-muted/60 p-0.5 text-[11px] font-semibold sm:inline-flex sm:w-auto">
                   {(["all", "long", "short"] as const).map((dir) => (
                     <button
                       key={dir}
@@ -364,7 +364,7 @@ export function CandleRadarPage() {
                 type="button"
                 disabled={loading}
                 onClick={() => void loadScreener(true)}
-                className="col-span-2 inline-flex h-[34px] w-full items-center justify-center gap-1.5 rounded-lg border border-subtle bg-surface-muted/70 px-3.5 text-xs font-semibold text-ink transition hover:border-brand/50 hover:text-brand-text disabled:opacity-60 sm:ml-auto sm:w-auto"
+                className="col-span-2 inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-subtle bg-surface-muted/70 px-3.5 text-xs font-semibold text-ink transition hover:border-brand/50 hover:text-brand-text disabled:opacity-60 sm:ml-auto sm:w-auto"
               >
                 <span className={loading ? "animate-spin" : ""}>↻</span>
                 {loading ? "Scanning..." : "Refresh Scan"}
@@ -436,13 +436,13 @@ export function CandleRadarPage() {
               </span>
             </div>
 
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-subtle bg-surface px-4 py-3">
-              <div>
+            <div className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-subtle bg-surface px-3 py-2.5 sm:px-4 sm:py-3">
+              <div className="min-w-0">
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
                   Oil Impact
                 </p>
                 <p
-                  className={`mt-1 text-sm font-bold capitalize ${
+                  className={`mt-1 truncate text-sm font-bold capitalize ${
                     data.macro_summary.oil_impact.toLowerCase().includes("bear")
                       ? "text-rose-500 dark:text-rose-400"
                       : data.macro_summary.oil_impact.toLowerCase().includes("bull")
@@ -478,13 +478,13 @@ export function CandleRadarPage() {
               </span>
             </div>
 
-            <div className="col-span-2 flex items-center justify-between gap-2 rounded-xl border border-subtle bg-surface px-4 py-3 sm:col-span-1">
-              <div>
+            <div className="col-span-2 flex min-w-0 items-center justify-between gap-2 rounded-xl border border-subtle bg-surface px-3 py-2.5 sm:col-span-1 sm:px-4 sm:py-3">
+              <div className="min-w-0">
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
                   Stocks / Equities
                 </p>
                 <p
-                  className={`mt-1 text-sm font-bold capitalize ${
+                  className={`mt-1 truncate text-sm font-bold capitalize ${
                     data.macro_summary.stock_market_bias.toLowerCase().includes("bull")
                       ? "text-emerald-500 dark:text-emerald-400"
                       : data.macro_summary.stock_market_bias.toLowerCase().includes("bear")
@@ -542,7 +542,7 @@ export function CandleRadarPage() {
                 </p>
               </div>
             ) : (
-              <div className="space-y-3 px-3 sm:px-5 lg:px-6">
+              <div className="space-y-3">
                 {visibleTopPicks.map((pick, index) => {
                   const isLong = pick.direction === "long";
                   const isSpotShort = !isLong && pick.market === "spot";
@@ -568,7 +568,7 @@ export function CandleRadarPage() {
                             )}
                           </div>
 
-                          <div className="grid grid-cols-1 gap-4 p-4 lg:grid-cols-[minmax(195px,1.25fr)_100px_minmax(175px,1.15fr)_minmax(160px,1fr)_minmax(240px,1.5fr)_auto] lg:items-center">
+                          <div className="grid grid-cols-1 gap-3.5 p-4 md:grid-cols-2 xl:grid-cols-[minmax(175px,1.2fr)_88px_minmax(155px,1.05fr)_minmax(145px,1fr)_minmax(210px,1.4fr)_148px] xl:items-center">
                             {/* Col 1: Coin & Price */}
                             <div className="flex items-center gap-3">
                               <CoinAvatar symbol={pick.symbol} size="lg" />
@@ -716,7 +716,7 @@ export function CandleRadarPage() {
                             </div>
 
                             {/* Col 5: Retest Zone, Entry/SL/TP1 & Warning */}
-                            <div className="space-y-1.5">
+                            <div className="space-y-1.5 rounded-lg border border-subtle/60 bg-surface-muted/30 p-2.5 xl:border-0 xl:bg-transparent xl:p-0">
                               {pick.entry_zone && (
                                 <p className="text-[11px] text-ink-muted">
                                   {pick.entry_zone.mode === "wait_for_retest"
@@ -729,27 +729,27 @@ export function CandleRadarPage() {
                                 </p>
                               )}
                               <div className="grid grid-cols-3 gap-2 text-[11px]">
-                                <div>
+                                <div className="min-w-0">
                                   <p className="text-[9px] font-semibold uppercase text-ink-muted">
                                     Entry
                                   </p>
-                                  <p className="font-mono font-bold text-amber-500 dark:text-amber-400">
+                                  <p className="truncate font-mono font-bold text-amber-500 dark:text-amber-400">
                                     ${fmtPrice(pick.entry_price)}
                                   </p>
                                 </div>
-                                <div>
+                                <div className="min-w-0">
                                   <p className="text-[9px] font-semibold uppercase text-ink-muted">
                                     Stop-Loss
                                   </p>
-                                  <p className="font-mono font-bold text-rose-500 dark:text-rose-400">
+                                  <p className="truncate font-mono font-bold text-rose-500 dark:text-rose-400">
                                     ${fmtPrice(pick.stop_loss)}
                                   </p>
                                 </div>
-                                <div>
+                                <div className="min-w-0">
                                   <p className="text-[9px] font-semibold uppercase text-ink-muted">
                                     TP1 ({pick.risk_reward_1 ?? "—"}R)
                                   </p>
-                                  <p className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                                  <p className="truncate font-mono font-bold text-emerald-600 dark:text-emerald-400">
                                     ${fmtPrice(pick.target1)}
                                   </p>
                                 </div>
@@ -762,7 +762,7 @@ export function CandleRadarPage() {
                             </div>
 
                             {/* Col 6: Primary CTA */}
-                            <div className="flex w-full flex-col gap-1.5 lg:w-[156px] lg:justify-self-end">
+                            <div className="flex w-full flex-col gap-1.5 md:col-span-2 xl:col-span-1 xl:w-[148px] xl:justify-self-end">
                               <button
                                 type="button"
                                 onClick={() => openInAiChart(pick)}
@@ -792,7 +792,7 @@ export function CandleRadarPage() {
                   return (
                     <article
                       key={pick.symbol}
-                      className="tr-card-zoom grid grid-cols-1 gap-3 rounded-xl border border-subtle bg-surface px-4 py-3 lg:grid-cols-[minmax(195px,1.25fr)_100px_minmax(175px,1.15fr)_minmax(160px,1fr)_minmax(240px,1.5fr)_auto] lg:items-center"
+                      className="tr-card-zoom grid grid-cols-1 gap-3.5 rounded-xl border border-subtle bg-surface px-4 py-3.5 md:grid-cols-2 xl:grid-cols-[minmax(175px,1.2fr)_88px_minmax(155px,1.05fr)_minmax(145px,1fr)_minmax(210px,1.4fr)_148px] xl:items-center"
                     >
                       {/* Col 1: Coin & Price */}
                       <div className="flex items-center gap-3">
@@ -932,7 +932,7 @@ export function CandleRadarPage() {
                       </div>
 
                       {/* Col 5: Retest + Entry / SL / TP1 */}
-                      <div className="space-y-1">
+                      <div className="space-y-1 rounded-lg border border-subtle/60 bg-surface-muted/30 p-2.5 xl:border-0 xl:bg-transparent xl:p-0">
                         <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-ink-muted">
                           <span>
                             {pick.entry_zone ? (
@@ -956,19 +956,19 @@ export function CandleRadarPage() {
                         <div className="grid grid-cols-3 gap-2 font-mono text-xs font-bold">
                           <span
                             title="Entry Price"
-                            className="text-amber-500 dark:text-amber-400"
+                            className="min-w-0 truncate text-amber-500 dark:text-amber-400"
                           >
                             ${fmtPrice(pick.entry_price)}
                           </span>
                           <span
                             title="Stop-Loss"
-                            className="text-rose-500 dark:text-rose-400"
+                            className="min-w-0 truncate text-rose-500 dark:text-rose-400"
                           >
                             ${fmtPrice(pick.stop_loss)}
                           </span>
                           <span
                             title="Take-Profit 1"
-                            className="text-emerald-600 dark:text-emerald-400"
+                            className="min-w-0 truncate text-emerald-600 dark:text-emerald-400"
                           >
                             ${fmtPrice(pick.target1)}
                           </span>
@@ -976,7 +976,7 @@ export function CandleRadarPage() {
                       </div>
 
                       {/* Col 6: Action */}
-                      <div className="flex w-full flex-col gap-1.5 lg:w-[156px] lg:justify-self-end">
+                      <div className="flex w-full flex-col gap-1.5 md:col-span-2 xl:col-span-1 xl:w-[148px] xl:justify-self-end">
                         <button
                           type="button"
                           onClick={() => openInAiChart(pick)}
@@ -1017,7 +1017,7 @@ export function CandleRadarPage() {
                 confirmation
               </span>
             </div>
-            <div className="space-y-2.5 px-3 sm:px-5 lg:px-6">
+            <div className="space-y-2.5">
               {data.watchlist.map((item) => {
                 const scoreSign = item.composite_score > 0 ? "+" : "";
                 return (
@@ -1096,18 +1096,18 @@ export function CandleRadarPage() {
                     </div>
 
                     {/* Right: Actions */}
-                    <div className="flex shrink-0 items-center gap-1.5">
+                    <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:shrink-0 sm:items-center sm:gap-1.5">
                       <button
                         type="button"
                         onClick={() => void openWhyNot(item.symbol, item.market)}
-                        className="rounded-lg border border-subtle bg-surface-muted/60 px-2.5 py-1 text-[11px] font-semibold text-ink-secondary transition hover:border-brand/50 hover:text-ink"
+                        className="rounded-lg border border-subtle bg-surface-muted/60 px-2.5 py-1.5 text-center text-[11px] font-semibold text-ink-secondary transition hover:border-brand/50 hover:text-ink sm:py-1"
                       >
                         Inspect
                       </button>
                       <button
                         type="button"
                         onClick={() => openInAiChart(item)}
-                        className="rounded-lg border border-subtle bg-surface-muted/60 px-2.5 py-1 text-[11px] font-semibold text-ink-secondary transition hover:border-brand/50 hover:text-ink"
+                        className="rounded-lg border border-subtle bg-surface-muted/60 px-2.5 py-1.5 text-center text-[11px] font-semibold text-ink-secondary transition hover:border-brand/50 hover:text-ink sm:py-1"
                       >
                         Open Chart →
                       </button>
@@ -1125,7 +1125,7 @@ export function CandleRadarPage() {
             <h2 className="text-sm font-bold text-ink sm:text-base">
               Excluded Setups ({data.not_selected.length})
             </h2>
-            <div className="space-y-2.5 px-3 sm:px-5 lg:px-6">
+            <div className="space-y-2.5">
               {data.not_selected.map((item) => {
                 const scoreSign = item.composite_score > 0 ? "+" : "";
                 return (
@@ -1182,18 +1182,18 @@ export function CandleRadarPage() {
                     </div>
 
                     {/* Right: Actions */}
-                    <div className="flex shrink-0 items-center gap-1.5">
+                    <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:shrink-0 sm:items-center sm:gap-1.5">
                       <button
                         type="button"
                         onClick={() => void openWhyNot(item.symbol, item.market)}
-                        className="rounded-lg border border-subtle bg-surface-muted/60 px-2.5 py-1 text-[11px] font-semibold text-ink-secondary transition hover:border-brand/50 hover:text-brand-text"
+                        className="rounded-lg border border-subtle bg-surface-muted/60 px-2.5 py-1.5 text-center text-[11px] font-semibold text-ink-secondary transition hover:border-brand/50 hover:text-brand-text sm:py-1"
                       >
                         Exclusion Rationale
                       </button>
                       <button
                         type="button"
                         onClick={() => openInAiChart(item)}
-                        className="rounded-lg border border-subtle bg-surface-muted/60 px-2.5 py-1 text-[11px] font-semibold text-ink-secondary transition hover:border-brand/50 hover:text-ink"
+                        className="rounded-lg border border-subtle bg-surface-muted/60 px-2.5 py-1.5 text-center text-[11px] font-semibold text-ink-secondary transition hover:border-brand/50 hover:text-ink sm:py-1"
                       >
                         Open Chart →
                       </button>
@@ -1206,7 +1206,7 @@ export function CandleRadarPage() {
         )}
 
         {/* Mandatory NFR-7 Disclaimer */}
-        <p className="rounded-lg border border-subtle bg-surface-muted/30 px-4 py-2.5 text-center text-[11px] text-ink-muted">
+        <p className="mt-auto rounded-lg border border-subtle bg-surface-muted/30 px-4 py-2.5 text-center text-[11px] text-ink-muted">
           Decision support only — not financial advice. CandleMind never places
           trades automatically.
         </p>
@@ -1345,7 +1345,7 @@ export function CandleRadarPage() {
       <SymbolSearchModal
         open={searchModalOpen}
         symbols={catalogSymbols}
-        activeSymbol={customSymbol || "BTC/USDT"}
+        activeSymbol={customSymbol || "BTC/USD"}
         activeMarket={
           market === "watchlist" || market === "all" ? "spot" : market
         }

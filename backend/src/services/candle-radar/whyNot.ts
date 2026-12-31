@@ -5,6 +5,8 @@ import type { Env } from "../../types/env";
 import {
   fetchCandlesFromExchange,
   fetchSupportedSymbolsWithTickers,
+  isCryptoMarket,
+  toCryptoUsdSymbol,
 } from "../exchange/marketData";
 import type { OhlcvBar } from "../indicators";
 import { fetchAggregatedNews } from "../news";
@@ -172,15 +174,19 @@ export async function explainWhyNotCoin(options: {
     env,
   } = options;
 
+  const isCrypto = isCryptoMarket(market);
+  const evalSymbol = isCrypto ? toCryptoUsdSymbol(symbol) : symbol;
+  const evalExchange = isCrypto ? "usd_index" : exchange;
+
   let primaryCandles: Awaited<ReturnType<typeof fetchCandlesFromExchange>> = [];
   try {
     primaryCandles = await fetchCandlesFromExchange(
-      symbol,
+      evalSymbol,
       timeframe,
       UNIFIED_CANDLE_LIMIT,
       market,
       undefined,
-      exchange
+      evalExchange
     );
   } catch {
     primaryCandles = [];
@@ -188,7 +194,7 @@ export async function explainWhyNotCoin(options: {
 
   if (primaryCandles.length < 30) {
     const err = new Error(
-      `Insufficient live market data to evaluate ${symbol} (${timeframe}).`
+      `Insufficient live market data to evaluate ${evalSymbol} (${timeframe}).`
     );
     (err as Error & { code?: string }).code = "INSUFFICIENT_DATA";
     throw err;
@@ -199,9 +205,9 @@ export async function explainWhyNotCoin(options: {
   const bars = closedBars.length >= 30 ? closedBars : rawBars;
   const latestCandleTime =
     bars[bars.length - 1]?.time ?? Math.floor(Date.now() / 1000);
-  const signals = analyzeTechnicalSignals(symbol, market, timeframe, bars);
+  const signals = analyzeTechnicalSignals(evalSymbol, market, timeframe, bars);
   const mtf = await analyzeMultiTimeframeAlignment(
-    symbol,
+    evalSymbol,
     market,
     { timeframe, bars },
     exchange

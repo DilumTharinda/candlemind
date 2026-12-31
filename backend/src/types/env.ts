@@ -19,6 +19,7 @@ export interface Env {
   CRYPTOPANIC_API_KEY?: string;
   NEWSAPI_API_KEY?: string;
   COINGECKO_API_KEY?: string;
+  CMC_API_KEY?: string;
   FINNHUB_API_KEY?: string;
   MARKETAUX_API_KEY?: string;
   ALPHAVANTAGE_API_KEY?: string;

@@ -110,6 +110,9 @@ export function getConfirmationHorizonBars(tf: Timeframe | string): number {
     case "3d":
     case "1w":
     case "1M":
+    case "3M":
+    case "6M":
+    case "12M":
       return 8;
     default:
       return 18;
@@ -133,6 +136,9 @@ export function timeframeToSeconds(tf: Timeframe): number {
     case "3d": return 259200;
     case "1w": return 604800;
     case "1M": return 2592000;
+    case "3M": return 7776000;
+    case "6M": return 15552000;
+    case "12M": return 31536000;
     default: return 3600;
   }
 }

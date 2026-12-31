@@ -405,6 +405,12 @@ export function getHorizonSeconds(timeframe: string): number {
       return 90 * 24 * 3600;
     case "1M":
       return 180 * 24 * 3600;
+    case "3M":
+      return 540 * 24 * 3600;
+    case "6M":
+      return 720 * 24 * 3600;
+    case "12M":
+      return 1095 * 24 * 3600;
     default:
       return 72 * 3600;
   }

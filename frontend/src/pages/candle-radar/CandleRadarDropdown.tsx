@@ -48,7 +48,7 @@ export function ScreenerDropdown<T extends string | number>({
   const current = options.find((o) => o.value === value) ?? options[0];
 
   return (
-    <div ref={ref} className={`relative flex flex-col gap-1 ${className}`}>
+    <div ref={ref} className={`relative flex min-w-0 flex-col gap-1 ${className}`}>
       <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
         {label}
       </span>
@@ -56,7 +56,7 @@ export function ScreenerDropdown<T extends string | number>({
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        className={`flex w-full items-center justify-between gap-2 rounded-lg border bg-surface-muted/70 px-2.5 py-2 text-left text-xs font-semibold text-ink transition ${
+        className={`flex h-9 w-full items-center justify-between gap-2 rounded-lg border bg-surface-muted/70 px-2.5 text-left text-xs font-semibold text-ink transition ${
           open
             ? "border-brand ring-1 ring-brand/40"
             : "border-subtle hover:border-brand/50"
@@ -67,7 +67,7 @@ export function ScreenerDropdown<T extends string | number>({
       </button>
 
       {open && (
-        <div className="absolute left-0 right-0 top-full z-40 mt-1.5 max-h-64 overflow-y-auto rounded-xl border border-subtle bg-surface p-1.5 shadow-2xl">
+        <div className="absolute left-0 top-full z-40 mt-1.5 max-h-64 min-w-[140px] w-full overflow-y-auto rounded-xl border border-subtle bg-surface p-1.5 shadow-2xl">
           {options.map((opt) => {
             const active = opt.value === value;
             return (
@@ -110,8 +110,12 @@ export const MARKET_OPTIONS: Array<{ value: ScreenerMarketTab; label: string }> 
 ];
 
 export const SCREENER_EXCHANGE_OPTIONS: Array<{ value: string; label: string }> = [
-  { value: "auto", label: "Auto" },
+  { value: "usd_index", label: "USD Index" },
+  { value: "auto", label: "Auto (USD Index)" },
   { value: "binance", label: "Binance" },
+  { value: "okx", label: "OKX" },
+  { value: "bybit", label: "Bybit" },
+  { value: "coinbase", label: "Coinbase" },
   { value: "kucoin", label: "KuCoin" },
   { value: "gateio", label: "Gate.io" },
   { value: "mexc", label: "MEXC" },
@@ -134,6 +138,9 @@ export const TIMEFRAME_OPTIONS = [
   "3d",
   "1w",
   "1M",
+  "3M",
+  "6M",
+  "12M",
 ] as const;
 export const RR_OPTIONS = [1.5, 2.0, 2.5, 3.0] as const;
 

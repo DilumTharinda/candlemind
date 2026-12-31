@@ -12,6 +12,7 @@ import { memo, useEffect, useRef, type MouseEvent as ReactMouseEvent } from "rea
 
 import {
   DEFAULT_INDICATOR_SETTINGS,
+  type ChartLineStyleKey,
   type IndicatorSettings,
 } from "../../../components/Chart/chartConstants";
 import {
@@ -48,12 +49,14 @@ export function ResizeHandle({
   maxHeight,
   onChangeHeight,
   onReset,
+  separatorColor,
 }: {
   currentHeight: number;
   minHeight: number;
   maxHeight: number;
   onChangeHeight: (nextHeight: number) => void;
   onReset: () => void;
+  separatorColor?: string;
 }) {
   function handlePointerDown(e: ReactMouseEvent<HTMLDivElement>) {
     e.preventDefault();
@@ -85,6 +88,7 @@ export function ResizeHandle({
       title="Drag up/down to resize height (double-click to reset)"
       onMouseDown={handlePointerDown}
       onDoubleClick={onReset}
+      style={separatorColor ? { borderTopColor: separatorColor } : undefined}
       className="group flex h-3.5 cursor-row-resize items-center justify-center border-t border-subtle/60 bg-surface-muted/30 transition hover:bg-brand/20"
     >
       <div className="h-1 w-14 rounded-full bg-ink-muted/40 transition group-hover:w-24 group-hover:bg-brand" />
@@ -102,6 +106,17 @@ interface OscillatorSubPaneProps {
   height: number;
   chartColors: { bg: string; text: string; grid: string; border: string };
   showGrid: boolean;
+  showVertGrid?: boolean;
+  showHorzGrid?: boolean;
+  vertGridColor?: string;
+  vertGridStyle?: ChartLineStyleKey;
+  horzGridColor?: string;
+  horzGridStyle?: ChartLineStyleKey;
+  scaleTextColor?: string;
+  scaleFontSize?: number;
+  scaleLinesColor?: string;
+  separatorColor?: string;
+  timezone?: string;
   visibleRange: LogicalRange | null;
   onHeightChange: (nextH: number) => void;
   onOpenSettings?: (focusId?: string) => void;
@@ -116,6 +131,17 @@ export const OscillatorSubPane = memo(function OscillatorSubPane({
   height,
   chartColors,
   showGrid,
+  showVertGrid,
+  showHorzGrid,
+  vertGridColor,
+  vertGridStyle,
+  horzGridColor,
+  horzGridStyle,
+  scaleTextColor,
+  scaleFontSize,
+  scaleLinesColor,
+  separatorColor,
+  timezone,
   visibleRange,
   onHeightChange,
   onOpenSettings,
@@ -128,18 +154,33 @@ export const OscillatorSubPane = memo(function OscillatorSubPane({
     const container = containerRef.current;
     if (!container || candles.length === 0) return;
 
+    const vertOn = showVertGrid ?? showGrid;
+    const horzOn = showHorzGrid ?? showGrid;
+    const toGridStyle = (s?: ChartLineStyleKey) =>
+      s === "dashed"
+        ? LineStyle.Dashed
+        : s === "dotted"
+          ? LineStyle.Dotted
+          : LineStyle.Solid;
     const subChart = createChart(container, {
       width: container.clientWidth,
       height,
       layout: {
         background: { type: ColorType.Solid, color: chartColors.bg },
-        textColor: chartColors.text,
+        textColor: scaleTextColor || chartColors.text,
+        ...(scaleFontSize ? { fontSize: scaleFontSize } : {}),
       },
       grid: {
-        vertLines: { color: showGrid ? chartColors.grid : "transparent" },
-        horzLines: { color: showGrid ? chartColors.grid : "transparent" },
+        vertLines: {
+          color: vertOn ? vertGridColor || chartColors.grid : "transparent",
+          style: toGridStyle(vertGridStyle),
+        },
+        horzLines: {
+          color: horzOn ? horzGridColor || chartColors.grid : "transparent",
+          style: toGridStyle(horzGridStyle),
+        },
       },
-      rightPriceScale: { borderColor: chartColors.border },
+      rightPriceScale: { borderColor: scaleLinesColor || chartColors.border },
       handleScroll: {
         mouseWheel: false,
         pressedMouseMove: true,
@@ -153,13 +194,18 @@ export const OscillatorSubPane = memo(function OscillatorSubPane({
         pinch: true,
       },
       localization: {
-        timeFormatter: formatLocalCrosshairTime,
+        timeFormatter: (time: Parameters<typeof formatLocalCrosshairTime>[0]) =>
+          formatLocalCrosshairTime(time, timezone),
       },
       timeScale: {
-        borderColor: chartColors.border,
+        borderColor: scaleLinesColor || chartColors.border,
         timeVisible: true,
         secondsVisible: false,
-        tickMarkFormatter: formatLocalTickMark,
+        tickMarkFormatter: (
+          time: Parameters<typeof formatLocalTickMark>[0],
+          tickMarkType: Parameters<typeof formatLocalTickMark>[1],
+          locale: string
+        ) => formatLocalTickMark(time, tickMarkType, locale, timezone),
       },
     });
     chartRef.current = subChart;
@@ -384,7 +430,23 @@ export const OscillatorSubPane = memo(function OscillatorSubPane({
       chartRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [oscId, candles, settings, chartColors, showGrid]);
+  }, [
+    oscId,
+    candles,
+    settings,
+    chartColors,
+    showGrid,
+    showVertGrid,
+    showHorzGrid,
+    vertGridColor,
+    vertGridStyle,
+    horzGridColor,
+    horzGridStyle,
+    scaleTextColor,
+    scaleFontSize,
+    scaleLinesColor,
+    timezone,
+  ]);
 
   // Apply height changes smoothly without recreating series
   useEffect(() => {
@@ -402,7 +464,10 @@ export const OscillatorSubPane = memo(function OscillatorSubPane({
   }, [visibleRange]);
 
   return (
-    <div className="overflow-hidden rounded-xl border border-subtle bg-surface">
+    <div
+      style={separatorColor ? { borderColor: separatorColor } : undefined}
+      className="overflow-hidden rounded-xl border border-subtle bg-surface"
+    >
       <div className="flex items-center justify-between border-b border-subtle px-3 py-1">
         <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
           {oscTitle(oscId, settings)}
@@ -456,6 +521,7 @@ export const OscillatorSubPane = memo(function OscillatorSubPane({
         maxHeight={480}
         onChangeHeight={onHeightChange}
         onReset={() => onHeightChange(115)}
+        separatorColor={separatorColor}
       />
     </div>
   );

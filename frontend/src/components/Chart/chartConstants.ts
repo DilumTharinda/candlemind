@@ -69,7 +69,7 @@ export type ChartTypeGroup =
   | "Price & Volatility Charts"
   | "Advanced Trading & Order Flow";
 
-export type PriceScaleModeKey = "normal" | "log" | "percent";
+export type PriceScaleModeKey = "normal" | "log" | "percent" | "indexed100";
 
 export interface DrawingToolMeta {
   id: DrawingTool;
@@ -426,6 +426,9 @@ export const ALL_TIMEFRAMES = [
   "3d",
   "1w",
   "1M",
+  "3M",
+  "6M",
+  "12M",
 ];
 
 export const CHART_TYPES: Array<{
@@ -705,21 +708,301 @@ export const DEFAULT_INDICATOR_SETTINGS: IndicatorSettings = {
   elliottColor: "#facc15",
 };
 
+export type ChartLineStyleKey = "solid" | "dashed" | "dotted";
+export type ChartVisibilityMode = "always" | "hover" | "hidden";
+export type ChartPriceLineMode = "value_line" | "value" | "line" | "hidden";
+export type ChartAuxLineMode = "hidden" | "value_line" | "line";
+export type ChartPrecisionOption = "default" | 1 | 2 | 3 | 4 | 5 | 6 | 8;
+
+export const CHART_PRECISION_OPTIONS: Array<{
+  value: ChartPrecisionOption;
+  label: string;
+}> = [
+  { value: "default", label: "Default" },
+  { value: 1, label: "1 decimal (0.1)" },
+  { value: 2, label: "2 decimals (0.01)" },
+  { value: 3, label: "3 decimals (0.001)" },
+  { value: 4, label: "4 decimals (0.0001)" },
+  { value: 5, label: "5 decimals (0.00001)" },
+  { value: 6, label: "6 decimals (0.000001)" },
+  { value: 8, label: "8 decimals (0.00000001)" },
+];
+
+export const CHART_TIMEZONE_OPTIONS: Array<{
+  value: string;
+  label: string;
+}> = [
+  { value: "local", label: "Exchange / Browser Local" },
+  { value: "UTC", label: "UTC" },
+  { value: "Asia/Colombo", label: "(UTC+5:30) Colombo" },
+  { value: "Asia/Kolkata", label: "(UTC+5:30) Kolkata" },
+  { value: "America/New_York", label: "New York (EST/EDT)" },
+  { value: "Europe/London", label: "London (GMT/BST)" },
+  { value: "Europe/Berlin", label: "Berlin (CET/CEST)" },
+  { value: "Asia/Singapore", label: "(UTC+8) Singapore" },
+  { value: "Asia/Hong_Kong", label: "(UTC+8) Hong Kong" },
+  { value: "Asia/Tokyo", label: "(UTC+9) Tokyo" },
+  { value: "Australia/Sydney", label: "Sydney (AEST/AEDT)" },
+];
+
 export interface ChartAppearance {
+  // Symbol & Candles
+  colorBarsByPrevClose: boolean;
+  showBody: boolean;
   upColor: string;
   downColor: string;
-  showGrid: boolean;
-  crosshairMagnet: boolean;
+  showBorders: boolean;
+  borderUpColor: string;
+  borderDownColor: string;
+  showWick: boolean;
+  wickUpColor: string;
+  wickDownColor: string;
+  precision: ChartPrecisionOption;
+  timezone: string;
+
+  // Status line
+  statusShowLogo: boolean;
+  statusShowTitle: boolean;
+  statusTitleMode: "ticker" | "name" | "description";
+  statusShowOpenMarket: boolean;
+  statusShowOhlc: boolean;
+  statusShowBarChange: boolean;
+  statusShowVolume: boolean;
+  statusShowLastDayChange: boolean;
+  statusShowIndicatorTitles: boolean;
+  statusShowIndicatorInputs: boolean;
+  statusShowIndicatorValues: boolean;
+  statusShowBackground: boolean;
+  statusBackgroundOpacity: number;
+
+  // Scales and lines
+  currencyUnitMode: ChartVisibilityMode;
+  scaleModesVisibility: ChartVisibilityMode;
+  lockPriceToBarRatio: boolean;
+  priceToBarRatio: number;
   priceScalePosition: "right" | "left";
+  invertScale: boolean;
+  scalePriceChartOnly: boolean;
+  noOverlappingLabels: boolean;
+  showPlusButton: boolean;
+  showCountdown: boolean;
+  symbolLineMode: ChartPriceLineMode;
+  symbolLineColor: string;
+  symbolLineStyle: ChartLineStyleKey;
+  prevDayCloseMode: ChartAuxLineMode;
+  prevDayCloseColor: string;
+  showIndicatorScaleValues: boolean;
+  highLowMode: ChartAuxLineMode;
+  highLineColor: string;
+  lowLineColor: string;
+  bidAskMode: ChartAuxLineMode;
+  bidColor: string;
+  askColor: string;
+
+  // Canvas
+  backgroundType: "auto" | "solid" | "gradient";
+  backgroundColor: string;
+  backgroundColor2: string;
+  showGrid: boolean;
+  showVertGrid: boolean;
+  vertGridColor: string;
+  vertGridStyle: ChartLineStyleKey;
+  showHorzGrid: boolean;
+  horzGridColor: string;
+  horzGridStyle: ChartLineStyleKey;
+  paneSeparatorColor: string;
+  crosshairColor: string;
+  crosshairStyle: ChartLineStyleKey;
+  crosshairMagnet: boolean;
+  watermarkMode: "hidden" | "symbol_tf" | "symbol";
+  watermarkColor: string;
+  scaleTextColor: string;
+  scaleFontSize: number;
+  scaleLinesColor: string;
+  navigationButtonsVisibility: ChartVisibilityMode;
+  paneButtonsVisibility: ChartVisibilityMode;
+  marginTop: number;
+  marginBottom: number;
+  marginRight: number;
+
+  // Trade Framing (CandleMind decision-support overlays — no auto-trading)
+  showQuickTrackButton: boolean;
+  showWatcherLevels: boolean;
+  showAiOverlayLevels: boolean;
+  showRiskRewardBadges: boolean;
+  overlayControlsVisibility: "always" | "hover";
+  tradeSoundEnabled: boolean;
+  tradeSoundVolume: number;
+  tradeSoundPreset: "chime" | "beep" | "bell";
+
+  // Alerts
+  showAlertLines: boolean;
+  alertLineColor: string;
+  onlyActiveAlerts: boolean;
+  alertVolumeEnabled: boolean;
+  alertVolume: number;
+  autoHideToasts: boolean;
+
+  // Events
+  showPredictionsOnChart: boolean;
+  predictionsFilter: "all" | "directional";
+  showSessionBreaks: boolean;
+  sessionBreakColor: string;
+  sessionBreakStyle: ChartLineStyleKey;
+  showEconomicEvents: boolean;
+  onlyFutureEvents: boolean;
+  showEventBreaks: boolean;
+  eventBreakColor: string;
+  showLatestNews: boolean;
+  newsNotification: boolean;
 }
 
 export const DEFAULT_CHART_APPEARANCE: ChartAppearance = {
+  // Symbol & Candles
+  colorBarsByPrevClose: false,
+  showBody: true,
   upColor: "#10b981",
   downColor: "#ef4444",
-  showGrid: true,
-  crosshairMagnet: false,
+  showBorders: true,
+  borderUpColor: "#10b981",
+  borderDownColor: "#ef4444",
+  showWick: true,
+  wickUpColor: "#10b981",
+  wickDownColor: "#ef4444",
+  precision: "default",
+  timezone: "local",
+
+  // Status line
+  statusShowLogo: true,
+  statusShowTitle: true,
+  statusTitleMode: "ticker",
+  statusShowOpenMarket: true,
+  statusShowOhlc: true,
+  statusShowBarChange: true,
+  statusShowVolume: true,
+  statusShowLastDayChange: false,
+  statusShowIndicatorTitles: true,
+  statusShowIndicatorInputs: true,
+  statusShowIndicatorValues: false,
+  statusShowBackground: true,
+  statusBackgroundOpacity: 80,
+
+  // Scales and lines
+  currencyUnitMode: "hover",
+  scaleModesVisibility: "hover",
+  lockPriceToBarRatio: false,
+  priceToBarRatio: 0.01,
   priceScalePosition: "right",
+  invertScale: false,
+  scalePriceChartOnly: false,
+  noOverlappingLabels: true,
+  showPlusButton: true,
+  showCountdown: true,
+  symbolLineMode: "value_line",
+  symbolLineColor: "",
+  symbolLineStyle: "dotted",
+  prevDayCloseMode: "hidden",
+  prevDayCloseColor: "#64748b",
+  showIndicatorScaleValues: true,
+  highLowMode: "hidden",
+  highLineColor: "#10b981",
+  lowLineColor: "#ef4444",
+  bidAskMode: "hidden",
+  bidColor: "#3b82f6",
+  askColor: "#ef4444",
+
+  // Canvas
+  backgroundType: "auto",
+  backgroundColor: "#0f1623",
+  backgroundColor2: "#182235",
+  showGrid: true,
+  showVertGrid: true,
+  vertGridColor: "",
+  vertGridStyle: "solid",
+  showHorzGrid: true,
+  horzGridColor: "",
+  horzGridStyle: "solid",
+  paneSeparatorColor: "",
+  crosshairColor: "",
+  crosshairStyle: "dashed",
+  crosshairMagnet: false,
+  watermarkMode: "hidden",
+  watermarkColor: "#94a3b8",
+  scaleTextColor: "",
+  scaleFontSize: 12,
+  scaleLinesColor: "",
+  navigationButtonsVisibility: "hover",
+  paneButtonsVisibility: "hover",
+  marginTop: 10,
+  marginBottom: 8,
+  marginRight: 6,
+
+  // Trade Framing
+  showQuickTrackButton: true,
+  showWatcherLevels: true,
+  showAiOverlayLevels: true,
+  showRiskRewardBadges: true,
+  overlayControlsVisibility: "hover",
+  tradeSoundEnabled: false,
+  tradeSoundVolume: 60,
+  tradeSoundPreset: "chime",
+
+  // Alerts
+  showAlertLines: true,
+  alertLineColor: "#f59e0b",
+  onlyActiveAlerts: true,
+  alertVolumeEnabled: true,
+  alertVolume: 70,
+  autoHideToasts: true,
+
+  // Events
+  showPredictionsOnChart: true,
+  predictionsFilter: "all",
+  showSessionBreaks: false,
+  sessionBreakColor: "#3b82f6",
+  sessionBreakStyle: "dashed",
+  showEconomicEvents: true,
+  onlyFutureEvents: true,
+  showEventBreaks: false,
+  eventBreakColor: "#64748b",
+  showLatestNews: true,
+  newsNotification: false,
 };
+
+export function mergeChartAppearance(
+  partial?: Partial<ChartAppearance> | null
+): ChartAppearance {
+  if (!partial) return { ...DEFAULT_CHART_APPEARANCE };
+  const merged: ChartAppearance = {
+    ...DEFAULT_CHART_APPEARANCE,
+    ...partial,
+  };
+  // Backward-compat: legacy saves only stored `showGrid`
+  if (
+    partial.showVertGrid === undefined &&
+    partial.showHorzGrid === undefined &&
+    typeof partial.showGrid === "boolean"
+  ) {
+    merged.showVertGrid = partial.showGrid;
+    merged.showHorzGrid = partial.showGrid;
+  } else {
+    merged.showGrid = merged.showVertGrid || merged.showHorzGrid;
+  }
+  // Backward-compat: legacy saves only stored upColor/downColor
+  if (partial.borderUpColor === undefined && partial.upColor) {
+    merged.borderUpColor = partial.upColor;
+  }
+  if (partial.borderDownColor === undefined && partial.downColor) {
+    merged.borderDownColor = partial.downColor;
+  }
+  if (partial.wickUpColor === undefined && partial.upColor) {
+    merged.wickUpColor = partial.upColor;
+  }
+  if (partial.wickDownColor === undefined && partial.downColor) {
+    merged.wickDownColor = partial.downColor;
+  }
+  return merged;
+}
 
 export type ChartLayoutMode = "single" | "split_h" | "split_v" | "grid_4";
 

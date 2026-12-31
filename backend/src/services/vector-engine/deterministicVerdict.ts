@@ -146,9 +146,9 @@ export function computeDeterministicVerdict(params: {
     flowScore += avgSent * 55;
   }
   if (supporting?.orderBook) {
+    const ob = supporting.orderBook;
     const totalBookUsd =
-      (supporting.orderBook.bidVolumeUsd ?? 0) +
-      (supporting.orderBook.askVolumeUsd ?? 0);
+      (ob.bidVolumeUsd ?? 0) + (ob.askVolumeUsd ?? 0);
     const depthScale =
       totalBookUsd < 50_000 ? 0.35 : totalBookUsd < 250_000 ? 0.65 : 1.0;
     const tfScale =
@@ -157,44 +157,56 @@ export function computeDeterministicVerdict(params: {
       signals.timeframe === "1w"
         ? 0.5
         : 1.0;
-    const baseBoost = supporting.orderBook.spoofWallFiltered ? 18 : 24;
-    const obBoost = Math.max(4, Math.round(baseBoost * depthScale * tfScale));
-    if (supporting.orderBook.imbalance === "buy_pressure") {
+    const obVenues = ob.venueCount ?? 1;
+    const agreementScale =
+      ob.venueAgreement === "strong" && obVenues >= 3
+        ? 1.15
+        : ob.venueAgreement === "strong" && obVenues === 2
+          ? 1.0
+          : 0.55;
+    const baseBoost = ob.spoofWallFiltered ? 18 : 24;
+    const obBoost = Math.max(
+      4,
+      Math.round(baseBoost * depthScale * tfScale * agreementScale)
+    );
+    if (ob.imbalance === "buy_pressure") {
       hasFlow = true;
       flowScore += obBoost;
-    } else if (supporting.orderBook.imbalance === "sell_pressure") {
+    } else if (ob.imbalance === "sell_pressure") {
       hasFlow = true;
       flowScore -= obBoost;
     }
   }
   if (supporting?.derivatives) {
     const deriv = supporting.derivatives;
+    const derivVenues = deriv.venueCount ?? 1;
+    const derivScale = derivVenues >= 3 ? 1.1 : derivVenues === 2 ? 1.0 : 0.75;
     if (deriv.oiPriceRegime === "new_longs_entering") {
       hasFlow = true;
-      flowScore += 24;
+      flowScore += Math.round(24 * derivScale);
     } else if (deriv.oiPriceRegime === "new_shorts_building") {
       hasFlow = true;
-      flowScore -= 24;
+      flowScore -= Math.round(24 * derivScale);
     } else if (deriv.oiPriceRegime === "short_covering_squeeze") {
       hasFlow = true;
-      flowScore += 12;
+      flowScore += Math.round(12 * derivScale);
     } else if (deriv.oiPriceRegime === "long_liquidation_flush") {
       hasFlow = true;
-      flowScore -= 12;
+      flowScore -= Math.round(12 * derivScale);
     }
 
     if (deriv.fundingExtreme === "crowded_longs_squeeze_risk") {
       hasFlow = true;
-      flowScore -= 18;
+      flowScore -= Math.round(18 * derivScale);
     } else if (deriv.fundingExtreme === "crowded_shorts_squeeze_fuel") {
       hasFlow = true;
-      flowScore += 18;
+      flowScore += Math.round(18 * derivScale);
     } else if (deriv.fundingBias === "longs_paying") {
       hasFlow = true;
-      flowScore -= 8;
+      flowScore -= Math.round(8 * derivScale);
     } else if (deriv.fundingBias === "shorts_paying") {
       hasFlow = true;
-      flowScore += 8;
+      flowScore += Math.round(8 * derivScale);
     }
 
     if (typeof deriv.longShortAccountRatio === "number") {
@@ -204,6 +216,21 @@ export function computeDeterministicVerdict(params: {
       } else if (deriv.longShortAccountRatio <= 0.55) {
         hasFlow = true;
         flowScore += 10;
+      }
+    }
+  }
+  if (supporting?.cmcLiquidations) {
+    const longV = supporting.cmcLiquidations.long24hUsd ?? 0;
+    const shortV = supporting.cmcLiquidations.short24hUsd ?? 0;
+    const sum = longV + shortV;
+    if (sum >= 5_000_000) {
+      const shortShare = shortV / sum;
+      if (shortShare >= 0.65) {
+        hasFlow = true;
+        flowScore += 10;
+      } else if (shortShare <= 0.35) {
+        hasFlow = true;
+        flowScore -= 10;
       }
     }
   }
@@ -540,6 +567,37 @@ export function computeDeterministicVerdict(params: {
     orderFlowPenalty += 4;
   }
 
+  const fundingSpread = supporting?.derivatives?.fundingSpreadPercent ?? null;
+  const hasFundingDivergence =
+    typeof fundingSpread === "number" && fundingSpread >= 0.03;
+  if (hasFundingDivergence) {
+    orderFlowPenalty += 4;
+  }
+
+  let tokenomicsPenalty = 0;
+  const isSwingOrHigherTf =
+    signals.timeframe === "4h" ||
+    signals.timeframe === "1d" ||
+    signals.timeframe === "1w" ||
+    signals.timeframe === "1M" ||
+    signals.timeframe === "3M" ||
+    signals.timeframe === "6M" ||
+    signals.timeframe === "12M";
+  if (
+    isSwingOrHigherTf &&
+    direction === "long" &&
+    supporting?.cmcTokenomics?.dilutionRisk === "high"
+  ) {
+    tokenomicsPenalty += 3;
+  }
+  if (
+    supporting?.cmcTokenomics?.volToMcapPct !== null &&
+    supporting?.cmcTokenomics?.volToMcapPct !== undefined &&
+    supporting.cmcTokenomics.volToMcapPct < 0.8
+  ) {
+    tokenomicsPenalty += 3;
+  }
+
   let orderFlowConflictWarning: string | null = null;
   if (hasSentimentOrderFlowConflict && ob) {
     const sideLabel = direction === "short" ? "bids" : "asks";
@@ -562,6 +620,12 @@ export function computeDeterministicVerdict(params: {
     const usdK = Math.round(sideUsd / 1000);
     orderFlowConflictWarning = `Order-book conflict: live ${sideLabel} (${pctLabel}% · $${usdK}K on ${ob.exchange}) oppose the ${direction} setup — wait for ${direction === "short" ? "bid wall absorption / breakdown close" : "ask wall absorption / breakout close"} before entering.`;
   }
+  if (hasFundingDivergence) {
+    const divMsg = `Cross-exchange funding divergence (${fundingSpread}% spread across ${supporting?.derivatives?.venueCount ?? 2} venues) — elevated perp basis and venue squeeze risk.`;
+    orderFlowConflictWarning = orderFlowConflictWarning
+      ? `${orderFlowConflictWarning} ${divMsg}`
+      : divMsg;
+  }
 
   // Phase D: Honest Bayesian-calibrated confidence instead of inflated linear score
   const mtfAligned =
@@ -576,7 +640,8 @@ export function computeDeterministicVerdict(params: {
     mtfAligned,
     hasHighVolatility: signals.indicators.regime.highVolatilityWarning,
     hasVolumeConfirmation: signals.indicators.rating.volumeConfirmed,
-    confidencePenalty: (htfGate?.confidencePenalty ?? 0) + orderFlowPenalty,
+    confidencePenalty:
+      (htfGate?.confidencePenalty ?? 0) + orderFlowPenalty + tokenomicsPenalty,
     historicalSamples,
   });
 

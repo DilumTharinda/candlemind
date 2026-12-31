@@ -52,6 +52,16 @@ const SignalsDrawer = lazy(() =>
     default: m.TrendFollowerDrawer,
   }))
 );
+const ChartRightDock = lazy(() =>
+  import("../../features/chart-dock").then((m) => ({
+    default: m.ChartRightDock,
+  }))
+);
+import {
+  ChartRightRail,
+  useSymbolDetailsData,
+  type RightDockTab,
+} from "../../features/chart-dock";
 const SymbolSearchModal = lazy(() =>
   import("../../components/Chart/SymbolSearchModal").then((m) => ({
     default: m.SymbolSearchModal,
@@ -62,9 +72,9 @@ import {
   TradingChart,
 } from "./TradingChart/TradingChart";
 import {
-  DEFAULT_CHART_APPEARANCE,
   DEFAULT_DRAWING_STYLE,
   DEFAULT_INDICATOR_SETTINGS,
+  mergeChartAppearance,
   type ChartAppearance,
   type ChartLayoutMode,
   type ChartTemplate,
@@ -76,6 +86,7 @@ import {
   type PriceScaleModeKey,
   getDrawingToolMeta,
 } from "../../components/Chart/chartConstants";
+import { playChartTone } from "./TradingChart/chartTransforms";
 import {
   OSCILLATOR_INDICATORS,
   OVERLAY_INDICATORS,
@@ -85,6 +96,7 @@ import {
 } from "../../components/Chart/indicators";
 import { useAuth } from "../../context/AuthContext";
 import {
+  type AlertDto,
   type ChatMessageDto,
   type MarketCategory,
   type MarketSymbolInfo,
@@ -93,9 +105,12 @@ import {
   type TechnicalSignalsDto,
   addWatchlistSymbol,
   analyzePrediction,
+  checkAlerts,
   clearSavedPredictionChat,
   createAlert,
+  deleteAlert,
   deleteUserPrediction,
+  fetchAlerts,
   fetchMarketCandles,
   fetchMarketSignals,
   fetchMarketSymbols,
@@ -251,10 +266,20 @@ export function ChartPage() {
     );
   const cloudSyncTimerRef = useRef<number | null>(null);
   const cloudHydratedRef = useRef(false);
-  const [appearance, setAppearance] = useState<ChartAppearance>(() => ({
-    ...DEFAULT_CHART_APPEARANCE,
-    ...readStored<Partial<ChartAppearance>>("candlemind_chart_appearance", {}),
-  }));
+  const [appearance, setAppearance] = useState<ChartAppearance>(() =>
+    mergeChartAppearance(
+      readStored<Partial<ChartAppearance>>("candlemind_chart_appearance", {})
+    )
+  );
+  const [symbolAlerts, setSymbolAlerts] = useState<AlertDto[]>([]);
+  const [rightDockTab, setRightDockTab] = useState<RightDockTab>(() =>
+    readStored<RightDockTab>(
+      "candlemind_right_dock_tab",
+      typeof window !== "undefined" && window.innerWidth >= 1280
+        ? "watchlist"
+        : null
+    )
+  );
   const [templates, setTemplates] = useState<ChartTemplate[]>(() =>
     readStored("candlemind_chart_templates", [])
   );
@@ -601,10 +626,7 @@ export function ChartPage() {
           );
         }
         if (saved?.appearance) {
-          const merged = {
-            ...DEFAULT_CHART_APPEARANCE,
-            ...saved.appearance,
-          };
+          const merged = mergeChartAppearance(saved.appearance);
           setAppearance(merged);
           writeStored("candlemind_chart_appearance", merged);
         }
@@ -614,6 +636,170 @@ export function ChartPage() {
       cancelled = true;
     };
   }, [accessToken]);
+
+  // Fetch all user alerts for on-chart lines + Alerts right dock panel
+  useEffect(() => {
+    if (!accessToken) {
+      setSymbolAlerts([]);
+      return;
+    }
+    let cancelled = false;
+    fetchAlerts(accessToken)
+      .then((res) => {
+        if (cancelled) return;
+        setSymbolAlerts(res.alerts ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setSymbolAlerts([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [accessToken, activeSymbol]);
+
+  const detailsData = useSymbolDetailsData(
+    activeSymbol,
+    activeMarket,
+    timeframe,
+    activeExchange,
+    rightDockTab === "watchlist" || signalsOpen || appearance.showLatestNews
+  );
+
+  // Price scale keyboard shortcuts (Alt+R, Alt+I, Alt+L, Alt+P)
+  useEffect(() => {
+    const onAltKey = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const key = e.key.toLowerCase();
+      if (key === "r") {
+        e.preventDefault();
+        setResetSignal((n) => n + 1);
+      } else if (key === "i") {
+        e.preventDefault();
+        handleUpdateAppearance({
+          ...appearance,
+          invertScale: !appearance.invertScale,
+        });
+      } else if (key === "l") {
+        e.preventDefault();
+        setScaleMode((prev) => (prev === "log" ? "normal" : "log"));
+      } else if (key === "p") {
+        e.preventDefault();
+        setScaleMode((prev) => (prev === "percent" ? "normal" : "percent"));
+      }
+    };
+    window.addEventListener("keydown", onAltKey);
+    return () => window.removeEventListener("keydown", onAltKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [appearance]);
+
+  const showToastWithPref = useCallback(
+    (msg: string, ms = 5000) => {
+      setTrackToast(msg);
+      if (appearance.autoHideToasts) {
+        window.setTimeout(() => setTrackToast(null), ms);
+      }
+    },
+    [appearance.autoHideToasts]
+  );
+
+  const handleToggleRightDockTab = (tab: Exclude<RightDockTab, null>) => {
+    setSignalsOpen(false);
+    setRightDockTab((prev) => {
+      const next = prev === tab ? null : tab;
+      writeStored("candlemind_right_dock_tab", next);
+      return next;
+    });
+  };
+
+  const handleCreateDockAlert = useCallback(
+    async (payload: {
+      symbol: string;
+      market: MarketCategory;
+      condition: "price_above" | "price_below";
+      target_price: number;
+    }) => {
+      if (!accessToken) return;
+      const res = await createAlert(accessToken, payload);
+      if (res?.alert) {
+        setSymbolAlerts((prev) => [res.alert, ...prev]);
+      }
+      if (appearance.alertVolumeEnabled) {
+        playChartTone(appearance.alertVolume, appearance.tradeSoundPreset);
+      }
+      showToastWithPref(
+        `Alert set ${payload.condition === "price_above" ? "above" : "below"} ${payload.target_price}`
+      );
+    },
+    [
+      accessToken,
+      appearance.alertVolumeEnabled,
+      appearance.alertVolume,
+      appearance.tradeSoundPreset,
+      showToastWithPref,
+    ]
+  );
+
+  const handleDeleteDockAlert = useCallback(
+    async (id: string) => {
+      if (!accessToken) return;
+      await deleteAlert(accessToken, id);
+      setSymbolAlerts((prev) => prev.filter((a) => a.id !== id));
+    },
+    [accessToken]
+  );
+
+  const handleCheckDockAlerts = useCallback(async () => {
+    if (!accessToken) return;
+    const res = await checkAlerts(accessToken);
+    if (res?.alerts) {
+      setSymbolAlerts(res.alerts);
+    }
+    if (res.triggered > 0 && appearance.alertVolumeEnabled) {
+      playChartTone(appearance.alertVolume, appearance.tradeSoundPreset);
+    }
+    showToastWithPref(
+      res.triggered > 0
+        ? `${res.triggered} alert(s) triggered!`
+        : "All alerts checked — none triggered yet."
+    );
+  }, [
+    accessToken,
+    appearance.alertVolumeEnabled,
+    appearance.alertVolume,
+    appearance.tradeSoundPreset,
+    showToastWithPref,
+  ]);
+
+  const activeSymbolName = useMemo(() => {
+    const found = symbols.find(
+      (s) => s.symbol.toUpperCase() === activeSymbol.toUpperCase()
+    );
+    return found?.name;
+  }, [symbols, activeSymbol]);
+
+  const chartAlertsMapped = useMemo(
+    () =>
+      symbolAlerts
+        .filter((a) => a.symbol.toUpperCase() === activeSymbol.toUpperCase())
+        .map((a) => ({
+          id: a.id,
+          target_price: a.target_price,
+          condition: a.condition,
+          is_active: !a.is_triggered,
+          note: a.message,
+        })),
+    [symbolAlerts, activeSymbol]
+  );
 
   const handleUpdateIndicatorSettings = (next: IndicatorSettings) => {
     setIndicatorSettings(next);
@@ -1042,13 +1228,27 @@ export function ChartPage() {
         setLoading(false);
       }
 
-      // 2. Fetch fresh 1,000 candles (with 1 automatic retry on transient 502/429) and merge into IndexedDB
+      // 2. Fetch full inception history on macro timeframes (1d/3d -> 5000 bars; 1w/1M/3M/6M/12M -> 2000 bars)
+      const isFullHistoryTf =
+        timeframe === "1d" ||
+        timeframe === "3d" ||
+        timeframe === "1w" ||
+        timeframe === "1M" ||
+        timeframe === "3M" ||
+        timeframe === "6M" ||
+        timeframe === "12M";
+      const desiredLimit =
+        timeframe === "1d" || timeframe === "3d"
+          ? 5000
+          : isFullHistoryTf
+            ? 2000
+            : 1000;
       const fetchWithRetry = async () => {
         try {
           return await fetchMarketCandles(
             activeSymbol,
             timeframe,
-            1000,
+            desiredLimit,
             activeMarket,
             undefined,
             activeExchange
@@ -1058,7 +1258,7 @@ export function ChartPage() {
           return await fetchMarketCandles(
             activeSymbol,
             timeframe,
-            500,
+            Math.min(desiredLimit, 500),
             activeMarket,
             undefined,
             activeExchange
@@ -1069,15 +1269,21 @@ export function ChartPage() {
       try {
         const res = await fetchWithRetry();
         if (!active) return;
-        const incoming: OhlcvCandle[] = res.candles.map((c) => ({
-          time: c.time,
-          open: Number(c.open),
-          high: Number(c.high),
-          low: Number(c.low),
-          close: Number(c.close),
-          volume: Number(c.volume),
-        }));
-        const merged = mergeCandles(cached?.candles ?? [], incoming);
+        const incoming: OhlcvCandle[] = res.candles
+          .map((c) => ({
+            time: c.time,
+            open: Number(c.open),
+            high: Number(c.high),
+            low: Number(c.low),
+            close: Number(c.close),
+            volume: Number(c.volume),
+          }))
+          .sort((a, b) => a.time - b.time);
+        // For macro/full-history timeframes, replace stale IndexedDB cache completely so misaligned
+        // historical buckets or phantom WS candles never linger on the chart.
+        const merged = isFullHistoryTf
+          ? incoming
+          : mergeCandles(cached?.candles ?? [], incoming);
         setCandles(merged);
         setError(null);
         void saveCachedCandles(cacheKey, merged);
@@ -1133,7 +1339,7 @@ export function ChartPage() {
     if (
       loadingOlder ||
       candles.length === 0 ||
-      candles.length >= 4500 ||
+      candles.length >= 10000 ||
       now - lastHistoryFetchRef.current < 2500
     ) {
       return;
@@ -1228,6 +1434,47 @@ export function ChartPage() {
     return candles.slice(0, Math.max(10, Math.min(replayIndex, candles.length)));
   }, [candles, replayActive, replayIndex]);
 
+  const handleQuickCreateAlert = useCallback(
+    async (price: number) => {
+      if (!accessToken || !Number.isFinite(price) || price <= 0) return;
+      const last =
+        displayedCandles.length > 0
+          ? displayedCandles[displayedCandles.length - 1].close
+          : price;
+      const condition: "price_above" | "price_below" =
+        price >= last ? "price_above" : "price_below";
+      try {
+        const res = await createAlert(accessToken, {
+          symbol: activeSymbol,
+          market: activeMarket,
+          condition,
+          target_price: Number(price.toFixed(price < 1 ? 6 : 2)),
+        });
+        if (res?.alert) {
+          setSymbolAlerts((prev) => [res.alert, ...prev]);
+        }
+        if (appearance.alertVolumeEnabled) {
+          playChartTone(appearance.alertVolume, appearance.tradeSoundPreset);
+        }
+        showToastWithPref(
+          `Alert set ${condition === "price_above" ? "above" : "below"} ${price.toFixed(price < 1 ? 4 : 2)}`
+        );
+      } catch {
+        showToastWithPref("Could not create alert.");
+      }
+    },
+    [
+      accessToken,
+      activeSymbol,
+      activeMarket,
+      displayedCandles,
+      appearance.alertVolumeEnabled,
+      appearance.alertVolume,
+      appearance.tradeSoundPreset,
+      showToastWithPref,
+    ]
+  );
+
   function toggleOverlay(id: OverlayIndicatorId) {
     setActiveOverlays((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
@@ -1290,7 +1537,7 @@ export function ChartPage() {
     setActiveOverlays(tpl.overlays as OverlayIndicatorId[]);
     setActiveOscillators(tpl.oscillators as OscillatorIndicatorId[]);
     handleUpdateIndicatorSettings(tpl.indicatorSettings);
-    handleUpdateAppearance(tpl.appearance);
+    handleUpdateAppearance(mergeChartAppearance(tpl.appearance));
   }
 
   function handleDeleteTemplate(id: string) {
@@ -2284,7 +2531,7 @@ export function ChartPage() {
                     💬 <span className="hidden sm:inline">Chat</span>
                   </button>
 
-                  {chartMode === "manual" && (
+                  {chartMode === "manual" && appearance.showQuickTrackButton !== false && (
                     <button
                       type="button"
                       onClick={() => setTrackSetupOpen(true)}
@@ -2332,6 +2579,7 @@ export function ChartPage() {
               ) : (
                 <TradingChart
                   symbol={activeSymbol}
+                  symbolName={activeSymbolName}
                   timeframe={timeframe}
                   market={activeMarket}
                   candles={displayedCandles}
@@ -2392,6 +2640,11 @@ export function ChartPage() {
                       : null
                   }
                   jumpToTime={jumpToTime}
+                  symbolAlerts={chartAlertsMapped}
+                  symbolPredictions={predictionHistory.filter(
+                    (p) => p.symbol.toUpperCase() === activeSymbol.toUpperCase()
+                  )}
+                  symbolNews={detailsData.news}
                   onMainHeightChange={handleMainHeightChange}
                   onSubHeightChange={handleSubHeightChange}
                   onSelectDrawing={setSelectedDrawingId}
@@ -2409,6 +2662,21 @@ export function ChartPage() {
                   }}
                   onClearCompare={() => setCompareData(null)}
                   onLoadMoreHistory={handleLoadMoreHistory}
+                  onQuickCreateAlert={
+                    accessToken
+                      ? (p) => {
+                          void handleQuickCreateAlert(p);
+                        }
+                      : undefined
+                  }
+                  onToggleScaleMode={setScaleMode}
+                  onToggleAutoScale={() => setAutoScale((v) => !v)}
+                  onResetView={() => setResetSignal((n) => n + 1)}
+                  onChangeAppearance={handleUpdateAppearance}
+                  onOpenSettingsTab={(tab) => {
+                    setSettingsInitialTab(tab);
+                    setSettingsModalOpen(true);
+                  }}
                   onContextMenuPrice={setContextMenu}
                   onRegisterScreenshot={(fn) => {
                     screenshotFnRef.current = fn;
@@ -2424,6 +2692,15 @@ export function ChartPage() {
                   market={activeMarket}
                   timeframe={timeframe}
                   candles={displayedCandles}
+                  currentPrice={
+                    latestTick?.close ??
+                    (displayedCandles.length > 0
+                      ? displayedCandles[displayedCandles.length - 1].close
+                      : null)
+                  }
+                  onSelectMarket={(sym, mkt, exch) => {
+                    void handleModalSelect(sym, mkt, exch);
+                  }}
                   subscribeVisibleRange={subscribeVisibleRange}
                 />
               )}
@@ -2844,6 +3121,13 @@ export function ChartPage() {
             error={signalsError}
             signals={signalsData}
             mtf={mtfData}
+            dailyCandles={detailsData.dailyCandles}
+            currentPrice={
+              latestTick?.close ??
+              (displayedCandles.length > 0
+                ? displayedCandles[displayedCandles.length - 1].close
+                : null)
+            }
             showSmcOverlay={showSmcOverlay}
             onToggleSmcOverlay={() => setShowSmcOverlay((v) => !v)}
             onRefresh={loadSignals}
@@ -2880,6 +3164,103 @@ export function ChartPage() {
               setSettingsModalOpen(true);
             }}
             onClose={() => setObjectTreeOpen(false)}
+          />
+
+          {/* TradingView Right Dock (Watchlist & Symbol Details / Alerts & Log / Object Tree) */}
+          {rightDockTab && !predictionOpen && !signalsOpen && (
+            <Suspense fallback={null}>
+              <ChartRightDock
+                activeTab={rightDockTab}
+                activeSymbol={activeSymbol}
+                symbolName={activeSymbolName}
+                activeMarket={activeMarket}
+                currentPrice={
+                  latestTick?.close ??
+                  (displayedCandles.length > 0
+                    ? displayedCandles[displayedCandles.length - 1].close
+                    : null)
+                }
+                changePct24h={(() => {
+                  const found = symbols.find(
+                    (s) =>
+                      s.symbol.toUpperCase() === activeSymbol.toUpperCase() &&
+                      s.market === activeMarket
+                  );
+                  const catalogChg =
+                    found?.change_24h_percent !== null &&
+                    found?.change_24h_percent !== undefined
+                      ? Number(found.change_24h_percent)
+                      : NaN;
+                  if (Number.isFinite(catalogChg)) return catalogChg;
+                  const dc = detailsData.dailyCandles;
+                  if (dc.length >= 2) {
+                    const prev = dc[dc.length - 2].close;
+                    const curr = latestTick?.close ?? dc[dc.length - 1].close;
+                    if (prev > 0) return ((curr - prev) / prev) * 100;
+                  }
+                  return null;
+                })()}
+                volume24h={
+                  displayedCandles.length > 0
+                    ? displayedCandles[displayedCandles.length - 1].volume
+                    : null
+                }
+                timezone={appearance.timezone}
+                pinnedSymbols={pinnedSymbols}
+                symbolCatalog={symbols}
+                detailsData={detailsData}
+                alerts={symbolAlerts}
+                drawings={drawings}
+                selectedDrawingId={selectedDrawingId}
+                onClose={() => {
+                  setRightDockTab(null);
+                  writeStored("candlemind_right_dock_tab", null);
+                }}
+                onSelectSymbol={(sym, mkt, exch) => {
+                  void handleModalSelect(sym, mkt, exch);
+                }}
+                onAddSymbolClick={() => setSearchModalMode("primary")}
+                onRemoveSymbol={(sym, mkt, exch) => {
+                  void handleToggleWatchlist(sym, mkt, exch);
+                }}
+                onCreateAlert={handleCreateDockAlert}
+                onDeleteAlert={handleDeleteDockAlert}
+                onCheckAlerts={handleCheckDockAlerts}
+                onSelectDrawing={setSelectedDrawingId}
+                onDeleteDrawing={handleDeleteDrawing}
+              />
+            </Suspense>
+          )}
+
+          {/* Slim TradingView Vertical Right Icon Rail */}
+          <ChartRightRail
+            activeTab={predictionOpen || signalsOpen ? null : rightDockTab}
+            triggeredAlertsCount={
+              symbolAlerts.filter((a) => a.is_triggered).length
+            }
+            aiModeActive={predictionOpen}
+            signalsOpen={signalsOpen}
+            onSelectTab={(tab) => {
+              if (predictionOpen) {
+                setChartMode("manual");
+              }
+              handleToggleRightDockTab(tab);
+            }}
+            onToggleAiMode={() => {
+              setSignalsOpen(false);
+              setChartMode((m) => (m === "ai" ? "manual" : "ai"));
+            }}
+            onOpenSignals={() => {
+              setChartMode("manual");
+              setRightDockTab(null);
+              writeStored("candlemind_right_dock_tab", null);
+              setSignalsOpen((v) => !v);
+            }}
+            onOpenCandleRadar={() => navigate("/candle-radar")}
+            onOpenSettings={() => {
+              setSettingsInitialTab("symbol");
+              setSettingsModalOpen(true);
+            }}
           />
         </div>
 
@@ -2934,6 +3315,10 @@ export function ChartPage() {
         perToolStyles={perToolDrawingStyles}
         appearance={appearance}
         mainHeight={mainHeight}
+        templates={templates}
+        onSaveTemplate={handleSaveTemplate}
+        onApplyTemplate={handleApplyTemplate}
+        onDeleteTemplate={handleDeleteTemplate}
         onChangeIndicatorSettings={handleUpdateIndicatorSettings}
         onChangeDrawingStyle={handleUpdateDefaultDrawingStyle}
         onChangePerToolStyles={handleUpdatePerToolStyles}
@@ -3026,6 +3411,114 @@ export function ChartPage() {
             </div>
 
             <div className="space-y-3 text-xs">
+              <div>
+                <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                  Panels &amp; Dock
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      if (predictionOpen) {
+                        setChartMode("manual");
+                      }
+                      handleToggleRightDockTab("watchlist");
+                    }}
+                    className={`rounded-lg border px-2.5 py-2 font-semibold ${
+                      !predictionOpen && !signalsOpen && rightDockTab === "watchlist"
+                        ? "border-brand bg-brand/15 text-brand-text"
+                        : "border-subtle bg-surface-muted/60 text-ink"
+                    }`}
+                  >
+                    Watchlist
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      if (predictionOpen) {
+                        setChartMode("manual");
+                      }
+                      handleToggleRightDockTab("alerts");
+                    }}
+                    className={`relative rounded-lg border px-2.5 py-2 font-semibold ${
+                      !predictionOpen && !signalsOpen && rightDockTab === "alerts"
+                        ? "border-brand bg-brand/15 text-brand-text"
+                        : "border-subtle bg-surface-muted/60 text-ink"
+                    }`}
+                  >
+                    <span>Alerts</span>
+                    {symbolAlerts.filter((a) => a.is_triggered).length > 0 && (
+                      <span className="ml-1 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white">
+                        {symbolAlerts.filter((a) => a.is_triggered).length > 9
+                          ? "9+"
+                          : symbolAlerts.filter((a) => a.is_triggered).length}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      if (predictionOpen) {
+                        setChartMode("manual");
+                      }
+                      handleToggleRightDockTab("objects");
+                    }}
+                    className={`rounded-lg border px-2.5 py-2 font-semibold ${
+                      !predictionOpen && !signalsOpen && rightDockTab === "objects"
+                        ? "border-brand bg-brand/15 text-brand-text"
+                        : "border-subtle bg-surface-muted/60 text-ink"
+                    }`}
+                  >
+                    Object Tree
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      setSignalsOpen(false);
+                      setChartMode((m) => (m === "ai" ? "manual" : "ai"));
+                    }}
+                    className={`rounded-lg border px-2.5 py-2 font-semibold ${
+                      predictionOpen
+                        ? "border-brand bg-brand/15 text-brand-text"
+                        : "border-subtle bg-surface-muted/60 text-ink"
+                    }`}
+                  >
+                    Vector AI
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      setChartMode("manual");
+                      setRightDockTab(null);
+                      writeStored("candlemind_right_dock_tab", null);
+                      setSignalsOpen((v) => !v);
+                    }}
+                    className={`rounded-lg border px-2.5 py-2 font-semibold ${
+                      signalsOpen
+                        ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-500"
+                        : "border-subtle bg-surface-muted/60 text-ink"
+                    }`}
+                  >
+                    TrendFollower
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      navigate("/candle-radar");
+                    }}
+                    className="rounded-lg border border-subtle bg-surface-muted/60 px-2.5 py-2 font-semibold text-ink"
+                  >
+                    CandleRadar
+                  </button>
+                </div>
+              </div>
+
               <div>
                 <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
                   Chart Style &amp; Toolbar

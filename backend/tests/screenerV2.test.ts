@@ -192,6 +192,6 @@ describe("Screener v2 Accuracy Upgrades", () => {
     expect(markets.has("indices")).toBe(true);
     expect(markets.has("commodities")).toBe(true);
     expect(markets.has("bonds")).toBe(true);
-    expect(cross.find((e) => e.market === "spot")?.exchange).toBe("binance");
+    expect(cross.find((e) => e.market === "spot")?.exchange).toBe("usd_index");
   });
 });

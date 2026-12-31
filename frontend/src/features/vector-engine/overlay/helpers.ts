@@ -5,6 +5,8 @@ export function timeframeHours(tf?: string): number {
   switch (tf) {
     case "1m":
       return 1 / 60;
+    case "3m":
+      return 3 / 60;
     case "5m":
       return 5 / 60;
     case "15m":
@@ -17,12 +19,26 @@ export function timeframeHours(tf?: string): number {
       return 2;
     case "4h":
       return 4;
+    case "6h":
+      return 6;
+    case "8h":
+      return 8;
     case "12h":
       return 12;
     case "1d":
       return 24;
+    case "3d":
+      return 72;
     case "1w":
       return 168;
+    case "1M":
+      return 720;
+    case "3M":
+      return 2160;
+    case "6M":
+      return 4320;
+    case "12M":
+      return 8760;
     default:
       return 1;
   }

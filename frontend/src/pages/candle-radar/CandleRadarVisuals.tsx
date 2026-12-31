@@ -207,15 +207,17 @@ export function MtfSignalStrip({
 
 export function ScreenerLoadingSkeleton({ market }: { market: string }) {
   return (
-    <div className="space-y-4">
+    <div className="flex flex-1 flex-col gap-4">
       {/* Live Scanning Progress Header */}
       <div className="rounded-xl border border-subtle bg-surface p-3.5">
-        <div className="mb-2 flex items-center justify-between text-xs">
-          <span className="inline-flex items-center gap-2 font-medium text-ink">
-            <span className="h-2 w-2 animate-pulse rounded-full bg-brand" />
-            Evaluating live {market} market structure, liquidity &amp; macro regime...
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="inline-flex min-w-0 items-center gap-2 font-medium text-ink">
+            <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-brand" />
+            <span className="truncate sm:whitespace-normal">
+              Evaluating live {market} market structure, liquidity &amp; macro regime...
+            </span>
           </span>
-          <span className="font-mono text-[10px] uppercase tracking-wider text-ink-muted">
+          <span className="shrink-0 font-mono text-[10px] uppercase tracking-wider text-ink-muted">
             Scanning
           </span>
         </div>
@@ -227,13 +229,15 @@ export function ScreenerLoadingSkeleton({ market }: { market: string }) {
         {Array.from({ length: 5 }).map((_, i) => (
           <div
             key={i}
-            className="flex items-center justify-between rounded-xl border border-subtle bg-surface px-4 py-3"
+            className={`flex min-w-0 items-center justify-between gap-2 rounded-xl border border-subtle bg-surface px-3 py-2.5 sm:px-4 sm:py-3 ${
+              i === 4 ? "col-span-2 sm:col-span-1" : ""
+            }`}
           >
             <div className="space-y-2">
               <div className="screener-shimmer h-2.5 w-16 rounded" />
               <div className="screener-shimmer h-4 w-14 rounded" />
             </div>
-            <div className="screener-shimmer h-6 w-10 rounded-full" />
+            <div className="screener-shimmer h-6 w-10 shrink-0 rounded-full" />
           </div>
         ))}
       </div>
@@ -241,18 +245,18 @@ export function ScreenerLoadingSkeleton({ market }: { market: string }) {
       {/* #1 Featured Hero Skeleton */}
       <div className="overflow-hidden rounded-xl border border-amber-500/30 bg-surface">
         <div className="border-b border-subtle/60 bg-amber-500/5 px-4 py-2">
-          <div className="screener-shimmer h-3 w-56 rounded" />
+          <div className="screener-shimmer h-3 w-56 max-w-full rounded" />
         </div>
-        <div className="grid grid-cols-1 gap-4 p-4 lg:grid-cols-[1.2fr_90px_1.1fr_1fr_1.4fr_130px] lg:items-center">
+        <div className="grid grid-cols-1 gap-3.5 p-4 md:grid-cols-2 xl:grid-cols-[minmax(175px,1.2fr)_88px_minmax(155px,1.05fr)_minmax(145px,1fr)_minmax(210px,1.4fr)_148px] xl:items-center">
           <div className="flex items-center gap-3">
-            <div className="screener-shimmer h-10 w-10 rounded-full" />
+            <div className="screener-shimmer h-10 w-10 shrink-0 rounded-full" />
             <div className="space-y-1.5">
               <div className="screener-shimmer h-4 w-24 rounded" />
               <div className="screener-shimmer h-3 w-32 rounded" />
             </div>
           </div>
           <div className="screener-shimmer h-8 w-16 rounded" />
-          <div className="screener-shimmer h-7 w-36 rounded" />
+          <div className="screener-shimmer h-7 w-36 max-w-full rounded" />
           <div className="space-y-1.5">
             <div className="screener-shimmer h-3 w-24 rounded" />
             <div className="screener-shimmer h-3 w-28 rounded" />
@@ -262,31 +266,55 @@ export function ScreenerLoadingSkeleton({ market }: { market: string }) {
             <div className="screener-shimmer h-8 rounded" />
             <div className="screener-shimmer h-8 rounded" />
           </div>
-          <div className="screener-shimmer h-9 w-full rounded-lg" />
+          <div className="screener-shimmer h-9 w-full rounded-lg md:col-span-2 xl:col-span-1" />
         </div>
       </div>
 
       {/* Horizontal Candidate Row Skeletons */}
       <div className="space-y-2.5">
-        {Array.from({ length: 3 }).map((_, i) => (
+        {Array.from({ length: 5 }).map((_, i) => (
           <div
             key={i}
-            className="grid grid-cols-1 gap-3 rounded-xl border border-subtle bg-surface px-4 py-3.5 lg:grid-cols-[1.2fr_90px_1.1fr_1fr_1.4fr_130px] lg:items-center"
+            className="grid grid-cols-1 gap-3.5 rounded-xl border border-subtle bg-surface px-4 py-3.5 md:grid-cols-2 xl:grid-cols-[minmax(175px,1.2fr)_88px_minmax(155px,1.05fr)_minmax(145px,1fr)_minmax(210px,1.4fr)_148px] xl:items-center"
           >
             <div className="flex items-center gap-3">
-              <div className="screener-shimmer h-8 w-8 rounded-full" />
+              <div className="screener-shimmer h-8 w-8 shrink-0 rounded-full" />
               <div className="space-y-1.5">
                 <div className="screener-shimmer h-3.5 w-20 rounded" />
                 <div className="screener-shimmer h-2.5 w-32 rounded" />
               </div>
             </div>
             <div className="screener-shimmer h-6 w-14 rounded" />
-            <div className="screener-shimmer h-6 w-32 rounded" />
+            <div className="screener-shimmer h-6 w-32 max-w-full rounded" />
             <div className="screener-shimmer h-6 w-28 rounded" />
             <div className="screener-shimmer h-7 w-full rounded" />
-            <div className="screener-shimmer h-8 w-full rounded-lg" />
+            <div className="screener-shimmer h-8 w-full rounded-lg md:col-span-2 xl:col-span-1" />
           </div>
         ))}
+      </div>
+
+      {/* Compact Watchlist Section Skeleton */}
+      <div className="space-y-2">
+        <div className="screener-shimmer h-3.5 w-48 rounded" />
+        <div className="space-y-2">
+          {Array.from({ length: 2 }).map((_, i) => (
+            <div
+              key={i}
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-subtle bg-surface px-4 py-3"
+            >
+              <div className="flex items-center gap-3">
+                <div className="screener-shimmer h-6 w-6 shrink-0 rounded-full" />
+                <div className="screener-shimmer h-3 w-28 rounded" />
+                <div className="screener-shimmer h-3 w-20 rounded" />
+              </div>
+              <div className="screener-shimmer h-3 w-48 max-w-full rounded" />
+              <div className="flex gap-2">
+                <div className="screener-shimmer h-7 w-16 rounded-lg" />
+                <div className="screener-shimmer h-7 w-24 rounded-lg" />
+              </div>
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );

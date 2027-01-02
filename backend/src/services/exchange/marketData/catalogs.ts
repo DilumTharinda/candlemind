@@ -130,6 +130,24 @@ const TRADFI_CATALOG: CatalogEntry[] = [
 
 export const FULL_MARKET_CATALOG: CatalogEntry[] = [
   ...CRYPTO_CATALOG,
+  {
+    symbol: "USDT/USD",
+    market: "spot",
+    exchange: "Crypto USD Index",
+    exchangeId: "usd_index",
+    base: "USDT",
+    quote: "USD",
+    name: "Tether / US Dollar",
+  },
+  {
+    symbol: "USDC/USD",
+    market: "spot",
+    exchange: "Crypto USD Index",
+    exchangeId: "usd_index",
+    base: "USDC",
+    quote: "USD",
+    name: "USD Coin / US Dollar",
+  },
   ...TRADFI_CATALOG,
 ];
 

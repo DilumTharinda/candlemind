@@ -12,6 +12,7 @@ import {
   type IChartApi,
   type IPriceLine,
   type ISeriesApi,
+  type Logical,
   type LogicalRange,
   type SeriesType,
   type UTCTimestamp,
@@ -192,8 +193,13 @@ interface TradingChartProps {
   onChangeAppearance?: (next: ChartAppearance) => void;
   onOpenSettingsTab?: (tab: SettingsSection) => void;
   onContextMenuPrice?: (info: { x: number; y: number; price: number | null }) => void;
-  onRegisterScreenshot?: (fn: (() => string | null) | null) => void;
+  onRegisterScreenshot?: (
+    fn: (() => Promise<string | null> | string | null) | null
+  ) => void;
   onVisibleRangeChange?: (range: { from: number; to: number } | null) => void;
+  replayMode?: "off" | "selecting" | "active";
+  onSelectReplayBar?: (barIndex: number) => void;
+  onCancelReplaySelect?: () => void;
 }
 
 
@@ -251,6 +257,9 @@ export const TradingChart = memo(function TradingChart({
   onContextMenuPrice,
   onRegisterScreenshot,
   onVisibleRangeChange,
+  replayMode = "off",
+  onSelectReplayBar,
+  onCancelReplaySelect,
 }: TradingChartProps) {
   const { theme } = useTheme();
   const isDark = theme === "dark";
@@ -287,6 +296,42 @@ export const TradingChart = memo(function TradingChart({
   loadMoreRef.current = onLoadMoreHistory;
   const visibleRangeCbRef = useRef(onVisibleRangeChange);
   visibleRangeCbRef.current = onVisibleRangeChange;
+  const replayModeRef = useRef(replayMode);
+  replayModeRef.current = replayMode;
+  const prevReplayModeRef = useRef(replayMode);
+  const pendingReplayRangeRef = useRef<{ from: number; to: number } | null>(null);
+  const replayRangeRafRef = useRef<number>(0);
+  const mainSeriesSigRef = useRef<string>("");
+  const prevMarginRightRef = useRef<number | null>(null);
+  const lastAppliedJumpRef = useRef<number | null>(null);
+  const [replayHoverX, setReplayHoverX] = useState<number | null>(null);
+  const [replayHoverIdx, setReplayHoverIdx] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (replayMode !== "selecting") {
+      setReplayHoverX(null);
+      setReplayHoverIdx(null);
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        onCancelReplaySelect?.();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [replayMode, onCancelReplaySelect]);
+
+  useEffect(() => {
+    if (replayMode !== "off") {
+      prevReplayModeRef.current = replayMode;
+    }
+    mainChartRef.current?.applyOptions({
+      timeScale: {
+        shiftVisibleRangeOnNewBar: replayMode === "off",
+      },
+    });
+  }, [replayMode]);
 
   // Live Countdown to Bar Close
   useEffect(() => {
@@ -433,11 +478,80 @@ export const TradingChart = memo(function TradingChart({
     };
     chart.subscribeCrosshairMove(onCrosshairMove);
 
-    onRegisterScreenshot?.(() => {
+    onRegisterScreenshot?.(async () => {
       try {
-        return chart.takeScreenshot().toDataURL("image/png");
+        const baseCanvas = chart.takeScreenshot();
+        const outCanvas = document.createElement("canvas");
+        outCanvas.width = baseCanvas.width;
+        outCanvas.height = baseCanvas.height;
+        const ctx = outCanvas.getContext("2d");
+        if (!ctx) return baseCanvas.toDataURL("image/png");
+        ctx.drawImage(baseCanvas, 0, 0);
+
+        const wrapper = container.parentElement;
+        if (!wrapper) return outCanvas.toDataURL("image/png");
+
+        const baseRect = container.getBoundingClientRect();
+        const scaleX = baseCanvas.width / Math.max(1, baseRect.width);
+        const scaleY = baseCanvas.height / Math.max(1, baseRect.height);
+
+        const serializer = new XMLSerializer();
+        const svgs = Array.from(wrapper.querySelectorAll("svg"));
+
+        for (const svg of svgs) {
+          // Skip icon/toolbar SVGs and buttons
+          if (svg.closest("button")) continue;
+          const rect = svg.getBoundingClientRect();
+          if (rect.width < 80 || rect.height < 80) continue;
+
+          try {
+            const clone = svg.cloneNode(true) as SVGSVGElement;
+            clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+            clone.setAttribute("width", String(rect.width));
+            clone.setAttribute("height", String(rect.height));
+
+            const computed = window.getComputedStyle(svg);
+            if (computed.fontFamily) {
+              clone.style.fontFamily = computed.fontFamily;
+            }
+            if (computed.color) {
+              clone.style.color = computed.color;
+            }
+
+            const svgMarkup = serializer.serializeToString(clone);
+            const blob = new Blob([svgMarkup], {
+              type: "image/svg+xml;charset=utf-8",
+            });
+            const url = URL.createObjectURL(blob);
+            try {
+              const img = await new Promise<HTMLImageElement>(
+                (resolve, reject) => {
+                  const el = new Image();
+                  el.onload = () => resolve(el);
+                  el.onerror = (err) => reject(err);
+                  el.src = url;
+                }
+              );
+              const dx = (rect.left - baseRect.left) * scaleX;
+              const dy = (rect.top - baseRect.top) * scaleY;
+              const dw = rect.width * scaleX;
+              const dh = rect.height * scaleY;
+              ctx.drawImage(img, dx, dy, dw, dh);
+            } finally {
+              URL.revokeObjectURL(url);
+            }
+          } catch {
+            // Skip any individual overlay that fails to serialize/render
+          }
+        }
+
+        return outCanvas.toDataURL("image/png");
       } catch {
-        return null;
+        try {
+          return chart.takeScreenshot().toDataURL("image/png");
+        } catch {
+          return null;
+        }
       }
     });
 
@@ -507,6 +621,10 @@ export const TradingChart = memo(function TradingChart({
       if (overlayRafId) cancelAnimationFrame(overlayRafId);
       if (settleRafId) cancelAnimationFrame(settleRafId);
       if (overlayRafRef.current) cancelAnimationFrame(overlayRafRef.current);
+      if (replayRangeRafRef.current) {
+        cancelAnimationFrame(replayRangeRafRef.current);
+        replayRangeRafRef.current = 0;
+      }
       onRegisterScreenshot?.(null);
       container.removeEventListener("wheel", onCtrlWheelZoom);
       container.removeEventListener("pointerdown", onPointerDownSync);
@@ -521,6 +639,7 @@ export const TradingChart = memo(function TradingChart({
       chart.remove();
       mainChartRef.current = null;
       mainSeriesRef.current = null;
+      mainSeriesSigRef.current = "";
       volumeSeriesRef.current = null;
       overlaySeriesRef.current = [];
       priceLinesRef.current = [];
@@ -590,6 +709,12 @@ export const TradingChart = memo(function TradingChart({
     const chStyle = toLwLineStyle(appearance.crosshairStyle);
     const chColor = appearance.crosshairColor || undefined;
     const scaleBorder = appearance.scaleLinesColor || chartColors.border;
+    const nextRightOffset = Math.max(
+      0,
+      Math.min(50, appearance.marginRight ?? 6)
+    );
+    const marginRightChanged = prevMarginRightRef.current !== nextRightOffset;
+    prevMarginRightRef.current = nextRightOffset;
 
     mainChartRef.current?.applyOptions({
       layout: {
@@ -655,7 +780,9 @@ export const TradingChart = memo(function TradingChart({
       },
       timeScale: {
         borderColor: scaleBorder,
-        rightOffset: Math.max(0, Math.min(50, appearance.marginRight ?? 6)),
+        ...(marginRightChanged && replayModeRef.current === "off"
+          ? { rightOffset: nextRightOffset }
+          : {}),
         tickMarkFormatter: (
           time: Parameters<typeof formatLocalTickMark>[0],
           tickMarkType: Parameters<typeof formatLocalTickMark>[1],
@@ -690,9 +817,20 @@ export const TradingChart = memo(function TradingChart({
 
   // Jump to Date (Go to Date modal)
   useEffect(() => {
-    if (!jumpToTime || !mainChartRef.current || candles.length === 0) return;
+    if (!jumpToTime) {
+      lastAppliedJumpRef.current = null;
+      return;
+    }
+    if (
+      lastAppliedJumpRef.current === jumpToTime ||
+      !mainChartRef.current ||
+      candles.length === 0
+    ) {
+      return;
+    }
     const idx = candles.findIndex((c) => c.time >= jumpToTime);
     if (idx >= 0) {
+      lastAppliedJumpRef.current = jumpToTime;
       const from = Math.max(0, idx - 40);
       const to = Math.min(candles.length - 1, idx + 40);
       try {
@@ -739,23 +877,6 @@ export const TradingChart = memo(function TradingChart({
       } catch {
         // ignore
       }
-    }
-
-    if (mainSeriesRef.current) {
-      for (const line of priceLinesRef.current) {
-        try {
-          mainSeriesRef.current.removePriceLine(line);
-        } catch {
-          // ignore
-        }
-      }
-      priceLinesRef.current = [];
-      try {
-        chart.removeSeries(mainSeriesRef.current);
-      } catch {
-        // ignore
-      }
-      mainSeriesRef.current = null;
     }
 
     for (const s of overlaySeriesRef.current) {
@@ -823,8 +944,61 @@ export const TradingChart = memo(function TradingChart({
     const wickUp = appearance.wickUpColor || appearance.upColor;
     const wickDown = appearance.wickDownColor || appearance.downColor;
 
+    const seriesSig = [
+      chartType,
+      priceScaleId,
+      appearance.upColor,
+      appearance.downColor,
+      appearance.showBody ? "1" : "0",
+      appearance.showBorders ? "1" : "0",
+      borderUp,
+      borderDown,
+      appearance.showWick ? "1" : "0",
+      wickUp,
+      wickDown,
+      appearance.precision,
+      appearance.symbolLineMode,
+      symPriceLineColor ?? "",
+      appearance.symbolLineStyle,
+    ].join("|");
+
+    const canReuseMainSeries =
+      Boolean(mainSeriesRef.current) &&
+      isSameScope &&
+      mainSeriesSigRef.current === seriesSig &&
+      chartType !== "baseline" &&
+      displayCandles.length > 0;
+
     let mainSeries: ISeriesApi<SeriesType>;
-    if (chartType === "bars" || chartType === "high_low") {
+    if (canReuseMainSeries) {
+      mainSeries = mainSeriesRef.current!;
+      for (const line of priceLinesRef.current) {
+        try {
+          mainSeries.removePriceLine(line);
+        } catch {
+          // ignore
+        }
+      }
+      priceLinesRef.current = [];
+    } else {
+      if (mainSeriesRef.current) {
+        for (const line of priceLinesRef.current) {
+          try {
+            mainSeriesRef.current.removePriceLine(line);
+          } catch {
+            // ignore
+          }
+        }
+        priceLinesRef.current = [];
+        try {
+          chart.removeSeries(mainSeriesRef.current);
+        } catch {
+          // ignore
+        }
+        mainSeriesRef.current = null;
+      }
+
+      if (chartType === "bars" || chartType === "high_low") {
       mainSeries = chart.addSeries(BarSeries, {
         priceScaleId,
         priceFormat: dynamicPriceFormat,
@@ -913,6 +1087,8 @@ export const TradingChart = memo(function TradingChart({
         wickDownColor: wickDown,
         ...baseSeriesLineOpts,
       });
+    }
+    mainSeriesSigRef.current = seriesSig;
     }
 
     mainSeriesRef.current = mainSeries;
@@ -1274,9 +1450,55 @@ export const TradingChart = memo(function TradingChart({
     }
 
     if (isSameScope && displayCandles.length > 0) {
-      // Preserve current zoom scale & visible time period when switching chart types/overlays
+      // Preserve current zoom scale & visible time period when switching chart types/overlays or using Replay
       try {
-        if (savedLogicalRange && displayCandles.length === prevCount) {
+        const isReplayTransition =
+          replayModeRef.current !== "off" || prevReplayModeRef.current !== "off";
+        const replayTargetRange = isReplayTransition
+          ? (pendingReplayRangeRef.current ?? savedLogicalRange)
+          : null;
+        pendingReplayRangeRef.current = null;
+
+        if (replayTargetRange) {
+          const savedSpan = Math.max(8, replayTargetRange.to - replayTargetRange.from);
+          const lastIdx = displayCandles.length - 1;
+          const isAdvancing = displayCandles.length > prevCount;
+          let finalRange: { from: number; to: number };
+          if (
+            replayModeRef.current === "selecting" ||
+            replayModeRef.current === "off"
+          ) {
+            // Clicking "Select bar" or exiting Replay restores full history: stay at exact current position & zoom
+            finalRange = { from: replayTargetRange.from, to: replayTargetRange.to };
+          } else if (lastIdx < replayTargetRange.from || lastIdx > replayTargetRange.to + 5) {
+            // Jumped outside the visible window (First Bar / Jump to Date / Random Bar): center cut bar with exact zoom span
+            const nextTo = lastIdx + savedSpan * 0.5;
+            finalRange = { from: nextTo - savedSpan, to: nextTo };
+          } else if (isAdvancing && lastIdx > replayTargetRange.to - 2) {
+            // Continuous playback/stepping reached the right edge: pan gently so the new bar stays visible
+            const shift = lastIdx + 4 - replayTargetRange.to;
+            finalRange = {
+              from: replayTargetRange.from + shift,
+              to: replayTargetRange.to + shift,
+            };
+          } else {
+            // Cut bar / playing bar is within the user's chosen viewport: keep exact horizontal position and zoom
+            finalRange = { from: replayTargetRange.from, to: replayTargetRange.to };
+          }
+          if (replayRangeRafRef.current) {
+            cancelAnimationFrame(replayRangeRafRef.current);
+            replayRangeRafRef.current = 0;
+          }
+          chart.timeScale().setVisibleLogicalRange(finalRange);
+          replayRangeRafRef.current = requestAnimationFrame(() => {
+            replayRangeRafRef.current = 0;
+            try {
+              chart.timeScale().setVisibleLogicalRange(finalRange);
+            } catch {
+              // ignore if chart unmounted
+            }
+          });
+        } else if (savedLogicalRange && displayCandles.length === prevCount) {
           chart.timeScale().setVisibleLogicalRange(savedLogicalRange);
         } else if (savedTimeRange) {
           let fromIdx = displayCandles.findIndex(
@@ -1322,6 +1544,7 @@ export const TradingChart = memo(function TradingChart({
         chart.timeScale().fitContent();
       }
     }
+    prevReplayModeRef.current = replayModeRef.current;
     setRenderTick((n) => n + 1);
   }, [
     symbol,
@@ -1648,6 +1871,7 @@ export const TradingChart = memo(function TradingChart({
     if (
       chart &&
       candles.length > 0 &&
+      replayModeRef.current === "off" &&
       lastZoomedPredIdRef.current !== zoomKey
     ) {
       lastZoomedPredIdRef.current = zoomKey;
@@ -3019,6 +3243,110 @@ export const TradingChart = memo(function TradingChart({
             onDeleteDrawing={onDeleteDrawing}
             onToolComplete={onToolComplete}
           />
+
+          {/* Centered TradingView-style Replay Watermark */}
+          {replayMode === "active" && (
+            <div className="pointer-events-none absolute inset-0 z-[3] flex select-none items-center justify-center gap-3 overflow-hidden">
+              <svg
+                className="h-10 w-10 text-ink/[0.08] sm:h-12 sm:w-12 dark:text-white/[0.08]"
+                viewBox="0 0 24 24"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <polygon points="11 19 2 12 11 5 11 19" />
+                <polygon points="22 19 13 12 22 5 22 19" />
+              </svg>
+              <span className="text-4xl font-bold tracking-tight text-ink/[0.08] sm:text-5xl dark:text-white/[0.08]">
+                Replay
+              </span>
+            </div>
+          )}
+
+          {/* Interactive Replay Bar Cut-Point Selector (Blue vertical line + scissors + dimmed future mask) */}
+          {replayMode === "selecting" && (
+            <div
+              className="absolute inset-0 z-[25] cursor-crosshair select-none"
+              onMouseMove={(e) => {
+                const chart = mainChartRef.current;
+                if (!chart || candles.length === 0) return;
+                const rect = e.currentTarget.getBoundingClientRect();
+                const x = e.clientX - rect.left;
+                const logical = chart.timeScale().coordinateToLogical(x);
+                const rawIdx =
+                  logical !== null && Number.isFinite(logical)
+                    ? Math.round(logical)
+                    : Math.floor((x / Math.max(1, rect.width)) * candles.length);
+                const minIdx = Math.min(10, Math.max(0, candles.length - 1));
+                const idx = Math.max(minIdx, Math.min(candles.length - 1, rawIdx));
+                const snapped = chart
+                  .timeScale()
+                  .logicalToCoordinate(idx as Logical);
+                setReplayHoverIdx(idx);
+                setReplayHoverX(
+                  snapped !== null && Number.isFinite(snapped) ? snapped : x
+                );
+              }}
+              onMouseLeave={() => {
+                setReplayHoverX(null);
+                setReplayHoverIdx(null);
+              }}
+              onClick={() => {
+                if (replayHoverIdx === null) return;
+                const lr = mainChartRef.current?.timeScale().getVisibleLogicalRange();
+                if (lr && Number.isFinite(lr.from) && Number.isFinite(lr.to)) {
+                  pendingReplayRangeRef.current = { from: lr.from, to: lr.to };
+                }
+                const minBarCount = Math.min(10, candles.length);
+                onSelectReplayBar?.(Math.max(minBarCount, replayHoverIdx + 1));
+              }}
+            >
+              {replayHoverX !== null && (
+                <>
+                  {/* Dimmed future bars to the right of the cut line */}
+                  <div
+                    style={{ left: replayHoverX }}
+                    className="pointer-events-none absolute inset-y-0 right-0 bg-[#0b101d]/55"
+                  />
+                  {/* Crisp blue vertical cut line */}
+                  <div
+                    style={{ left: replayHoverX }}
+                    className="pointer-events-none absolute inset-y-0 w-[2px] -translate-x-1/2 bg-[#2962ff]"
+                  />
+                  {/* Scissors badge centered on the cut line */}
+                  <div
+                    style={{ left: replayHoverX, top: "42%" }}
+                    className="pointer-events-none absolute flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-[#2962ff]/60 bg-surface text-[#2962ff] shadow-lg dark:bg-[#0f1623] dark:text-[#60a5fa]"
+                  >
+                    <svg
+                      className="h-3.5 w-3.5"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <circle cx="6" cy="6" r="3" />
+                      <circle cx="6" cy="18" r="3" />
+                      <line x1="20" y1="4" x2="8.12" y2="15.88" />
+                      <line x1="14.47" y1="14.48" x2="20" y2="20" />
+                      <line x1="8.12" y1="8.12" x2="12" y2="12" />
+                    </svg>
+                  </div>
+                </>
+              )}
+
+              {/* Top floating hint pill (keeps bottom clear for floating Replay overlay) */}
+              <div className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-lg border border-subtle bg-surface/95 px-3 py-1.5 text-[11px] font-medium text-ink shadow-xl backdrop-blur">
+                Click any bar to start Replay · Press{" "}
+                <kbd className="rounded border border-subtle bg-surface-muted px-1 py-px font-mono text-[10px]">
+                  Esc
+                </kbd>{" "}
+                to cancel
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Bottom-Right Price Scale Gear Menu + Live Timezone Clock */}

@@ -528,7 +528,7 @@ export function LiquidationHeatmapCanvas({
       from: number,
       to: number
     ): { start: number; end: number } => {
-      let start = Math.max(0, Math.floor(from) - 120);
+      let start = Math.max(0, Math.floor(from) - 80);
       let end = Math.min(len, Math.ceil(to) + 80);
       const minWin = Math.min(len, 320);
       if (end - start < minWin) {
@@ -539,12 +539,6 @@ export function LiquidationHeatmapCanvas({
         if (end - start < minWin) {
           start = Math.max(0, end - minWin);
         }
-      }
-      if (end - start > 1200) {
-        const center = (from + to) / 2;
-        start = Math.max(0, Math.floor(center - 600));
-        end = Math.min(len, start + 1200);
-        start = Math.max(0, end - 1200);
       }
       return { start, end };
     };
@@ -676,14 +670,12 @@ export function LiquidationHeatmapCanvas({
       const total = matrix.candles.length;
       let startCol: number;
       let endCol: number;
+      const minVis = Math.min(MIN_VISIBLE_BARS, Math.max(1, total));
       if (range && Number.isFinite(range.from) && Number.isFinite(range.to)) {
         const rFrom = range.from - resolvedSlice.start;
         const rTo = range.to - resolvedSlice.start;
-        const rawSpan = Math.max(MIN_VISIBLE_BARS, rTo - rFrom);
-        const minStart = -Math.max(10, rawSpan * 0.25);
-        const maxEnd = total + Math.max(20, rawSpan * 0.45);
-        startCol = Math.max(minStart, Math.min(maxEnd - MIN_VISIBLE_BARS, rFrom));
-        endCol = Math.max(startCol + MIN_VISIBLE_BARS, Math.min(maxEnd, rTo));
+        startCol = Math.max(0, Math.min(total - minVis, rFrom));
+        endCol = Math.max(startCol + minVis, Math.min(total, rTo));
       } else {
         const defaultSpan = Math.min(total, 110);
         startCol = Math.max(0, total - defaultSpan);
@@ -713,38 +705,22 @@ export function LiquidationHeatmapCanvas({
     setHover(null);
   }, [defaultView]);
 
-  const activeView = view ?? defaultView;
-
-  const isZoomedOrPanned = useMemo(() => {
-    if (!activeView || !defaultView) return false;
-    return (
-      Math.abs(activeView.startCol - defaultView.startCol) > 0.5 ||
-      Math.abs(activeView.endCol - defaultView.endCol) > 0.5 ||
-      Math.abs(activeView.minPrice - defaultView.minPrice) >
-        (defaultView.maxPrice - defaultView.minPrice) * 0.01 ||
-      Math.abs(activeView.maxPrice - defaultView.maxPrice) >
-        (defaultView.maxPrice - defaultView.minPrice) * 0.01
-    );
-  }, [activeView, defaultView]);
-
   const clampViewport = useCallback(
     (next: HeatmapViewport): HeatmapViewport => {
       if (!matrix) return next;
       const total = matrix.candles.length;
-      const requestedSpan = Math.max(MIN_VISIBLE_BARS, next.endCol - next.startCol);
-      const maxSpanCols = Math.max(total * 1.45, MIN_VISIBLE_BARS);
-      const span = Math.min(maxSpanCols, requestedSpan);
-      const minStart = -Math.max(10, span * 0.25);
-      const maxEnd = total + Math.max(20, span * 0.45);
+      const minVis = Math.min(MIN_VISIBLE_BARS, Math.max(1, total));
+      const requestedSpan = Math.max(minVis, next.endCol - next.startCol);
+      const span = Math.min(Math.max(total, minVis), requestedSpan);
       let startCol = next.startCol;
       let endCol = startCol + span;
-      if (startCol < minStart) {
-        startCol = minStart;
-        endCol = startCol + span;
+      if (startCol < 0) {
+        startCol = 0;
+        endCol = Math.min(total, span);
       }
-      if (endCol > maxEnd) {
-        endCol = maxEnd;
-        startCol = Math.max(minStart, maxEnd - span);
+      if (endCol > total) {
+        endCol = total;
+        startCol = Math.max(0, total - span);
       }
 
       const lastClose = matrix.candles[matrix.candles.length - 1]?.close ?? 1;
@@ -765,6 +741,23 @@ export function LiquidationHeatmapCanvas({
     },
     [matrix]
   );
+
+  const activeView = useMemo<HeatmapViewport | null>(() => {
+    if (!isIndependent) return defaultView;
+    return view ? clampViewport(view) : defaultView;
+  }, [isIndependent, view, clampViewport, defaultView]);
+
+  const isZoomedOrPanned = useMemo(() => {
+    if (!activeView || !defaultView) return false;
+    return (
+      Math.abs(activeView.startCol - defaultView.startCol) > 0.5 ||
+      Math.abs(activeView.endCol - defaultView.endCol) > 0.5 ||
+      Math.abs(activeView.minPrice - defaultView.minPrice) >
+        (defaultView.maxPrice - defaultView.minPrice) * 0.01 ||
+      Math.abs(activeView.maxPrice - defaultView.maxPrice) >
+        (defaultView.maxPrice - defaultView.minPrice) * 0.01
+    );
+  }, [activeView, defaultView]);
 
   const zoomBy = useCallback(
     (

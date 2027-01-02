@@ -244,7 +244,7 @@ export function SymbolSearchModal({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, onClose]);
 
-  // Debounced live server search across multi-exchange crypto (Binance, KuCoin, Gate.io, MEXC, Kraken) + global Yahoo Finance
+  // Debounced live server search across TradingView (auto-updated), multi-exchange crypto & global Yahoo Finance
   useEffect(() => {
     const trimmed = query.trim();
     const shouldFetchExchangeCatalog =
@@ -252,7 +252,7 @@ export function SymbolSearchModal({
     if (
       !open ||
       category === "favorites" ||
-      (trimmed.length < 2 && !shouldFetchExchangeCatalog)
+      (trimmed.length < 1 && !shouldFetchExchangeCatalog)
     ) {
       setRemoteResults([]);
       setSearchingRemote(false);
@@ -265,7 +265,7 @@ export function SymbolSearchModal({
       () => {
         fetchMarketSymbols(
           category === "all" ? "all" : category,
-          trimmed.length >= 2 ? trimmed : undefined,
+          trimmed.length >= 1 ? trimmed : undefined,
           shouldFetchExchangeCatalog ? exchangeFilter : undefined
         )
           .then((res) => {
@@ -280,7 +280,7 @@ export function SymbolSearchModal({
             if (!cancelled) setSearchingRemote(false);
           });
       },
-      trimmed.length >= 2 ? 200 : 50
+      trimmed.length >= 1 ? 200 : 50
     );
 
     return () => {
@@ -427,7 +427,6 @@ export function SymbolSearchModal({
         compactSym.includes(compactQ) ||
         item.name.toLowerCase().includes(q) ||
         item.base.toLowerCase().includes(q) ||
-        item.quote.toLowerCase().includes(q) ||
         item.exchange.toLowerCase().includes(q) ||
         item.market.toLowerCase().includes(q)
       ) {
@@ -483,7 +482,24 @@ export function SymbolSearchModal({
         merged.set(key, item);
       }
     }
-    return Array.from(merged.values());
+    const results = Array.from(merged.values());
+    if (q) {
+      const compactQ = q.replace(/[\s/-]/g, "");
+      results.sort((a, b) => {
+        const aCompact = a.symbol.toLowerCase().replace(/[\s/-]/g, "");
+        const bCompact = b.symbol.toLowerCase().replace(/[\s/-]/g, "");
+        const aExactSym = aCompact === compactQ ? 1 : 0;
+        const bExactSym = bCompact === compactQ ? 1 : 0;
+        if (aExactSym !== bExactSym) return bExactSym - aExactSym;
+
+        const aExactBase = a.base.toLowerCase() === compactQ ? 1 : 0;
+        const bExactBase = b.base.toLowerCase() === compactQ ? 1 : 0;
+        if (aExactBase !== bExactBase) return bExactBase - aExactBase;
+
+        return 0;
+      });
+    }
+    return results;
   }, [
     symbols,
     remoteResults,
@@ -625,9 +641,9 @@ export function SymbolSearchModal({
           {searchingRemote && filtered.length === 0 && (
             <div className="flex items-center justify-center gap-2 px-4 py-6 text-xs text-ink-muted">
               <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-brand/30 border-t-brand" />
-              {trimmedQuery.length >= 2 ? (
+              {trimmedQuery.length >= 1 ? (
                 <>
-                  Searching multi-exchange crypto &amp; global markets for &ldquo;
+                  Searching TradingView, crypto exchanges &amp; global markets for &ldquo;
                   {trimmedQuery}&rdquo;...
                 </>
               ) : (

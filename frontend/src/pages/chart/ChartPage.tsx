@@ -62,6 +62,14 @@ import {
   useSymbolDetailsData,
   type RightDockTab,
 } from "../../features/chart-dock";
+import {
+  ReplayControlBar,
+  type ReplaySpeed,
+  type ReplayStepMode,
+  computeNextReplayIndex,
+  getReplayIntervalMs,
+  readStoredReplaySpeed,
+} from "../../features/replay";
 const SymbolSearchModal = lazy(() =>
   import("../../components/Chart/SymbolSearchModal").then((m) => ({
     default: m.SymbolSearchModal,
@@ -353,11 +361,18 @@ export function ChartPage() {
   const [compareData, setCompareData] = useState<CompareSeriesData | null>(null);
   const [magnetMode, setMagnetMode] = useState(false);
 
-  // Bar Replay
+  // Replay (TradingView-style: idle -> selecting -> active)
   const [replayActive, setReplayActive] = useState(false);
+  const [replaySelecting, setReplaySelecting] = useState(false);
   const [replayIndex, setReplayIndex] = useState(100);
   const [replayPlaying, setReplayPlaying] = useState(false);
-  const [replaySpeed, setReplaySpeed] = useState<1 | 2 | 5>(1);
+  const [replaySpeed, setReplaySpeed] = useState<ReplaySpeed>(
+    readStoredReplaySpeed
+  );
+  const [replayStepMode, setReplayStepMode] = useState<ReplayStepMode>({
+    kind: "bars",
+    count: 1,
+  });
 
   // Primary market data + deep history scroll-back tracking
   const [candles, setCandles] = useState<OhlcvCandle[]>([]);
@@ -488,7 +503,9 @@ export function ChartPage() {
 
   const chartWorkspaceRef = useRef<HTMLDivElement | null>(null);
   const workspaceRowRef = useRef<HTMLDivElement | null>(null);
-  const screenshotFnRef = useRef<(() => string | null) | null>(null);
+  const screenshotFnRef = useRef<
+    (() => Promise<string | null> | string | null) | null
+  >(null);
 
   const handleMainHeightChange = useCallback((h: number) => {
     setMainHeight(h);
@@ -1014,7 +1031,7 @@ export function ChartPage() {
       cancelAnimationFrame(rafId);
       window.removeEventListener("resize", onResize);
     };
-  }, [computeAutoFitHeights, isFullscreen, chartMode, activeOscillators.length, replayActive]);
+  }, [computeAutoFitHeights, isFullscreen, chartMode, activeOscillators.length]);
 
   // Load user's saved AI predictions when prediction drawer opens (and auto-select ?predictionId=...)
   useEffect(() => {
@@ -1413,26 +1430,59 @@ export function ChartPage() {
     return unsubscribe;
   }, [activeSymbol, timeframe, activeMarket, replayActive]);
 
-  // Bar Replay interval timer
+  // Replay interval timer (supports 0.1x–10x speeds and bars / session-close steps)
   useEffect(() => {
-    if (!replayActive || !replayPlaying) return;
-    const ms = Math.round(900 / replaySpeed);
+    if (!replayActive || replaySelecting || !replayPlaying) return;
+    const ms = getReplayIntervalMs(replaySpeed);
     const id = setInterval(() => {
       setReplayIndex((idx) => {
         if (idx >= candles.length) {
           setReplayPlaying(false);
           return candles.length;
         }
-        return idx + 1;
+        const nextIdx = computeNextReplayIndex(candles, idx, replayStepMode);
+        if (nextIdx >= candles.length) {
+          setReplayPlaying(false);
+        }
+        return nextIdx;
       });
     }, ms);
     return () => clearInterval(id);
-  }, [replayActive, replayPlaying, replaySpeed, candles.length]);
+  }, [replayActive, replaySelecting, replayPlaying, replaySpeed, replayStepMode, candles]);
+
+  // Replay keyboard shortcuts (Shift+Space = play/pause, Shift+ArrowRight = step forward)
+  useEffect(() => {
+    if (!replayActive || replaySelecting) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.shiftKey && e.code === "Space") {
+        e.preventDefault();
+        setReplayPlaying((p) => !p);
+      } else if (e.shiftKey && e.key === "ArrowRight") {
+        e.preventDefault();
+        setReplayPlaying(false);
+        setReplayIndex((idx) =>
+          computeNextReplayIndex(candles, idx, replayStepMode)
+        );
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [replayActive, replaySelecting, replayStepMode, candles]);
 
   const displayedCandles = useMemo(() => {
-    if (!replayActive) return candles;
+    if (!replayActive || replaySelecting) return candles;
     return candles.slice(0, Math.max(10, Math.min(replayIndex, candles.length)));
-  }, [candles, replayActive, replayIndex]);
+  }, [candles, replayActive, replaySelecting, replayIndex]);
 
   const handleQuickCreateAlert = useCallback(
     async (price: number) => {
@@ -1590,8 +1640,8 @@ export function ChartPage() {
     navigate(`/chart/${slug}?market=${market}${exParam}`);
   }
 
-  function handleSnapshot() {
-    const dataUrl = screenshotFnRef.current?.();
+  async function handleSnapshot() {
+    const dataUrl = await screenshotFnRef.current?.();
     if (!dataUrl) return;
     const link = document.createElement("a");
     link.download = `candlemind-${activeSymbol.replace("/", "-")}-${activeMarket}-${timeframe}.png`;
@@ -1981,6 +2031,42 @@ export function ChartPage() {
           >
             Signals
           </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (!replayActive) {
+                setReplayPlaying(false);
+                setReplaySelecting(true);
+                setReplayActive(true);
+              } else {
+                setReplayPlaying(false);
+                setReplaySelecting(false);
+                setReplayActive(false);
+              }
+            }}
+            title="Replay historical price action"
+            className={`inline-flex shrink-0 items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+              replayActive
+                ? "border-ink bg-ink text-canvas"
+                : "border-subtle bg-surface-muted/70 text-ink-secondary hover:border-brand/50 hover:text-ink"
+            }`}
+          >
+            <svg
+              className="h-3.5 w-3.5"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <polygon points="11 19 2 12 11 5 11 19" />
+              <polygon points="22 19 13 12 22 5 22 19" />
+            </svg>
+            <span>Replay</span>
+          </button>
         </div>
 
         {/* Right Compact Controls: More Dropdown + Icon Actions */}
@@ -1991,7 +2077,7 @@ export function ChartPage() {
               onClick={() => setChartMoreOpen((o) => !o)}
               aria-expanded={chartMoreOpen}
               className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
-                chartMoreOpen || replayActive || compareData || objectTreeOpen
+                chartMoreOpen || compareData || objectTreeOpen
                   ? "border-brand/60 bg-brand/15 text-brand-text"
                   : "border-subtle bg-surface-muted/70 text-ink-secondary hover:border-brand/50 hover:text-ink"
               }`}
@@ -2019,29 +2105,6 @@ export function ChartPage() {
                     }`}
                   >
                     + Compare
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setChartMoreOpen(false);
-                      if (!replayActive) {
-                        setReplayIndex(
-                          Math.max(20, Math.floor(candles.length * 0.5))
-                        );
-                        setReplayPlaying(false);
-                        setReplayActive(true);
-                      } else {
-                        setReplayPlaying(false);
-                        setReplayActive(false);
-                      }
-                    }}
-                    className={`rounded-lg border px-2 py-1.5 text-left font-semibold transition ${
-                      replayActive
-                        ? "border-purple-500/60 bg-purple-500/15 text-purple-400"
-                        : "border-subtle bg-surface-muted/60 text-ink-secondary hover:text-ink"
-                    }`}
-                  >
-                    Bar Replay
                   </button>
                   <button
                     type="button"
@@ -2278,7 +2341,7 @@ export function ChartPage() {
 
           <button
             type="button"
-            onClick={handleSnapshot}
+            onClick={() => void handleSnapshot()}
             title="Download PNG Snapshot"
             aria-label="Download PNG Snapshot"
             className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-subtle bg-surface-muted/70 text-ink-secondary transition hover:border-brand/50 hover:text-ink"
@@ -2349,80 +2412,6 @@ export function ChartPage() {
           isFullscreen ? "h-screen overflow-y-auto bg-canvas p-3" : ""
         }`}
       >
-        {/* ─── Bar Replay Bar ─── */}
-        {replayActive && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-purple-500/40 bg-purple-500/10 px-3 py-2 text-xs">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-bold text-purple-400">
-                Bar Replay ({displayedCandles.length} / {candles.length})
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setReplayPlaying(false);
-                  setReplayIndex(Math.min(20, candles.length));
-                }}
-                className="rounded-md border border-subtle bg-surface px-2 py-1 font-semibold text-ink"
-              >
-                ⏮ Reset
-              </button>
-              <button
-                type="button"
-                onClick={() => setReplayPlaying((p) => !p)}
-                className="rounded-md bg-brand px-2.5 py-1 font-semibold text-canvas"
-              >
-                {replayPlaying ? "⏸ Pause" : "▶ Play"}
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  setReplayIndex((i) => Math.min(candles.length, i + 1))
-                }
-                className="rounded-md border border-subtle bg-surface px-2 py-1 font-semibold text-ink"
-              >
-                ⏭ Step
-              </button>
-              <div className="inline-flex rounded-md border border-subtle bg-surface p-0.5">
-                {([1, 2, 5] as const).map((sp) => (
-                  <button
-                    key={sp}
-                    type="button"
-                    onClick={() => setReplaySpeed(sp)}
-                    className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${
-                      replaySpeed === sp
-                        ? "bg-brand/20 text-brand-text"
-                        : "text-ink-secondary"
-                    }`}
-                  >
-                    {sp}x
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex flex-1 items-center gap-2 sm:max-w-xs">
-              <input
-                type="range"
-                min={10}
-                max={Math.max(10, candles.length)}
-                value={replayIndex}
-                onChange={(e) => setReplayIndex(Number(e.target.value))}
-                className="w-full accent-purple-500"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  setReplayPlaying(false);
-                  setReplayActive(false);
-                }}
-                className="rounded-md border border-rose-500/40 px-2 py-1 text-[11px] font-semibold text-rose-400 hover:bg-rose-500/15"
-              >
-                Exit
-              </button>
-            </div>
-          </div>
-        )}
-
         {/* ─── Contextual Drawing Style Bar (Manual Mode only) ─── */}
         {chartMode === "manual" && selectedDrawing && !lockDrawings ? (
           <DrawingStyleBar
@@ -2565,6 +2554,7 @@ export function ChartPage() {
                 </div>
               )}
 
+              <div className="relative">
               {error ? (
                 <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-6 text-sm text-rose-500 dark:text-rose-200">
                   {error}
@@ -2682,8 +2672,91 @@ export function ChartPage() {
                     screenshotFnRef.current = fn;
                   }}
                   onVisibleRangeChange={handleChartVisibleRangeChange}
+                  replayMode={
+                    replayActive
+                      ? replaySelecting
+                        ? "selecting"
+                        : "active"
+                      : "off"
+                  }
+                  onSelectReplayBar={(barIndex) => {
+                    setReplayIndex(Math.min(candles.length, barIndex));
+                    setReplaySelecting(false);
+                    setReplayPlaying(false);
+                  }}
+                  onCancelReplaySelect={() => {
+                    setReplaySelecting(false);
+                    if (replayIndex >= candles.length) {
+                      setReplayActive(false);
+                    }
+                  }}
                 />
               )}
+
+              {/* TradingView-style Bottom Replay Control Bar */}
+              {replayActive && (
+                <ReplayControlBar
+                  timeframe={timeframe}
+                  displayedCount={displayedCandles.length}
+                  totalCount={candles.length}
+                  selectingBar={replaySelecting}
+                  playing={replayPlaying}
+                  speed={replaySpeed}
+                  stepMode={replayStepMode}
+                  onStartSelectBar={() => {
+                    setReplayPlaying(false);
+                    setReplaySelecting(true);
+                  }}
+                  onJumpToDate={(dateStr) => {
+                    const ts = Math.floor(new Date(dateStr).getTime() / 1000);
+                    if (!Number.isFinite(ts) || candles.length === 0) return;
+                    let target = candles.findIndex((c) => c.time >= ts);
+                    if (target < 0) target = candles.length - 1;
+                    setReplayIndex(
+                      Math.max(Math.min(10, candles.length), target + 1)
+                    );
+                    setReplaySelecting(false);
+                    setReplayPlaying(false);
+                  }}
+                  onStartFromFirst={() => {
+                    setReplayIndex(Math.min(20, candles.length));
+                    setReplaySelecting(false);
+                    setReplayPlaying(false);
+                  }}
+                  onRandomBar={() => {
+                    if (candles.length <= 25) return;
+                    const minStart = 20;
+                    const maxStart = Math.max(minStart + 1, candles.length - 20);
+                    const rand =
+                      minStart +
+                      Math.floor(Math.random() * (maxStart - minStart));
+                    setReplayIndex(rand);
+                    setReplaySelecting(false);
+                    setReplayPlaying(false);
+                  }}
+                  onTogglePlay={() => setReplayPlaying((p) => !p)}
+                  onSpeedChange={setReplaySpeed}
+                  onStepModeChange={setReplayStepMode}
+                  onStepForward={() => {
+                    setReplayPlaying(false);
+                    setReplayIndex((idx) =>
+                      computeNextReplayIndex(candles, idx, replayStepMode)
+                    );
+                  }}
+                  onJumpToRealtime={() => {
+                    setReplayPlaying(false);
+                    setReplaySelecting(false);
+                    setReplayActive(false);
+                    setReplayIndex(candles.length);
+                  }}
+                  onExit={() => {
+                    setReplayPlaying(false);
+                    setReplaySelecting(false);
+                    setReplayActive(false);
+                  }}
+                />
+              )}
+              </div>
 
               {/* Liquidation Heat Map & Market Intel / On-Chain Dock (below main chart & indicators) */}
               {!isFullscreen && (
@@ -3574,17 +3647,18 @@ export function ChartPage() {
                     onClick={() => {
                       setMobileMoreOpen(false);
                       if (!replayActive) {
-                        setReplayIndex(Math.max(20, Math.floor(candles.length * 0.5)));
                         setReplayPlaying(false);
+                        setReplaySelecting(true);
                         setReplayActive(true);
                       } else {
                         setReplayPlaying(false);
+                        setReplaySelecting(false);
                         setReplayActive(false);
                       }
                     }}
                     className={`rounded-lg border px-2.5 py-2 font-semibold ${
                       replayActive
-                        ? "border-purple-500/60 bg-purple-500/15 text-purple-400"
+                        ? "border-ink bg-ink text-canvas"
                         : "border-subtle bg-surface-muted/60 text-ink"
                     }`}
                   >
@@ -3645,7 +3719,7 @@ export function ChartPage() {
                     type="button"
                     onClick={() => {
                       setMobileMoreOpen(false);
-                      handleSnapshot();
+                      void handleSnapshot();
                     }}
                     className="rounded-lg border border-subtle bg-surface-muted/60 px-2.5 py-2 font-semibold text-ink"
                   >

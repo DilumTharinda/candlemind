@@ -29,6 +29,7 @@ import {
   type CryptoProviderKey,
 } from "./cryptoAdapters";
 import { fetchYahooCandles, searchYahooSymbols } from "./yahooAdapter";
+import { searchTradingViewSymbols } from "./tradingViewSearch";
 const CANDLE_CACHE_TTL_MS = 45 * 1000;
 const candleCache = new TtlCache<string, CandleDto[]>(150);
 
@@ -300,15 +301,23 @@ export async function fetchSupportedSymbolsWithTickers(
 
   if (needle.length > 0) {
     const compactNeedle = needle.replace(/[\s/-]/g, "");
+    const isStablecoinPairQuery =
+      compactNeedle === "usdtusd" ||
+      compactNeedle === "usdcusd" ||
+      compactNeedle === "fdusdusd" ||
+      compactNeedle === "busdusd" ||
+      compactNeedle === "daiusd";
     items = items.filter((item) => {
       const symLower = item.symbol.toLowerCase();
       const compactSym = symLower.replace(/[\s/-]/g, "");
+      if (isStablecoinPairQuery) {
+        return compactSym === compactNeedle;
+      }
       if (
         symLower.includes(needle) ||
         compactSym.includes(compactNeedle) ||
         item.name.toLowerCase().includes(needle) ||
         item.base.toLowerCase().includes(needle) ||
-        item.quote.toLowerCase().includes(needle) ||
         item.exchange.toLowerCase().includes(needle)
       ) {
         return true;
@@ -322,23 +331,27 @@ export async function fetchSupportedSymbolsWithTickers(
 
   const needsCryptoTickers =
     items.some((i) => isCryptoMarket(i.market)) ||
-    (needle.length >= 2 &&
+    (needle.length >= 1 &&
       (marketFilter === "all" || isCryptoMarket(marketFilter)));
   const tickerMap = new Map<string, BinanceTicker24h>();
 
-  // Dynamic live search across multi-exchange crypto pairs & Yahoo Finance global TradFi symbols
+  // Dynamic live search across TradingView (auto-updates with new listings), multi-exchange crypto & Yahoo Finance
   const dynamicResults: SymbolInfoDto[] = [];
 
-  if (needle.length >= 2) {
-    const cleanNeedle = needle
+  if (needle.length >= 1) {
+    const compactNeedle = needle.replace(/[\s/-]/g, "");
+    const strippedBase = needle
       .replace(/[\s/-]?(usdt|usd|eur)$/i, "")
       .replace(/[^a-z0-9^=.-]/gi, "");
+    // Preserve full base for stablecoin pairs (e.g. "usdtusd" -> base "usdt", NOT empty)
+    const cleanNeedle = strippedBase.length >= 2 ? strippedBase : compactNeedle;
     const cryptoAllowed =
       marketFilter === "all" || isCryptoMarket(marketFilter);
 
-    const [liveCrypto, yahooMatches] = await Promise.all([
+    const [tvMatches, liveCrypto, yahooMatches] = await Promise.all([
+      searchTradingViewSymbols(trimmedQuery, marketFilter, normalizedExchFilter ?? undefined),
       cryptoAllowed ? getLiveCryptoUsdtCatalog() : Promise.resolve(null),
-      normalizedExchFilter
+      normalizedExchFilter || needle.length < 2
         ? Promise.resolve([])
         : searchYahooSymbols(trimmedQuery, marketFilter),
     ]);
@@ -358,6 +371,8 @@ export async function fetchSupportedSymbolsWithTickers(
         const baseLower = base.toLowerCase();
         const pairLower = `${baseLower}/usdt`;
         const usdPairLower = `${baseLower}/usd`;
+        const compactPair = `${baseLower}usdt`;
+        const compactUsdPair = `${baseLower}usd`;
         if (isUsdIndexKeyword) {
           if (CRYPTO_BASE_PAIRS.some((c) => c.base === base)) {
             matchedPairs.push({
@@ -370,18 +385,27 @@ export async function fetchSupportedSymbolsWithTickers(
           }
           continue;
         }
+        // Strict matching: NEVER substring-match quote currency ("usdt") against every coin
         if (
-          baseLower.includes(cleanNeedle) ||
-          pairLower.includes(needle) ||
-          usdPairLower.includes(needle) ||
-          flat.toLowerCase().includes(cleanNeedle)
+          baseLower === cleanNeedle ||
+          pairLower === needle ||
+          usdPairLower === needle ||
+          compactPair === compactNeedle ||
+          compactUsdPair === compactNeedle ||
+          (cleanNeedle.length >= 2 &&
+            !isUsdPairQuery &&
+            compactNeedle === cleanNeedle &&
+            baseLower.startsWith(cleanNeedle))
         ) {
           matchedPairs.push({
             base,
             flat,
             ticker,
             hasFutures: liveCrypto.futuresSet.has(flat),
-            exact: baseLower === cleanNeedle,
+            exact:
+              baseLower === cleanNeedle ||
+              compactPair === compactNeedle ||
+              compactUsdPair === compactNeedle,
           });
         }
       }
@@ -501,7 +525,29 @@ export async function fetchSupportedSymbolsWithTickers(
       }
     }
 
-    dynamicResults.push(...yahooMatches);
+    // Enrich TradingView crypto matches with live 24h tickers where available (never misassign BTC price)
+    const enrichedTv = tvMatches.map((entry) => {
+      if (!isCryptoMarket(entry.market) || !liveCrypto) return entry;
+      const flatUsdt = `${entry.base.toUpperCase()}USDT`;
+      const isUsdQuote = entry.quote.toUpperCase() === "USD";
+      const isStableBase =
+        entry.base.toUpperCase() === "USDT" ||
+        entry.base.toUpperCase() === "USDC" ||
+        entry.base.toUpperCase() === "FDUSD" ||
+        entry.base.toUpperCase() === "BUSD";
+      if (isStableBase && isUsdQuote) return entry;
+      const tick = liveCrypto.spotMap.get(flatUsdt);
+      if (!tick) return entry;
+      tickerMap.set(flatUsdt, tick);
+      return {
+        ...entry,
+        price: tick.lastPrice,
+        change_24h_percent: tick.priceChangePercent,
+        volume_24h: tick.quoteVolume,
+      };
+    });
+
+    dynamicResults.push(...enrichedTv, ...yahooMatches);
   } else if (needsCryptoTickers) {
     try {
       const uniqueCrypto = Array.from(
@@ -571,7 +617,25 @@ export async function fetchSupportedSymbolsWithTickers(
     }
   }
 
-  return Array.from(seen.values());
+  const merged = Array.from(seen.values());
+  if (needle.length >= 1) {
+    const compactNeedle = needle.replace(/[\s/-]/g, "");
+    merged.sort((a, b) => {
+      const aCompact = a.symbol.toLowerCase().replace(/[\s/-]/g, "");
+      const bCompact = b.symbol.toLowerCase().replace(/[\s/-]/g, "");
+      const aExactSym = aCompact === compactNeedle ? 1 : 0;
+      const bExactSym = bCompact === compactNeedle ? 1 : 0;
+      if (aExactSym !== bExactSym) return bExactSym - aExactSym;
+
+      const aExactBase = a.base.toLowerCase() === compactNeedle ? 1 : 0;
+      const bExactBase = b.base.toLowerCase() === compactNeedle ? 1 : 0;
+      if (aExactBase !== bExactBase) return bExactBase - aExactBase;
+
+      return Number(b.volume_24h || 0) - Number(a.volume_24h || 0);
+    });
+  }
+
+  return merged;
 }
 
 export interface DashboardAssetItemDto {
